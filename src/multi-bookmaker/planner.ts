@@ -19,10 +19,10 @@ export function grantUsage(store:Store,id:string){
 /** Existing quota rows are the only debit ledger. Reservations already counted
  * by accounting are not deducted a second time as pending-stage commitments. */
 export function allocationBudget(store:Store,policy:RecurringPolicy,at:string,authority:PlanningAuthority|null){
- const own=accounting(store,at),header=store.get<any>('quota:odds'),day=at.slice(0,10),today=own.rows.filter(r=>r.at.startsWith(day));let account:ReturnType<typeof reviewedAccount>|null=null,reason:string|null=null;
+ const own=accounting(store,at,undefined,policy),header=store.get<any>('quota:odds'),day=at.slice(0,10),today=own.rows.filter(r=>r.at.startsWith(day));let account:ReturnType<typeof reviewedAccount>|null=null,reason:string|null=null;
  try{account=reviewedAccount(store,policy,at);}catch(e){reason=(e as Error).message;}
  const scope=authority?grantUsage(store,authority.grant.id):{requests:0,credits:0},requestWindow=store.get<{baseRequests:number;requests:number}>(`recurring:requests:${policy.id}:${day}`),days=Math.max(1,Math.ceil((ms(nextMonth(at))-ms(`${day}T00:00:00Z`))/86400000)),raw=today.reduce((n,r)=>n+r.credits,0),offset=today.reduce((n,r)=>n+(r.body?r.credits-JSON.parse(r.body).charged:0),0),saved=store.get<{baseCredits:number;credits:number}>(`recurring:day:${policy.id}:${day}`);
- const window=saved??{baseCredits:raw,credits:account?Math.ceil(account.spendable/days):0},spent=Math.max(0,raw-window.baseCredits-offset),dayRemaining=Math.max(0,Math.min(window.credits-spent,account?.spendable??0));
+ const window=saved??{baseCredits:raw,credits:account?Math.min(policy.account?.dailyCreditCap??Infinity,Math.ceil(account.spendable/days)):0},spent=Math.max(0,raw-window.baseCredits-offset),dayRemaining=Math.max(0,Math.min(window.credits-spent,account?.spendable??0));
  const committed:any[]=[],seen=new Set<string>();
  for(const j of store.db.prepare("SELECT * FROM recurring_market_jobs WHERE state IN ('queued','deferred','observed','requesting') AND deadline>? ORDER BY due_at,id").all(at)){
   if(String(j.due_at).slice(0,7)!==at.slice(0,7))continue;const target=authority?.activation.eventIds.includes(String(j.event_id))&&!authority.protection.fixtureIds.includes(String(j.event_id))&&!authority.protection.jobIds.includes(String(j.id));

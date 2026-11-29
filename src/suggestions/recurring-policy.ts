@@ -16,22 +16,25 @@ import type {Config} from '../core/config';
 import {JsonHTTP,type Fetcher} from '../providers/http';
 
 export const recurringPolicySchema=z.object({
-  version:z.literal('sportsbet-recurring/1.4.3'),id:z.string().uuid(),ownerApproved:z.literal(true),approvedAt:z.iso.datetime({offset:true}),expiresAt:z.iso.datetime({offset:true}),
+  version:z.enum(['sportsbet-recurring/1.4.3','odds-recurring/20k-1']),id:z.string().uuid(),ownerApproved:z.literal(true),approvedAt:z.iso.datetime({offset:true}),expiresAt:z.iso.datetime({offset:true}),
   approvalReference:z.string().min(8),apiKeyFingerprint:z.string().regex(/^[a-f0-9]{64}$/),planCredits:z.number().int().min(164),signalsMonthlyCredits:z.number().int().positive(),
-  v6Credits:z.literal(60),reserve:z.literal(100),dailyRequests:z.number().int().min(4).max(100),monthlyRequests:z.number().int().min(20).max(3000),
+  v6Credits:z.union([z.literal(60),z.literal(0)]),reserve:z.number().int().min(100),dailyRequests:z.number().int().min(4).max(120),monthlyRequests:z.number().int().min(20).max(3000),
   accountMaxAgeSeconds:z.number().int().min(30).max(300),oldConfigPath:z.string(),oldConfigHash:z.string().regex(/^[a-f0-9]{64}$/),oldLedgerPath:z.string(),
+  account:z.object({id:z.string().uuid(),dedicated:z.literal(true),initialMonth:z.string().regex(/^\d{4}-\d{2}$/),initialUsed:z.number().int().nonnegative(),dailyCreditCap:z.number().int().min(8).max(1000)}).strict().optional(),
   renewal:z.literal('calendar-month-with-fresh-evidence'),bookmaker:z.literal('sportsbet'),league:z.literal('NBA'),
-}).strict().refine(p=>p.signalsMonthlyCredits===p.planCredits-p.v6Credits-p.reserve,'The full protected allocations must remain outside the Signals envelope');
+}).strict().refine(p=>p.account?p.version==='odds-recurring/20k-1'&&p.planCredits===20000&&p.v6Credits===0&&p.reserve>=2000&&p.signalsMonthlyCredits<=18000:p.version==='sportsbet-recurring/1.4.3'&&p.v6Credits===60&&p.reserve===100,'Exact separate-account or preserved legacy policy').refine(p=>p.signalsMonthlyCredits===p.planCredits-p.v6Credits-p.reserve,'The full protected allocations must remain outside the Signals envelope');
 export type RecurringPolicy=z.infer<typeof recurringPolicySchema>;
 export const nextMonth=(at:string)=>new Date(Date.UTC(Number(at.slice(0,4)),Number(at.slice(5,7)),1)).toISOString();
 export function readRecurringPolicy(path:string,at:string){
   if((statSync(path).mode&0o077)!==0)throw new Error('RECURRING_POLICY_NOT_PRIVATE');const p=recurringPolicySchema.parse(JSON.parse(readFileSync(path,'utf8')));
   if(ms(p.approvedAt)>ms(at)||ms(p.expiresAt)<=ms(at)||ms(p.expiresAt)-ms(p.approvedAt)>90*86400000)throw new Error('RECURRING_POLICY_EXPIRED_OR_INVALID');
   if(!process.env.ODDS_API_KEY||hash(process.env.ODDS_API_KEY)!==p.apiKeyFingerprint)throw new Error('RECURRING_CREDENTIAL_BINDING_CHANGED');
+  if(p.account)return p;
   const old=JSON.parse(readFileSync(p.oldConfigPath,'utf8'));if(hash(old)!==p.oldConfigHash||old.monthlyOddsCeiling!==p.v6Credits)throw new Error('V6_ALLOCATION_CHANGED');
   return p;
 }
 export function externalAllocation(p:RecurringPolicy,at:string){
+  if(p.account)return{reserved:p.account.initialMonth===at.slice(0,7)?p.account.initialUsed:0,period:at.slice(0,7),fullProtectedCredits:0};
   const ledger=z.object({period:z.string().regex(/^\d{4}-\d{2}$/),reserved:z.number().int().min(0).max(60),uncertain:z.boolean()}).parse(JSON.parse(readFileSync(p.oldLedgerPath,'utf8')));
   if(ledger.uncertain)throw new Error('V6_ALLOCATION_UNCERTAIN');
   // An idle ledger need not change its mtime. Fresh provider headers must
@@ -39,15 +42,16 @@ export function externalAllocation(p:RecurringPolicy,at:string){
   return{reserved:ledger.period===at.slice(0,7)?ledger.reserved:0,period:ledger.period,fullProtectedCredits:p.v6Credits};
 }
 type Observation={policyId:string;month:string;reserved:number;charged:number;used:number;remaining:number;at:string;endpoint:string;receiptHash:string|null;status:number};
-export function accounting(store:Store,at:string,ignoreQuotaId?:string){
-  const rows=store.db.prepare("SELECT q.id,q.at,q.credits,q.outcome,o.body FROM quota q LEFT JOIN odds_account_observations o ON o.quota_id=q.id WHERE q.provider='odds' AND q.at LIKE ?").all(`${at.slice(0,7)}%`) as {id:string;at:string;credits:number;outcome:string;body:string|null}[];
+export function accounting(store:Store,at:string,ignoreQuotaId?:string,p?:RecurringPolicy){
+  const rows=store.db.prepare("SELECT q.id,q.at,q.credits,q.outcome,o.body FROM quota q LEFT JOIN odds_account_observations o ON o.quota_id=q.id WHERE q.provider='odds' AND q.at LIKE ?"+(p?.account?' AND q.id IN(SELECT quota_id FROM odds_paid_requests WHERE account_id=?)':'')).all(...(p?.account?[`${at.slice(0,7)}%`,p.account.id]:[`${at.slice(0,7)}%`])) as {id:string;at:string;credits:number;outcome:string;body:string|null}[];
   let charged=0,offset=0;const unknown:string[]=[];
   for(const r of rows){if(r.id===ignoreQuotaId)continue;const o=r.body?JSON.parse(r.body) as Observation:null;if(o){charged+=o.charged;offset+=r.credits-o.charged;}else if(r.outcome==='success')charged+=r.credits;else if(r.credits>0)unknown.push(r.id);}
   return{charged,offset,unknown,rows};
 }
 export function reviewedAccount(store:Store,p:RecurringPolicy,at:string){
-  const header=store.get<{remaining:number;used:string|number;at:string}>('quota:odds'),own=accounting(store,at),external=externalAllocation(p,at);
+  const header=store.get<{remaining:number;used:string|number;at:string}>('quota:odds'),own=accounting(store,at,undefined,p),external=externalAllocation(p,at);
   if(store.get('recurring:uncertain-debit')||own.unknown.length)throw new Error('UNCERTAIN_ACCOUNT_DEBIT');
+  if(p.account&&(header as any)?.accountId!==p.account.id)throw Error('PAID_ACCOUNT_HEADER_REQUIRED');
   if(!header||header.at.slice(0,7)!==at.slice(0,7)||ms(header.at)>ms(at)||ms(at)-ms(header.at)>p.accountMaxAgeSeconds*1000)throw new Error('ACCOUNT_EVIDENCE_STALE');
   const used=Number(header.used);if(!Number.isInteger(used)||used<0||!Number.isInteger(header.remaining)||used+header.remaining!==p.planCredits)throw new Error('ACCOUNT_PLAN_OR_HEADERS_CHANGED');
   if(used!==own.charged+external.reserved)throw new Error('UNATTRIBUTED_SHARED_ACCOUNT_USAGE');
@@ -57,9 +61,9 @@ export function reviewedAccount(store:Store,p:RecurringPolicy,at:string){
 export function recurringBudget(store:Store,p:RecurringPolicy,at:string){
   const account=reviewedAccount(store,p,at),day=at.slice(0,10),key=`recurring:day:${p.id}:${day}`;
   let window=store.get<{baseCredits:number;baseRequests:number;credits:number;requests:number;month:string}>(key);
-  if(!window){const totals=store.db.prepare("SELECT count(*) AS n,coalesce(sum(credits),0) AS credits FROM quota WHERE provider='odds' AND at LIKE ?").get(`${day}%`) as {n:number;credits:number};
+  if(!window){const today=account.rows.filter(r=>r.at.startsWith(day)),totals={n:today.length,credits:today.reduce((n,r)=>n+r.credits,0)};
     const days=Math.ceil((ms(nextMonth(at))-ms(`${day}T00:00:00Z`))/86400000);
-    window={baseCredits:totals.credits,baseRequests:totals.n,credits:Math.ceil(account.spendable/days),requests:p.dailyRequests,month:at.slice(0,7)};store.set(key,window);
+    window={baseCredits:totals.credits,baseRequests:totals.n,credits:Math.min(p.account?.dailyCreditCap??Infinity,Math.ceil(account.spendable/days)),requests:p.dailyRequests,month:at.slice(0,7)};store.set(key,window);
   }
   const today=account.rows.filter(r=>r.at.startsWith(day)),raw=today.reduce((n,r)=>n+r.credits,0),offset=today.reduce((n,r)=>{const o=r.body?JSON.parse(r.body) as Observation:null;return n+(o?r.credits-o.charged:0);},0);
   const newSpend=Math.max(0,raw-window.baseCredits-offset),remaining=Math.max(0,Math.min(window.credits-newSpend,account.spendable));
@@ -82,9 +86,9 @@ export function recurringHTTP(store:Store,config:Config,policyPath:string,clock:
     captured=null;const at=clock(),before=Number((store.db.prepare("SELECT coalesce(max(rowid),0) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);
     let budget:ReturnType<typeof recurringBudget>|null=null;
     if(credits)budget=recurringBudget(store,p,at);
-    const today=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='odds' AND at LIKE ?").get(`${at.slice(0,10)}%`) as {n:number}).n);
+    const today=accounting(store,at,undefined,p).rows.filter(r=>r.at.startsWith(at.slice(0,10))).length;
     const dayWindow=store.get<{baseRequests:number;requests:number}>(`recurring:requests:${p.id}:${at.slice(0,10)}`)??{baseRequests:today,requests:p.dailyRequests};store.set(`recurring:requests:${p.id}:${at.slice(0,10)}`,dayWindow);
-    const offset=accounting(store,at).offset,scoped:Config={...config,providers:{...config.providers,odds:{...config.providers.odds,enabled:true,reserve:credits?p.reserve+p.v6Credits:0,monthlyCredits:p.planCredits+offset,dailyLimit:Math.min(dayWindow.baseRequests+dayWindow.requests,budget?.dailyRequestLimit??Infinity)}}};
+    const offset=accounting(store,at,undefined,p).offset,scoped:Config={...config,providers:{...config.providers,odds:{...config.providers.odds,enabled:true,reserve:credits?p.reserve+p.v6Credits:0,monthlyCredits:p.planCredits+offset,dailyLimit:Math.min(dayWindow.baseRequests+dayWindow.requests,budget?.dailyRequestLimit??Infinity)}}};
     const http=new JsonHTTP(store,scoped,fetcher,clock,(provider,endpoint,cost,now):RequestAllowance=>{
       const current=readRecurringPolicy(policyPath,now);if(readFileSync(policyPath,'utf8')!==original||provider!=='odds')throw new Error('RECURRING_POLICY_CHANGED');externalAllocation(current,now);
       const requested=options.multi?.markets??[],dynamic=!!extension&&requested.length>0&&requested.length<=4&&new Set(requested).size===requested.length&&requested.every(m=>extension.grant.markets.includes(m))&&cost===requested.length&&query.oddsFormat==='decimal'&&query.dateFormat==='iso'&&query.markets===requested.map(m=>marketKeys[m]).join(',');
@@ -92,8 +96,8 @@ export function recurringHTTP(store:Store,config:Config,policyPath:string,clock:
       const allowed=endpoint==='/v4/sports'&&cost===0||endpoint==='/v4/sports/basketball_nba/events'&&cost===0||!!options.oddsId&&endpoint===`/v4/sports/basketball_nba/events/${options.oddsId}/odds`&&query.bookmakers===(v16?v16.bookmakers.join(','):extension?BOOKMAKERS.join(','):'sportsbet')&&(v16?v16Allowed:extension?dynamic:cost===4&&query.markets==='player_points,player_rebounds,player_assists,player_threes')||!!extension&&extension.grant.allowCatalogue&&!!options.oddsId&&endpoint===`/v4/sports/basketball_nba/events/${options.oddsId}/markets`&&cost===1&&query.bookmakers===BOOKMAKERS.join(',');
       if(!allowed)throw new Error('RECURRING_REQUEST_OUTSIDE_SCOPE');
       if(cost){const active=store.get<{id:string;binding:string}>('recurring:active-policy');if(!active||active.id!==p.id||active.binding!==hash(p))throw new Error('RECURRING_POLICY_NOT_ACTIVATED');const b=recurringBudget(store,p,now);if(b.dailyRemaining<cost)throw new Error('DAILY_CREDIT_BUDGET_EXHAUSTED');if(b.spendable<cost)throw new Error('PROTECTED_ACCOUNT_BUDGET_EXHAUSTED');if(ms(nextMonth(now))-ms(now)<120000)throw new Error('ACCOUNT_RESET_TRANSITION');}
-      const ownOffset=accounting(store,now).rows.reduce((n,r)=>{const o=r.body?JSON.parse(r.body) as Observation:null;return n+(o?.policyId===p.id?r.credits-o.charged:0);},0);
-      return{id:`recurring:${p.id}:${now.slice(0,7)}`,binding:hash(p),expiresAt:ms(p.expiresAt)<ms(nextMonth(now))?p.expiresAt:nextMonth(now),maxRequests:p.monthlyRequests,maxCredits:p.signalsMonthlyCredits+ownOffset,...(cost?{dailyCreditLimit:recurringBudget(store,p,now).dailyCreditLimit}:{}),...(v16?{scope:{check:()=>{const x=options.v16!;const current=readV16Grant(x.grantPath,p,clock());if(!current||hash(current)!==hash(v16))throw Error('V16_GRANT_CHANGED');assertV16Scope(store,current,x.job,x.event,x.owner,clock(),x.marketKeys);},record:(quotaId:string)=>{store.db.prepare('INSERT INTO v16_requests VALUES(?,?,?,?)').run(quotaId,v16.id,options.v16!.job.id,now);}}}:{}),...(extension?{scope:{check:()=>{const m=options.multi!;if(!store.leaseValid('experimental-cycle',m.owner,clock()))throw new Error('MULTI_OWNERSHIP_LOST');const current=grantAuthority(store,config.multiBookmaker,m.job,m.event,clock(),p,hash(p),true);if(hash(current.grant)!==hash(extension.grant))throw new Error('MULTI_GRANT_CHANGED');if(cost){if(m.sourceStamps?.some(p=>hash(store.get(p.key))!==p.valueHash))throw new Error('MULTI_SOURCE_PLAN_CHANGED');const funding=allocationBudget(store,p,now,current);if(!funding.accountFresh||funding.maximumNewPriceCredits<cost)throw new Error('MULTI_QUOTA_ALLOCATION_EXHAUSTED');const families=m.families??[];if(families.length&&requested.some(prop=>!families.some(f=>f.prop===prop&&!familySuppressed(store,m.event.id,f.playerId,prop))))throw new Error('MULTI_CANDIDATE_PLAN_CHANGED');}const usage=store.db.prepare("SELECT count(*) requests,coalesce(sum(CASE WHEN o.body IS NULL THEN q.credits ELSE json_extract(o.body,'$.charged') END),0) credits FROM multi_bookmaker_requests r JOIN quota q ON q.id=r.quota_id LEFT JOIN odds_account_observations o ON o.quota_id=q.id WHERE r.grant_id=?").get(extension.grant.id) as {requests:number;credits:number};if(usage.requests+1>extension.grant.maxRequests||usage.credits+cost>extension.grant.maxCredits)throw new Error('MULTI_FINITE_ALLOWANCE_EXHAUSTED');},record:(quotaId:string)=>{store.db.prepare('INSERT INTO multi_bookmaker_requests VALUES (?,?,?,?)').run(quotaId,extension.grant.id,options.multi!.job.id,now);}}}:{})};
+      const ownOffset=accounting(store,now,undefined,p).rows.reduce((n,r)=>{const o=r.body?JSON.parse(r.body) as Observation:null;return n+(o?.policyId===p.id?r.credits-o.charged:0);},0);
+      return{...(p.account?{accountId:p.account.id}:{}),id:`recurring:${p.id}:${now.slice(0,7)}`,binding:hash(p),expiresAt:ms(p.expiresAt)<ms(nextMonth(now))?p.expiresAt:nextMonth(now),maxRequests:p.monthlyRequests,maxCredits:p.signalsMonthlyCredits+ownOffset,...(cost?{dailyCreditLimit:recurringBudget(store,p,now).dailyCreditLimit}:{}),...(v16?{scope:{check:()=>{const x=options.v16!;const current=readV16Grant(x.grantPath,p,clock());if(!current||hash(current)!==hash(v16))throw Error('V16_GRANT_CHANGED');assertV16Scope(store,current,x.job,x.event,x.owner,clock(),x.marketKeys);},record:(quotaId:string)=>{store.db.prepare('INSERT INTO v16_requests VALUES(?,?,?,?)').run(quotaId,v16.id,options.v16!.job.id,now);}}}:{}),...(extension?{scope:{check:()=>{const m=options.multi!;if(!store.leaseValid('experimental-cycle',m.owner,clock()))throw new Error('MULTI_OWNERSHIP_LOST');const current=grantAuthority(store,config.multiBookmaker,m.job,m.event,clock(),p,hash(p),true);if(hash(current.grant)!==hash(extension.grant))throw new Error('MULTI_GRANT_CHANGED');if(cost){if(m.sourceStamps?.some(p=>hash(store.get(p.key))!==p.valueHash))throw new Error('MULTI_SOURCE_PLAN_CHANGED');const funding=allocationBudget(store,p,now,current);if(!funding.accountFresh||funding.maximumNewPriceCredits<cost)throw new Error('MULTI_QUOTA_ALLOCATION_EXHAUSTED');const families=m.families??[];if(families.length&&requested.some(prop=>!families.some(f=>f.prop===prop&&!familySuppressed(store,m.event.id,f.playerId,prop))))throw new Error('MULTI_CANDIDATE_PLAN_CHANGED');}const usage=store.db.prepare("SELECT count(*) requests,coalesce(sum(CASE WHEN o.body IS NULL THEN q.credits ELSE json_extract(o.body,'$.charged') END),0) credits FROM multi_bookmaker_requests r JOIN quota q ON q.id=r.quota_id LEFT JOIN odds_account_observations o ON o.quota_id=q.id WHERE r.grant_id=?").get(extension.grant.id) as {requests:number;credits:number};if(usage.requests+1>extension.grant.maxRequests||usage.credits+cost>extension.grant.maxCredits)throw new Error('MULTI_FINITE_ALLOWANCE_EXHAUSTED');},record:(quotaId:string)=>{store.db.prepare('INSERT INTO multi_bookmaker_requests VALUES (?,?,?,?)').run(quotaId,extension.grant.id,options.multi!.job.id,now);}}}:{})};
     });
     let result:{body:unknown;receipt:Receipt;cached:boolean}|undefined,error:unknown;
     try{result=await http.get('odds',path,query,ttl,credits,fresh);}catch(e){error=e;}

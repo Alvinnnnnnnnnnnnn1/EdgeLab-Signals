@@ -15,7 +15,8 @@ export class JsonHTTP {
     if (!this.config.networkEnabled) throw new ProviderError(provider, 'network_disabled');
     const secret = provider === 'odds' ? process.env.ODDS_API_KEY : process.env.BALLDONTLIE_API_KEY;
     if (!secret) throw new ProviderError(provider, 'credential_missing');
-    const reservation = this.store.reserve(provider, this.config.providers[provider], credits, at,this.allowance?.(provider,path,credits,at));
+    const allowance=this.allowance?.(provider,path,credits,at);
+    const reservation=this.store.reserve(provider,this.config.providers[provider],credits,at,allowance);
     const safeEndpoint = endpoint.toString();
     const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': 'EdgeLab-Signals/1.0 (private-research)' };
     if (provider === 'odds') endpoint.searchParams.set('apiKey', secret); else headers.Authorization = secret;
@@ -23,7 +24,7 @@ export class JsonHTTP {
       const res = await this.fetcher(endpoint, { headers, signal: AbortSignal.timeout(15000), redirect: 'error' });
       const finishedAt = this.clock();
       const remaining = res.headers.get('x-requests-remaining');
-      if (remaining !== null && Number.isFinite(Number(remaining))) this.store.set(`quota:${provider}`, { remaining: Number(remaining), used: res.headers.get('x-requests-used'), last: res.headers.get('x-requests-last'), at: finishedAt });
+      if (remaining !== null && Number.isFinite(Number(remaining))) this.store.set(`quota:${provider}`, { remaining: Number(remaining), used: res.headers.get('x-requests-used'), last: res.headers.get('x-requests-last'), at: finishedAt,...(allowance?.accountId?{accountId:allowance.accountId}:{} ) });
       this.store.set(`provider:${provider}`, { at: finishedAt, status: res.status, state: res.ok ? 'reachable' : 'error' });
       if (!res.ok) { this.store.finishReservation(reservation, `http_${res.status}`); throw new ProviderError(provider, res.status === 401 || res.status === 403 ? 'entitlement_or_credentials_denied' : res.status === 429 ? 'rate_limited' : 'http_error', res.status); }
       const text = await res.text();

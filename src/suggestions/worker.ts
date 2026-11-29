@@ -1,3 +1,5 @@
+import{activatePaidAccount}from'./paid-account';
+import{recurringHTTP}from'./recurring-policy';
 import{activateV16}from'../v16/activation';
 import{v16Schedule}from'../v16/planner';
 import{readRecurringPolicy}from'./recurring-policy';
@@ -19,17 +21,17 @@ export function diagnosticFailure(code:number|null,signal:string|null,stderr:str
 }
 /** Honour a retained-price refresh retry before its original quote expires.
  * Ordinary cycles retain their existing pacing; this cannot acquire again. */
-export const marketTickDelay=(state:unknown)=>state==='forecast_refresh_pending'?5000:60000;
+export const marketTickDelay=(state:unknown,minIntervalSeconds?:number)=>minIntervalSeconds!==undefined&&['account_refreshed','fixture_discovered'].includes(String(state))?Math.max(1000,Math.min(60000,(minIntervalSeconds+1)*1000)):state==='forecast_refresh_pending'?5000:60000;
 function log(value:unknown){mkdirSync('.local/logs',{recursive:true,mode:0o700});const path='.local/logs/markets.jsonl';if(existsSync(path)&&statSync(path).size>1000000)renameSync(path,`${path}.1`);appendFileSync(path,JSON.stringify(value)+'\n',{mode:0o600});}
 export async function recurringWorker(store:Store,readConfig:()=>Config,policyPath:string,signal:AbortSignal){
   const lease=store.acquire('recurring-market-worker',nowISO(),150);if(!lease)throw new Error('A recurring market worker already owns this database');
-  try{activateV16(store,policyPath,lease,nowISO());}catch(e){log({at:nowISO(),state:'v16_activation_held',reason:(e as Error).message});}
+  try{const p=readRecurringPolicy(policyPath,nowISO());if(p.account){activatePaidAccount(store,p,policyPath,lease,nowISO());await recurringHTTP(store,readConfig(),policyPath,nowISO).get('/v4/sports',{},0,0,true);}activateV16(store,policyPath,lease,nowISO());}catch(e){log({at:nowISO(),state:'v16_activation_held',reason:(e as Error).message});}
   let diagnostics:ChildProcess|null=null,lastDiagnosticAttempt=0,lastV16Review=0,childKind:'research'|'analytics'|'v16'|null=null;
   try{while(!signal.aborted){const at=nowISO(),config=readConfig(),previous=store.get<{at:string}>('recurring:worker');
     if(previous&&ms(at)-ms(previous.at)>180000)store.set('recurring:gap',{from:previous.at,to:at,reason:'Sleep, stopped process or outage; missed market deadlines expire'});
     if(!store.renew('recurring-market-worker',lease,at,150))throw new Error('Recurring worker lease expired');store.set('recurring:worker',{at,state:'running'});
     let researchRequired=false,delay=60000;
-    try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';delay=marketTickDelay(result.state);log({at:nowISO(),state:result.state,networkRequests:result.networkRequests});}catch{log({at:nowISO(),state:'cycle_error'});}
+    try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';delay=marketTickDelay(result.state,config.providers.odds.minIntervalSeconds);log({at:nowISO(),state:result.state,networkRequests:result.networkRequests});}catch{log({at:nowISO(),state:'cycle_error'});}
     // CPU-heavy diagnostics run in a separate, bounded process after delivery.
     // They cannot occupy this scheduler's event loop or acquisition lease.
     const imminent=store.db.prepare("SELECT id FROM recurring_market_jobs WHERE state IN ('queued','deferred','observed') AND due_at<=? AND deadline>? LIMIT 1").get(new Date(ms(nowISO())+5*60000).toISOString(),nowISO());

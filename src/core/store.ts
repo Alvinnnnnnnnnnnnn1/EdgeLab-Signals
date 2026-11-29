@@ -7,7 +7,7 @@ import type { Config } from './config';
 
 export interface Signal { id: string; issuedAt: string; simulated: boolean; supersedes: string | null; decision: Decision; units: 1; }
 export interface Outbox { id: string; signalId: string; state: string; attempts: number; guid: string | null; nextAt: string; lastError: string | null; }
-export interface RequestAllowance {id:string;binding:string;expiresAt:string;maxRequests:number;maxCredits:number;dailyCreditLimit?:number;scope?:{check:()=>void;record:(quotaId:string)=>void};}
+export interface RequestAllowance {id:string;binding:string;expiresAt:string;maxRequests:number;maxCredits:number;accountId?:string;dailyCreditLimit?:number;scope?:{check:()=>void;record:(quotaId:string)=>void};}
 export class Store {
   db: DatabaseSync;
   constructor(path: string, readOnly = false) {
@@ -175,12 +175,16 @@ export class Store {
       allowance?.scope?.check();
       if (!config.enabled || config.dailyLimit <= 0) throw new Error(`${provider}: disabled or zero allowance`);
       const day = now.slice(0, 10), month = now.slice(0, 7);
-      const totals = this.db.prepare('SELECT COUNT(*) calls,COALESCE(SUM(credits),0) credits,MAX(at) last FROM quota WHERE provider=? AND at LIKE ?').get(provider, `${day}%`) as { calls: number; credits: number; last: string | null };
-      const monthly = this.db.prepare('SELECT COALESCE(SUM(credits),0) credits FROM quota WHERE provider=? AND at LIKE ?').get(provider, `${month}%`) as { credits: number };
+      const accountId=allowance?.accountId;
+      if(accountId){const row=this.db.prepare('SELECT body FROM odds_paid_accounts WHERE id=?').get(accountId),a=row?JSON.parse(String(row.body)).binding:null;if(provider!=='odds'||!a||a.policyBinding!==allowance!.binding||a.fingerprint!==hash(process.env.ODDS_API_KEY??'')||ms(a.expiresAt)<=ms(now))throw Error('PAID_ACCOUNT_RESERVATION_BINDING');}
+      const scope=accountId?' AND id IN (SELECT quota_id FROM odds_paid_requests WHERE account_id=?)':'',args=accountId?[provider,`${day}%`,accountId]:[provider,`${day}%`];
+      const totals=this.db.prepare('SELECT COUNT(*) calls,COALESCE(SUM(credits),0) credits,MAX(at) last FROM quota WHERE provider=? AND at LIKE ?'+scope).get(...args) as {calls:number;credits:number;last:string|null};
+      const monthly=this.db.prepare('SELECT COALESCE(SUM(credits),0) credits FROM quota WHERE provider=? AND at LIKE ?'+scope).get(...(accountId?[provider,`${month}%`,accountId]:[provider,`${month}%`])) as {credits:number};
       if (totals.calls >= config.dailyLimit || monthly.credits + credits > config.monthlyCredits - config.reserve) throw new Error(`${provider}: quota ceiling or reserve`);
       if(allowance?.dailyCreditLimit!==undefined&&totals.credits+credits>allowance.dailyCreditLimit)throw new Error('Recurring daily credit allowance exhausted');
       if (totals.last && ms(now) - ms(totals.last) < config.minIntervalSeconds * 1000) throw new Error(`${provider}: cooldown`);
       const header = this.get<{ remaining: number; at: string }>(`quota:${provider}`);
+      if(accountId&&credits&&(!header||(header as any).accountId!==accountId))throw Error('PAID_ACCOUNT_HEADER_REQUIRED');
       if (header && header.at.slice(0, 7) === month && header.remaining - credits < config.reserve) throw new Error(`${provider}: provider remaining credits below reserve`);
       if(allowance){
         if(ms(now)>=ms(allowance.expiresAt))throw new Error('Shared allowance expired');
@@ -193,6 +197,7 @@ export class Store {
       }
       const token = randomUUID();
       this.db.prepare('INSERT INTO quota VALUES (?,?,?,?,?)').run(token, provider, now, credits, 'reserved');
+      if(accountId)this.db.prepare('INSERT INTO odds_paid_requests VALUES(?,?)').run(token,accountId);
       allowance?.scope?.record(token);
       // Debit the last observed account allowance locally until a new response updates it.
       if (header && header.at.slice(0, 7) === month) this.set(`quota:${provider}`, { ...header, remaining: header.remaining - credits });
