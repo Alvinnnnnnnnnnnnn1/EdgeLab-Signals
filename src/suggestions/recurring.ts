@@ -67,7 +67,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
   const before=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);
   let selected:Job|undefined;
   try{
-    const policy=readRecurringPolicy(policyPath,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());seedRecurringJobs(store,at,options.earlyFixtureId);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,config.providers.odds.minIntervalSeconds);
+    const policy=readRecurringPolicy(policyPath,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());seedRecurringJobs(store,at,options.earlyFixtureId);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);
     store.db.prepare("UPDATE recurring_market_jobs SET state='expired',error='Missed original pregame deadline' WHERE deadline<=? AND state NOT IN ('complete','expired')").run(at);
     for(const job of store.db.prepare("SELECT * FROM recurring_market_jobs WHERE state='requesting'").all() as unknown as Job[]){
       if(multiClaimed(store,job.id)){store.db.prepare("UPDATE recurring_market_jobs SET state='observed' WHERE id=? AND state='requesting'").run(job.id);continue;}

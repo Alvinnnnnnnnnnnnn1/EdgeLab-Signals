@@ -31,7 +31,7 @@ export async function recurringWorker(store:Store,readConfig:()=>Config,policyPa
     if(previous&&ms(at)-ms(previous.at)>180000)store.set('recurring:gap',{from:previous.at,to:at,reason:'Sleep, stopped process or outage; missed market deadlines expire'});
     if(!store.renew('recurring-market-worker',lease,at,150))throw new Error('Recurring worker lease expired');store.set('recurring:worker',{at,state:'running'});
     let researchRequired=false,delay=60000;
-    try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';delay=marketTickDelay(result.state,config.providers.odds.minIntervalSeconds);log({at:nowISO(),state:result.state,networkRequests:result.networkRequests});}catch{log({at:nowISO(),state:'cycle_error'});}
+    try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';delay=marketTickDelay(result.state,readRecurringPolicy(policyPath,nowISO()).account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);log({at:nowISO(),state:result.state,networkRequests:result.networkRequests});}catch{log({at:nowISO(),state:'cycle_error'});}
     // CPU-heavy diagnostics run in a separate, bounded process after delivery.
     // They cannot occupy this scheduler's event loop or acquisition lease.
     const imminent=store.db.prepare("SELECT id FROM recurring_market_jobs WHERE state IN ('queued','deferred','observed') AND due_at<=? AND deadline>? LIMIT 1").get(new Date(ms(nowISO())+5*60000).toISOString(),nowISO());
