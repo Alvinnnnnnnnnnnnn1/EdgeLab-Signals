@@ -116,7 +116,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     };
     if(body.lastPrice){retained(store,body.lastPrice,at);const raw=JSON.parse((store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(body.lastPrice.hash) as {body:string}).body);finishObservation(body.lastPrice,raw);return result;}
     const recent=store.db.prepare("SELECT max(at) AS at FROM quota WHERE provider='odds'").get() as {at:string|null};
-    if(recent.at&&ms(at)-ms(recent.at)<config.providers.odds.minIntervalSeconds*1000)return Object.assign(result,{state:'cooldown'});
+    if(recent.at&&ms(at)-ms(recent.at)<(policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds)*1000)return Object.assign(result,{state:'cooldown'});
     let budget:ReturnType<typeof recurringBudget>;
     try{budget=recurringBudget(store,policy,at);}catch(e){
       const reason=e instanceof Error?e.message:'';
