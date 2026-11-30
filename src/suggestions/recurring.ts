@@ -85,7 +85,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     if(!selected){
       // Initial/ongoing prospective forecasts are independent of market funding.
       const next=upcomingFixtures(store,at).find(f=>ms(f.event.startsAt)-ms(at)<=24*3600000&&!store.get(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(f.event)}`));
-      if(next&&researchSchedule(at).activeWindow){try{const f=generateExperimentalForecasts(store,next.event.id,at,clock);store.set(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(next.event)}`,{at:clock(),...f});result.forecasts=f;}catch{result.forecasts='CURRENT_SOURCE_EVIDENCE_REQUIRED';}}
+      if(next&&researchSchedule(at).activeWindow){if(config.multiBookmaker.codeEnabled){result.state='full_slate_research_required';result.forecasts='EXISTING_BOUNDED_RESEARCH_CHILD';}else{try{const f=generateExperimentalForecasts(store,next.event.id,at,clock);store.set(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(next.event)}`,{at:clock(),...f});result.forecasts=f;}catch{result.forecasts='CURRENT_SOURCE_EVIDENCE_REQUIRED';}}}
       if(store.get<any>('production:m1-trial')?.enabled){const first=upcomingFixtures(store,clock())[0];if(first)marketForecasts(store,clock(),[first.event.id]);}
       return result;
     }
@@ -98,7 +98,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     const multi=v16Grant&&eventInV16Scope(v16Grant,body.event)?null:await runMultiStage(store,config,policyPath,selected,body.event,lease,{clock,fetcher:options.fetcher});if(multi)return Object.assign(result,multi);
     if(v16Grant&&eventInV16Scope(v16Grant,body.event)&&!v16Grant.stages.includes(selected.stage as any)&&!body.lastPrice){setJob(store,selected,'complete',body,'V16_OPTIONAL_STAGE_NOT_AUTHORISED_MAIN_T20_PRIORITY');return Object.assign(result,{state:'optional_stage_omitted'});}
     fixtureProof(store,current.event,current.source,at);const terms=termsEvidence(store,at);
-    if(!experimentalForecasts(store,[body.event.id]).some(f=>hash(f.event)===hash(body.event))){const f=generateExperimentalForecasts(store,body.event.id,at,clock);result.forecasts=f;if(!f.inserted&&!f.existing)throw new Error('INSUFFICIENT_PLAYER_FORECAST_EVIDENCE');}
+    if(!experimentalForecasts(store,[body.event.id]).some(f=>hash(f.event)===hash(body.event))){if(config.multiBookmaker.codeEnabled)return Object.assign(result,{state:'full_slate_research_required',forecasts:'EXISTING_BOUNDED_RESEARCH_CHILD'});const f=generateExperimentalForecasts(store,body.event.id,at,clock);result.forecasts=f;if(!f.inserted&&!f.existing)throw new Error('INSUFFICIENT_PLAYER_FORECAST_EVIDENCE');}
     const candidates=marketForecasts(store,at,[body.event.id]).filter(f=>hash(f.event)===hash(body.event)&&f.n>=10&&f.currentSeasonGames>=5&&f.expectedMinutes>=18&&f.minutesSD<=6&&!f.teamChanged);
     if(!body.lastPrice&&!candidates.some(f=>{try{currentPlayerEvidence(store,f,at);return true;}catch{return false;}}))throw new Error('INSUFFICIENT_CURRENT_PLAYER_EVIDENCE');
     const finishObservation=(receipt:Receipt,raw:unknown)=>{
