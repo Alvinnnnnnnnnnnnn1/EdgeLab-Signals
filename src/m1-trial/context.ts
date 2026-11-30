@@ -1,3 +1,4 @@
+import{assertIncumbentThreesCurrent}from'../suggestions/incumbent-threes';
 import{assertV15Freshness}from'../v15/runtime';
 import { hash, ms, type Event, type Receipt } from '../core/domain';
 import type { Store } from '../core/store';
@@ -25,7 +26,7 @@ export function assertTrialFreshness(s:Store,f:ExperimentalForecast,at:string) {
   const marker=s.get<any>('production:m1-trial');
   const inputs=f.inputs as typeof f.inputs&{trialId?:string;contextHash?:string};
   if(!marker?.enabled){if(inputs.trialId)throw Error('M1_TRIAL_NO_LONGER_ACTIVE');return;}
-  if(f.prop==='threes')return;
+  if(f.prop==='threes'){if(s.get<any>('recommendation:experiment')?.mode==='ALT_ONLY_PAPER')assertIncumbentThreesCurrent(s,f,at);return;}
   if(inputs.trialId!==marker.protocol.id||!inputs.contextHash||f.modelVersion!=='pooled-minutes-rate/1.0.1')throw Error('ACTIVE_M1_ROUTE_REQUIRED');
   if(trialContext(s,f.event,f.playerId,f.teamId,at).hash!==inputs.contextHash)throw Error('M1_MATERIAL_CONTEXT_CHANGED_REFRESH_REQUIRED');
 }

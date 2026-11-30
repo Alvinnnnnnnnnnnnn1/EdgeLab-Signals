@@ -1,3 +1,6 @@
+import{recommendationMode}from'../injury-paper/experiment';
+import{refreshIncumbentThrees}from'../suggestions/incumbent-threes';
+import{registerPaperPopulation}from'../v16/paper-study';
 import{prepareInjuryForecasts}from'../injury-paper/forecast';
 import{routeV15}from'../v15/runtime';
 import {DatabaseSync} from 'node:sqlite';
@@ -55,4 +58,4 @@ export function incumbentRouting(store:Store,at:string,eventIds:string[]){const 
 export function productionRouting(store:Store,at:string,eventIds:string[]){return routeV15(store,at,eventIds,incumbentRouting(store,at,eventIds));}
 /** Called only by the market writer; counts describe the latest actual lookup,
  * not unique issues or invented successful advanced activations. */
-export function marketForecasts(store:Store,at:string,eventIds:string[],owner?:{name:string;token:string}){const r=productionRouting(store,at,eventIds);if(store.get<RoutingPlan>('production:router')?.enabled||store.get<TrialMarker>('production:m1-trial')?.enabled)store.set('production:routing-latest',{at:r.at,version:r.version,counts:r.counts,decisions:r.decisions});return owner?prepareInjuryForecasts(store,r.forecasts,at,owner):r.forecasts;}
+export function marketForecasts(store:Store,at:string,eventIds:string[],owner?:{name:string;token:string},clock=()=>at){const r=productionRouting(store,at,eventIds);if(store.get<RoutingPlan>('production:router')?.enabled||store.get<TrialMarker>('production:m1-trial')?.enabled)store.set('production:routing-latest',{at:r.at,version:r.version,counts:r.counts,decisions:r.decisions});if(!owner)return r.forecasts;const paper=recommendationMode(store)==='ALT_ONLY_PAPER',injuryHolds:any[]=[],refreshed=paper?refreshIncumbentThrees(store,r.forecasts,at,owner,clock):{forecasts:r.forecasts,holds:[]},forecasts=prepareInjuryForecasts(store,refreshed.forecasts,clock(),owner,injuryHolds);if(paper)registerPaperPopulation(store,owner,clock(),eventIds,refreshed.forecasts,forecasts,[...r.decisions.filter((d:any)=>d.route?.endsWith('hold')),...refreshed.holds,...injuryHolds]);return forecasts;}
