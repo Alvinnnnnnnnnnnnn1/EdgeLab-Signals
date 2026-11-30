@@ -1,3 +1,4 @@
+import{qualificationRank}from'../alternate-policy/policy';
 import{capturedSingleAlternate,MARKET_PROP}from'../v16/markets';
 import{scopedTerms}from'../v16/terms';
 import {Store} from '../core/store';
@@ -5,11 +6,11 @@ import {hash,ms,quoteSchema,quoteFresh,termsSchema,props,type Quote,type Terms,t
 import {normalizeOdds} from '../providers/odds';
 import {buildSportsbetRegistry} from '../suggestions/cycle';
 import {retained,type ExperimentalForecast} from '../suggestions/forecasts';
-import {assessBookmakerOffer,currentPlayerEvidence} from '../suggestions/engine';
+import {assessConfiguredOffer,currentPlayerEvidence} from '../suggestions/engine';
 import {comparableSides} from '../research/markets';
 import {BOOKMAKERS,bookSchema,VERSION,type Bookmaker,type Availability} from './contracts';
 import type {Registry} from '../providers/identity';
-export interface Offer {quote:Quote;opposite:Quote|null;forecastId:string;artifactHash:string;modelVersion:string;win:number;push:number;loss:number;breakEven:number;estimatedEV:number;fair:number;assessment:ReturnType<typeof assessBookmakerOffer>;}
+export interface Offer {quote:Quote;opposite:Quote|null;forecastId:string;artifactHash:string;modelVersion:string;win:number;push:number;loss:number;breakEven:number;estimatedEV:number;fair:number;assessment:ReturnType<typeof assessConfiguredOffer>;}
 export interface Exclusion {bookmaker:string;prop?:Prop;playerId?:string;line?:number;side?:string;state:Availability;reason:string;}
 export interface MarketDecision {id:string;at:string;version:typeof VERSION;state:'VERIFIED_OFFERS'|'NO_VERIFIED_OFFER';offers:Offer[];selected:Offer[];alternatives:Record<string,{quote:Quote}[]>;sourcePriceQuotes?:Quote[];exclusions:Exclusion[];availability:{bookmaker:Bookmaker;prop:Prop;state:Availability;verifiedQuoteSides:number;enabled:boolean}[];forecastRefs:{id:string;artifactHash:string;modelVersion:string;inputHash:string}[];independentBookmakers:false;}
 const reason=(e:unknown)=>e instanceof Error?e.message:'SOURCE_ERROR';
@@ -48,7 +49,7 @@ export function compareOffers(store:Store,quotes:Quote[],terms:Terms[],forecasts
   const fair=pair?(q.side==='over'?comparableSides(q,pair).over:comparableSides(pair,q).under):1/q.decimalOdds;verifiedSides.set(`${q.bookmaker}:${q.prop}`,(verifiedSides.get(`${q.bookmaker}:${q.prop}`)??0)+1);
   if(!comparisonEnabled)continue;
   if(!enabled[q.bookmaker as Bookmaker].includes(q.prop))throw Error('BOOKMAKER_MARKET_DISABLED');
-  const matches=forecastIndex.get(forecastKey(q))??[];if(matches.length!==1)throw Error('EXACT_FROZEN_FORECAST_MISSING_OR_AMBIGUOUS');const f=matches[0],t=terms.find(t=>t.id===q.termsId)!;const checkKey=hash([f.event,f.playerId,f.teamId]);if(!playerChecks.has(checkKey)){if(options.metrics)options.metrics.playerSourceChecks++;try{currentPlayerEvidence(store,f,at);playerChecks.set(checkKey,null);}catch(e){playerChecks.set(checkKey,(e as Error).message);}}if(playerChecks.get(checkKey))throw Error(playerChecks.get(checkKey)!);sourceOffers.push({quote:q,opposite:pair});const assessment=assessBookmakerOffer(q,pair,f,t,at);
+  const matches=forecastIndex.get(forecastKey(q))??[];if(matches.length!==1)throw Error('EXACT_FROZEN_FORECAST_MISSING_OR_AMBIGUOUS');const f=matches[0],t=terms.find(t=>t.id===q.termsId)!;const checkKey=hash([f.event,f.playerId,f.teamId]);if(!playerChecks.has(checkKey)){if(options.metrics)options.metrics.playerSourceChecks++;try{currentPlayerEvidence(store,f,at);playerChecks.set(checkKey,null);}catch(e){playerChecks.set(checkKey,(e as Error).message);}}if(playerChecks.get(checkKey))throw Error(playerChecks.get(checkKey)!);sourceOffers.push({quote:q,opposite:pair});const assessment=assessConfiguredOffer(store,q,pair,f,t,at);
   offers.push({quote:q,opposite:pair,forecastId:f.id,artifactHash:f.artifactHash,modelVersion:f.modelVersion??(f.inputs.artifact as any)?.modelVersion??'unknown',win:assessment.win,push:assessment.push,loss:Math.max(0,1-assessment.win-assessment.push),breakEven:1/q.decimalOdds,estimatedEV:assessment.estimatedEV,fair,assessment});
  }catch(e){const r=reason(e);exclusions.push({bookmaker:q.bookmaker,prop:q.prop,playerId:q.playerId,line:q.line,side:q.side,state:state(r),reason:r});}}
  const groups=new Map<string,{quote:Quote;opposite:Quote|null}[]>();for(const o of options.priceFirst?sourceOffers:offers){const k=key(o.quote);groups.set(k,[...(groups.get(k)??[]),o]);}const selected:Offer[]=[],alternatives:Record<string,{quote:Quote}[]>={};
@@ -57,7 +58,7 @@ export function compareOffers(store:Store,quotes:Quote[],terms:Terms[],forecasts
   const coherent=rows.filter(o=>{if(Math.abs(ms(o.quote.quotedAt)-ms(anchor.quote.quotedAt))>30000||Math.abs(ms((o.opposite??o.quote).quotedAt)-ms((anchor.opposite??anchor.quote).quotedAt))>30000||Math.abs(ms(o.quote.retrievedAt)-ms(anchor.quote.retrievedAt))>30000||Math.abs(ms((o.opposite??o.quote).retrievedAt)-ms((anchor.opposite??anchor.quote).retrievedAt))>30000){exclusions.push({bookmaker:o.quote.bookmaker,prop:o.quote.prop,playerId:o.quote.playerId,line:o.quote.line,side:o.quote.side,state:'STALE',reason:'CROSS_BOOK_SNAPSHOT_EXCEEDS_30_SECONDS'});return false;}return true;});
   coherent.sort((a,b)=>b.quote.decimalOdds-a.quote.decimalOdds||freshness(b)-freshness(a)||ms(b.quote.retrievedAt)-ms(a.quote.retrievedAt)||a.quote.bookmaker.localeCompare(b.quote.bookmaker)||hash(a.quote).localeCompare(hash(b.quote)));const winner=offers.find(o=>hash(o.quote)===hash(coherent[0].quote));if(winner){selected.push(winner);alternatives[hash(winner.quote)]=coherent.slice(1);}else{const q=coherent[0].quote;exclusions.push({bookmaker:q.bookmaker,prop:q.prop,playerId:q.playerId,line:q.line,side:q.side,state:'MARKET_MISMATCH',reason:'BEST_VALID_PRICE_FAILED_UNCHANGED_QUALIFICATION'});}
  }
- selected.sort((a,b)=>b.assessment.score-a.assessment.score||hash(a.quote).localeCompare(hash(b.quote)));
+ selected.sort(qualificationRank);
  for(const e of normalizationExclusions)if(e.prop)exclusions.push({bookmaker:e.bookmaker,prop:e.prop,state:state(e.reason),reason:e.reason});
  const availability=BOOKMAKERS.flatMap(bookmaker=>props.map(prop=>{const n=verifiedSides.get(`${bookmaker}:${prop}`)??0,issues=exclusions.filter(e=>e.bookmaker===bookmaker&&e.prop===prop);return{bookmaker,prop,state:n?'AVAILABLE_VERIFIED' as const:issues[0]?.state??'NOT_OBSERVED' as const,verifiedQuoteSides:n,enabled:enabled[bookmaker].includes(prop)};}));
  const body={at,version:VERSION as typeof VERSION,state:selected.length?'VERIFIED_OFFERS' as const:'NO_VERIFIED_OFFER' as const,offers,selected,alternatives,exclusions,availability,forecastRefs:forecasts.map(f=>({id:f.id,artifactHash:f.artifactHash,modelVersion:f.modelVersion??(f.inputs.artifact as any)?.modelVersion??'unknown',inputHash:f.inputHash})),independentBookmakers:false as const,...(options.priceFirst?{sourcePriceQuotes:sourceOffers.map(o=>o.quote)}:{})};return{...body,id:hash(body)};
