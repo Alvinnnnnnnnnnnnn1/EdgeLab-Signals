@@ -1,3 +1,4 @@
+import{prepareInjuryForecasts}from'../injury-paper/forecast';
 import{routeV15}from'../v15/runtime';
 import {DatabaseSync} from 'node:sqlite';
 import {resolve} from 'node:path';
@@ -54,4 +55,4 @@ export function incumbentRouting(store:Store,at:string,eventIds:string[]){const 
 export function productionRouting(store:Store,at:string,eventIds:string[]){return routeV15(store,at,eventIds,incumbentRouting(store,at,eventIds));}
 /** Called only by the market writer; counts describe the latest actual lookup,
  * not unique issues or invented successful advanced activations. */
-export function marketForecasts(store:Store,at:string,eventIds:string[]){const r=productionRouting(store,at,eventIds);if(store.get<RoutingPlan>('production:router')?.enabled||store.get<TrialMarker>('production:m1-trial')?.enabled)store.set('production:routing-latest',{at:r.at,version:r.version,counts:r.counts,decisions:r.decisions});return r.forecasts;}
+export function marketForecasts(store:Store,at:string,eventIds:string[],owner?:{name:string;token:string}){const r=productionRouting(store,at,eventIds);if(store.get<RoutingPlan>('production:router')?.enabled||store.get<TrialMarker>('production:m1-trial')?.enabled)store.set('production:routing-latest',{at:r.at,version:r.version,counts:r.counts,decisions:r.decisions});return owner?prepareInjuryForecasts(store,r.forecasts,at,owner):r.forecasts;}

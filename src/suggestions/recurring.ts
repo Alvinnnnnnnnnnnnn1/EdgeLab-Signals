@@ -1,3 +1,4 @@
+import{recommendationMode,seedInjuryRefresh,seedStaleInjuryRetry}from'../injury-paper/experiment';
 import{seedConditionalV16}from'../v16/scheduling';
 import{readV16Grant,v16GrantPath,eventInV16Scope}from'../v16/authority';
 import{requestPlan}from'../v16/planner';
@@ -67,7 +68,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
   const before=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);
   let selected:Job|undefined;
   try{
-    const policy=readRecurringPolicy(policyPath,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());seedRecurringJobs(store,at,options.earlyFixtureId);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);
+    const policy=readRecurringPolicy(policyPath,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());seedRecurringJobs(store,at,options.earlyFixtureId);seedInjuryRefresh(store,at);seedStaleInjuryRetry(store,at);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);
     store.db.prepare("UPDATE recurring_market_jobs SET state='expired',error='Missed original pregame deadline' WHERE deadline<=? AND state NOT IN ('complete','expired')").run(at);
     for(const job of store.db.prepare("SELECT * FROM recurring_market_jobs WHERE state='requesting'").all() as unknown as Job[]){
       if(multiClaimed(store,job.id)){store.db.prepare("UPDATE recurring_market_jobs SET state='observed' WHERE id=? AND state='requesting'").run(job.id);continue;}
@@ -86,7 +87,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
       // Initial/ongoing prospective forecasts are independent of market funding.
       const next=upcomingFixtures(store,at).find(f=>ms(f.event.startsAt)-ms(at)<=24*3600000&&!store.get(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(f.event)}`));
       if(next&&researchSchedule(at).activeWindow){if(config.multiBookmaker.codeEnabled){result.state='full_slate_research_required';result.forecasts='EXISTING_BOUNDED_RESEARCH_CHILD';}else{try{const f=generateExperimentalForecasts(store,next.event.id,at,clock);store.set(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(next.event)}`,{at:clock(),...f});result.forecasts=f;}catch{result.forecasts='CURRENT_SOURCE_EVIDENCE_REQUIRED';}}}
-      if(store.get<any>('production:m1-trial')?.enabled){const first=upcomingFixtures(store,clock())[0];if(first)marketForecasts(store,clock(),[first.event.id]);}
+      if(store.get<any>('production:m1-trial')?.enabled){const first=upcomingFixtures(store,clock())[0];if(first)marketForecasts(store,clock(),[first.event.id],{name:'experimental-cycle',token:lease});}
       return result;
     }
     const body=JSON.parse(selected.body) as Body,current=upcomingFixtures(store,at).find(f=>f.event.id===selected!.event_id);
@@ -99,7 +100,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     if(v16Grant&&eventInV16Scope(v16Grant,body.event)&&!v16Grant.stages.includes(selected.stage as any)&&!body.lastPrice){setJob(store,selected,'complete',body,'V16_OPTIONAL_STAGE_NOT_AUTHORISED_MAIN_T20_PRIORITY');return Object.assign(result,{state:'optional_stage_omitted'});}
     fixtureProof(store,current.event,current.source,at);const terms=termsEvidence(store,at);
     if(!experimentalForecasts(store,[body.event.id]).some(f=>hash(f.event)===hash(body.event))){if(config.multiBookmaker.codeEnabled)return Object.assign(result,{state:'full_slate_research_required',forecasts:'EXISTING_BOUNDED_RESEARCH_CHILD'});const f=generateExperimentalForecasts(store,body.event.id,at,clock);result.forecasts=f;if(!f.inserted&&!f.existing)throw new Error('INSUFFICIENT_PLAYER_FORECAST_EVIDENCE');}
-    const candidates=marketForecasts(store,at,[body.event.id]).filter(f=>hash(f.event)===hash(body.event)&&f.n>=10&&f.currentSeasonGames>=5&&f.expectedMinutes>=18&&f.minutesSD<=6&&!f.teamChanged);
+    const candidates=marketForecasts(store,at,[body.event.id],{name:'experimental-cycle',token:lease}).filter(f=>hash(f.event)===hash(body.event)&&f.n>=10&&f.currentSeasonGames>=5&&f.expectedMinutes>=18&&(recommendationMode(store)==='ALT_ONLY_PAPER'||f.minutesSD<=6)&&!f.teamChanged);
     if(!body.lastPrice&&!candidates.some(f=>{try{currentPlayerEvidence(store,f,at);return true;}catch{return false;}}))throw new Error('INSUFFICIENT_CURRENT_PLAYER_EVIDENCE');
     const finishObservation=(receipt:Receipt,raw:unknown)=>{
       if(body.v16){if(!v16Grant||v16Grant.id!==body.v16.grantId)throw Error('V16_RETAINED_GRANT_CHANGED');const evaluated=evaluateV16Snapshot(store,config,raw,receipt,body.event,body.discovery!,selected!.id,v16Grant,body.v16.marketKeys,lease,clock);body.lastPrice=receipt;body.selection=evaluated.selection;const missing=evaluated.quotes.filter(q=>q.prop!=='threes'&&!evaluated.forecasts.some(f=>f.event.id===q.event.id&&f.playerId===q.playerId&&f.prop===q.prop)&&hasForecastHistory(store,q,clock()));if(retainedPriceWait(missing,missing.length>0,clock(),selected!.deadline)){body.retryAt=new Date(ms(clock())+5000).toISOString();setJob(store,selected!,'observed',body,'M1_REFRESH_IN_PROGRESS_RETAINED_PRICE');result.state='forecast_refresh_pending';result.selection=evaluated.selection;return;}store.set('suggestions:last-market',{at:clock(),source:receipt,quotes:evaluated.quotes.length,bookmakers:body.v16.bookmakers,marketKeys:body.v16.marketKeys});setJob(store,selected!,'complete',body,evaluated.quotes.length?null:'NO_EXACT_CURRENT_MARKETS');result.state='complete';result.selection=evaluated.selection;return;}
