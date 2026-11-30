@@ -1,5 +1,26 @@
 # Original V1 implementation handoff — 21 November 2026 (Melbourne)
 
+V1.4.8: [dormant four-bookmaker intelligence and protected-cycle activation](v148-four-bookmaker.md). Prepared in an isolated feature worktree; the current V1.4.7 operating cycle and services remain unchanged. New acquisition/comparison/delivery controls default disabled.
+
+V1.4.7: [targeted hybrid forecasting, independent comparison supervision and controlled activation](v147-production-hybrid.md). Consult the private deployment record for actual active releases and coverage; prepared code alone is not activation evidence.
+
+V1.4.6.1: [model hardening, independent prospective journal and simple issued-only website](v1461-research-hardening.md). Watch route/preview retired; all backend evidence retained. Models, policies, formatter and new scheduling remain unactivated.
+
+V1.4.6: [advanced forecasting audit, experimental challengers, Research/Watch preview and activation boundaries](v146-advanced-forecasting.md). Live workers, original models and recommendation policy remain unchanged; the compact formatter is prepared only.
+
+
+V1.4.4: [independent research intelligence, source feasibility and challenger readiness](v144-research-intelligence.md). The new layer is offline and observational; deployed models, active services, policy, delivery, grading and Bet Log are unchanged. New source acquisition remains disabled.
+
+V1.4.3: [recurring Sportsbet research, automatic A$5 hypothetical results and minimal Bet Log](v143-continuous-research.md). A new bounded recurring policy replaces the expired one-hour grant. The market worker runs separately from the unchanged SHADOW service; full V6 allocation and reserve remain protected. Earlier release statements below are historical snapshots.
+
+V1.4.2: [experimental NBA suggestions, real Sportsbet/Telegram run and Signals Ledger](v142-experimental-suggestions.md). The independent experimental feature is enabled; two genuine suggestions were issued from 86 quote-side candidates and accepted in one Telegram message. Five requests/eight credits consumed the reviewed finite allowance. Genuine settlement remains pending; the full live lifecycle is not yet verified. Qualified model gates remain unchanged.
+
+V1.4.1: [Melbourne daytime windows, quiet-hour delivery and optional bookmaker preparation](v141-daytime-research.md). The 60-second heartbeat is separate from acquisition; independent T−90/T−20 source tasks retain overnight fixture deadlines. Sportsbet remains primary; TAB/Ladbrokes adapters are offline preparation, with no new paid allowance or verified NBA prop coverage.
+
+V1.4 continuation: [resumable genuine benchmarks, independent research/SHADOW worker and verified Telegram canary](v14-live-research-foundation.md). Earlier coverage/readiness statements below are preserved historical snapshots.
+
+Latest continuation: [NBA-wide collection, reviewed quotas, genuine Sportsbet coverage and prospective research preparation](nba-collection-and-live-research.md).
+
 Later V1.2 update: [authenticated BDL integration results](v12-bdl-integration.md) records working ALL-STAR player-stat access, 81 genuine NBA player-games and a completed retrospective benchmark. The original empty-data findings below are historical.
 
 V1.1 supersedes the model-readiness protocol: see [v11-model-evaluation.md](v11-model-evaluation.md). The V1 verification counts below are preserved historical results, not the current suite count.

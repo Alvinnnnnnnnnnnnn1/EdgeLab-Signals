@@ -37,16 +37,18 @@ export const termsSchema = z.object({
   integerPush: z.literal(true), dnpVoid: z.literal(true), source: receiptSchema,
 }).strict();
 export type Terms = z.infer<typeof termsSchema>;
-export const eventMappingSchema=z.object({oddsId:id,event:eventSchema,verifiedAt:stamp,source:receiptSchema}).strict();
+export const eventMappingSchema=z.object({oddsId:id,event:eventSchema,verifiedAt:stamp,source:receiptSchema,sourceStartsAt:stamp.optional(),clockBridgePolicy:z.literal('unique-team-pair-earliest-clock/1').optional(),canonicalFixtureSource:receiptSchema.optional()}).strict();
 export const playerMappingSchema=z.object({eventId:id,description:id,playerId:id,player:id,teamId:id,verifiedAt:stamp,source:receiptSchema}).strict();
 export const mappingProofSchema=z.object({event:eventMappingSchema,player:playerMappingSchema}).strict();
 export const quoteSchema = z.object({
   event: eventSchema, playerId: id, player: id, teamId: id, prop: propSchema,
+  marketKey:z.enum(['player_points_alternate','player_rebounds_alternate','player_assists_alternate','player_threes_alternate']).optional(),
   side: z.enum(['over', 'under']), line: z.number().min(0).max(150).refine(v => Number.isInteger(v * 2), 'Only integer/half lines supported'),
   decimalOdds: z.number().gt(1).max(100), bookmaker: id,
   quotedAt: stamp, retrievedAt: stamp, expiresAt: stamp, source: receiptSchema,
   termsId: id.nullable(), mappingProof:mappingProofSchema, mappingHash: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict().superRefine((q, c) => {
+  if(q.marketKey&&q.marketKey!=={points:'player_points_alternate',rebounds:'player_rebounds_alternate',assists:'player_assists_alternate',threes:'player_threes_alternate'}[q.prop])c.addIssue({code:'custom',message:'Provider market key/statistic mismatch'});
   if(hash(q.mappingProof)!==q.mappingHash||hash(q.mappingProof.event.event)!==hash(q.event)||q.mappingProof.player.eventId!==q.event.id||q.mappingProof.player.playerId!==q.playerId||q.mappingProof.player.teamId!==q.teamId) c.addIssue({code:'custom',message:'Immutable mapping proof mismatch'});
   if (![q.event.homeId, q.event.awayId].includes(q.teamId)) c.addIssue({ code: 'custom', message: 'Quote team outside event' });
   if (ms(q.quotedAt) > ms(q.retrievedAt) || ms(q.retrievedAt) !== ms(q.source.retrievedAt) || ms(q.expiresAt) > ms(q.event.startsAt)) c.addIssue({ code: 'custom', message: 'Invalid quote chronology' });

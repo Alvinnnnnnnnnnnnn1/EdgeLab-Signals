@@ -3,6 +3,7 @@ import type { Config } from './config';
 import { Store, type Signal } from './store';
 import type { Fetcher } from '../providers/http';
 export interface NotificationTransport {
+  deliveryWindow?(signal:Signal,at:string):{state:'ready'|'deferred'|'expired';nextAt:string};
   send(signal:Signal,text:string):Promise<{guid:string;deliveredAt:string|null}>;
   reconcile?(signal:Signal,text:string):Promise<{guid:string}|null>;
   status(guid:string):Promise<{deliveredAt:string|null;failed:boolean}>;
@@ -15,12 +16,15 @@ export function message(signal:Signal) {
   return[
     `${signal.simulated?'[SIMULATED] ':''}EdgeLab Signals${signal.supersedes?' · Market update':''}`,
     `${q.event.league} · ${q.event.away} at ${q.event.home}`,
+    new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',dateStyle:'medium',timeStyle:'short'}).format(new Date(q.event.startsAt))+' · Melbourne',
     `${q.player} · ${q.side.toUpperCase()} ${q.line} ${q.prop}`,
     `${q.bookmaker} @ ${q.decimalOdds.toFixed(2)}`,
     `Model ${pct(f.win)} · break-even ${pct(1/q.decimalOdds)} · estimated EV ${pct(estimated!)}`,
     ...(f.push>0?[`Push ${pct(f.push)} · conditional break-even ${pct((1-f.push-(f.voidProbability??0))/q.decimalOdds)}`]:[]),
     ...((f.voidProbability??0)>0?[`DNP void ${(100*f.voidProbability!).toFixed(1)}%`]:[]),
     `Reasons: ${f.n} complete games; ${f.expectedMinutes.toFixed(1)} expected minutes; stressed EV ${pct(f.robustEV)}.`,
+    `Availability: ${f.inputs.context.status}; roster ${f.inputs.context.rosterVerified?'verified':'unverified'}.`,
+    `Validation: ${f.artifactHash?.slice(0,16)??f.version}.`,
     `Uncertainties: ${f.limitations.join(' ')}`,
     `Quote ${q.quotedAt} · expires ${q.expiresAt}`,
     'Research recommendation · 1 hypothetical unit for analysis.',
@@ -101,6 +105,9 @@ export async function dispatch(store:Store,transport:NotificationTransport,confi
       }
       if(!['pending','failed'].includes(out.state)||out.attempts>=3||ms(out.nextAt)>ms(at))continue;
       if(!quoteFresh(signal.decision.quote,at,config.screen.maxQuoteAgeSeconds,config.scan.minBeforeStartSeconds)){store.transition(out.id,'expired',at,'Original signal quote expired');continue;}
+      const permitted=transport.deliveryWindow?.(signal,at);
+      if(permitted?.state==='expired'){store.transition(out.id,'expired',at,'Opportunity expires before permitted notification window');continue;}
+      if(permitted?.state==='deferred'){store.transition(out.id,'pending',at,'Telegram quiet hours',null,Math.ceil((ms(permitted.nextAt)-ms(at))/1000));continue;}
       let refreshed:Revalidation;
       try{refreshed=await revalidate(signal);}catch{store.transition(out.id,'failed',clock(),'Pre-send source refresh failed',null,60);continue;}
       at=clock();

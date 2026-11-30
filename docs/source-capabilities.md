@@ -1,5 +1,17 @@
 # Source feasibility audit — 21 November 2026 (Melbourne)
 
+V1.4.4: [independent research intelligence, source feasibility and challenger readiness](v144-research-intelligence.md). The new layer is offline and observational; deployed models, active services, policy, delivery, grading and Bet Log are unchanged. New source acquisition remains disabled.
+
+V1.4.3: [recurring Sportsbet research, automatic A$5 hypothetical results and minimal Bet Log](v143-continuous-research.md). A new bounded recurring policy replaces the expired one-hour grant. The market worker runs separately from the unchanged SHADOW service; full V6 allocation and reserve remain protected. Earlier release statements below are historical snapshots.
+
+V1.4.2: [experimental NBA suggestions, real Sportsbet/Telegram run and Signals Ledger](v142-experimental-suggestions.md). The independent experimental feature is enabled; two genuine suggestions were issued from 86 quote-side candidates and accepted in one Telegram message. Five requests/eight credits consumed the reviewed finite allowance. Genuine settlement remains pending; the full live lifecycle is not yet verified. Qualified model gates remain unchanged.
+
+V1.4.1: [Melbourne daytime windows, quiet-hour delivery and optional bookmaker preparation](v141-daytime-research.md). The 60-second heartbeat is separate from acquisition; independent T−90/T−20 source tasks retain overnight fixture deadlines. Sportsbet remains primary; TAB/Ladbrokes adapters are offline preparation, with no new paid allowance or verified NBA prop coverage.
+
+V1.4 current evidence and remaining live-source gates: [live research foundation](v14-live-research-foundation.md). BDL ALL-STAR active-team and injury interfaces are implemented; genuine upcoming schema probing is deferred by the exhausted day allowance. Projected lineups remain GOAT-only and are not queried. Telegram is verified for the private destination; one integrated canary was accepted, with device delivery unobservable. Paid Sportsbet polling remains disabled.
+
+Latest continuation: [NBA-wide acquisition and the finite genuine Sportsbet coverage test](nba-collection-and-live-research.md). The findings below remain historical observations.
+
 Later V1.2 evidence: [authenticated BDL integration results](v12-bdl-integration.md). NBA ALL-STAR player statistics now work and 81 genuine player-games are imported; the initial unconfigured/zero-request findings below are preserved as historical observations.
 
 This separates published capability, old V6 observations, and new-project live tests. No inherited credential, quota receipt, source worker or dataset is reused. No plan or trial was purchased. API adapters alone do not establish current data access.
