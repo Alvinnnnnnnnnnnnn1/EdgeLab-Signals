@@ -1,0 +1,7 @@
+# Captured one-sided alternate player props
+
+Authentic `_alternate` NBA responses from the three verified books can contain Over prices without an Under outcome. Requiring an opposite price made every such alternate ineligible before numerical qualification. V1.6 now accepts a genuinely absent opposite only for the exact official alternate key. A present, conflicting, stale or malformed opposite cannot be dropped to use this path. Standard markets retain their paired-market checks.
+
+The actual single-offer raw implied probability replaces the unavailable no-vig benchmark. No Under quote, bookmaker margin or no-vig probability is manufactured. The model must exceed the quoted break-even probability and pass the existing probability/odds bands, EV, conservative sensitivity EV, disagreement, minutes/history, current source, expiry, family, exposure and delivery checks. Thresholds, PMFs and statistical artifacts do not change. Other-book prices compare identical full-game outcomes only; distinct lines retain separate calculations. TAB remains research-only.
+
+For verified integer-count full-game Over/Under props, Over9.5 is displayed as10+ with the original9.5 line; Over10 retains a push at10 and is not labelled10+. The immutable quote and original market key remain intact. Rejected valid numerical candidates remain WATCH with exact reasons; missing current evidence remains a data hold. Archived evaluations retain their original rules and clocks. No historical numerical pass is a live recommendation or independent performance evidence.

@@ -22,3 +22,11 @@ export function researchCategories(metrics:any){if(!metrics)return[];const p=met
 /** Pareto alternatives use probability AND conservative EV, within the SAME
  * fixture/player/statistic. This is research ranking, never issuance authority. */
 export function defensibleAlternatives(rows:{quote:Quote;metrics:any}[]){return rows.filter(r=>r.metrics&&!rows.some(x=>x!==r&&x.metrics&&x.quote.event.id===r.quote.event.id&&x.quote.playerId===r.quote.playerId&&x.quote.prop===r.quote.prop&&x.metrics.probability.win>=r.metrics.probability.win&&x.metrics.conservativeEV>=r.metrics.conservativeEV&&(x.metrics.probability.win>r.metrics.probability.win||x.metrics.conservativeEV>r.metrics.conservativeEV)));}
+
+/** No opposing price is inferred. Official alternate OU keys alone can use the actual single-offer price benchmark. */
+export const singleAlternate=(q:Quote)=>q.marketKey===ALTERNATE_KEYS[q.prop];
+
+export function selectionText(q:Pick<Quote,'marketKey'|'side'|'line'|'prop'>,label:string){const exact=q.side.toUpperCase()+' '+q.line+' '+label;if(!q.marketKey)return exact;if(!Number.isInteger(q.line)){const threshold=q.side==='over'?Math.ceil(q.line)+'+':Math.floor(q.line)+' or fewer';return 'ALTERNATE: '+threshold+' '+label+' ('+exact+')';}return 'ALTERNATE: '+exact+'; push at '+q.line;}
+
+/** A rejected, stale or malformed opposing outcome is not an absent one. */
+export function capturedSingleAlternate(s:Store,q:Quote){if(!singleAlternate(q))return false;let raw=cache.get(q.source.hash);if(!raw){const r=s.db.prepare('SELECT body FROM receipts WHERE hash=?').get(q.source.hash);if(!r||hash(String(r.body))!==q.source.hash)return false;raw=JSON.parse(String(r.body));if(cache.size>=8)cache.delete(cache.keys().next().value!);cache.set(q.source.hash,raw);}if(!providerMarkets(raw,q).length)return false;return!raw.bookmakers.filter((b:any)=>b.key===q.bookmaker).flatMap((b:any)=>b.markets??[]).filter((m:any)=>m.key===q.marketKey).flatMap((m:any)=>m.outcomes??[]).some((o:any)=>o.description===q.mappingProof.player.description&&o.point===q.line&&o.name===(q.side==='over'?'Under':'Over'));}
