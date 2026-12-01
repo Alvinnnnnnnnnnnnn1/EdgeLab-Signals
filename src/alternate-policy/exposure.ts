@@ -1,0 +1,3 @@
+import type{Store}from'../core/store';import type{Quote}from'../core/domain';
+/** Transaction-time control. All retained issues count, including earlier stages. */
+export function coreExposureBlock(s:Store,q:Quote):string|null{if(s.db.prepare("SELECT id FROM experimental_suggestions WHERE json_extract(body,'$.quote.event.id')=? AND json_extract(body,'$.quote.playerId')=? LIMIT 1").get(q.event.id,q.playerId))return'EXPLORATORY_CORRELATED_PLAYER_FIXTURE';if(s.db.prepare("SELECT id FROM experimental_suggestions WHERE json_extract(body,'$.quote.event.id')=? AND json_extract(body,'$.quote.prop')=? LIMIT 1").get(q.event.id,q.prop))return'EXPLORATORY_CORRELATED_FIXTURE_STATISTIC';return null;}
