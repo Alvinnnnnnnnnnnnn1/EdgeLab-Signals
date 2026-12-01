@@ -34,7 +34,8 @@ export class Telegram implements NotificationTransport{
   }
   private async submit(text:string){
     if(!this.config.networkEnabled||!this.verified())throw new TelegramFailure('telegram_unverified_or_network_disabled',false);
-    const chat=this.destination(),data=await this.request('sendMessage',{chat_id:chat,text,protect_content:true}) as {message_id?:number;chat?:{id?:number;type?:string}};
+    const presentation=text.startsWith('🏀 <b>EdgeLab | NBA Signal</b>\n\nFixture: ')&&text.endsWith('📋 PAPER ONLY — No real-money wager')?{parse_mode:'HTML' as const}:{};
+    const chat=this.destination(),data=await this.request('sendMessage',{chat_id:chat,text,...presentation,protect_content:true}) as {message_id?:number;chat?:{id?:number;type?:string}};
     if(!Number.isSafeInteger(data?.message_id)||String(data.chat?.id)!==chat||data.chat?.type!=='private')throw new TelegramFailure('telegram_submission_identity_uncertain',true);
     return{guid:String(data.message_id),deliveredAt:null};
   }
