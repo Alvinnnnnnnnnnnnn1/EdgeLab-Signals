@@ -11,7 +11,7 @@ import {assessConfiguredOffer,currentPlayerEvidence} from '../suggestions/engine
 import {comparableSides} from '../research/markets';
 import {BOOKMAKERS,bookSchema,VERSION,type Bookmaker,type Availability} from './contracts';
 import type {Registry} from '../providers/identity';
-export interface Offer {quote:Quote;opposite:Quote|null;forecastId:string;artifactHash:string;modelVersion:string;win:number;push:number;loss:number;breakEven:number;estimatedEV:number;fair:number;assessment:ReturnType<typeof assessConfiguredOffer>;}
+export interface Offer {quote:Quote;opposite:Quote|null;forecastId:string;artifactHash:string;modelVersion:string;win:number;push:number;loss:number;breakEven:number;estimatedEV:number;fair:number|null;assessment:ReturnType<typeof assessConfiguredOffer>;}
 export interface Exclusion {bookmaker:string;prop?:Prop;playerId?:string;line?:number;side?:string;state:Availability;reason:string;}
 export interface MarketDecision {id:string;at:string;version:typeof VERSION;state:'VERIFIED_OFFERS'|'NO_VERIFIED_OFFER';offers:Offer[];selected:Offer[];alternatives:Record<string,{quote:Quote}[]>;sourcePriceQuotes?:Quote[];exclusions:Exclusion[];availability:{bookmaker:Bookmaker;prop:Prop;state:Availability;verifiedQuoteSides:number;enabled:boolean}[];forecastRefs:{id:string;artifactHash:string;modelVersion:string;inputHash:string}[];independentBookmakers:false;}
 const reason=(e:unknown)=>e instanceof Error?e.message:'SOURCE_ERROR';
@@ -47,7 +47,7 @@ export function compareOffers(store:Store,quotes:Quote[],terms:Terms[],forecasts
  for(const q of valid){const p=pairKey(q),s=sideKey(q);pairIndex.set(p,[...(pairIndex.get(p)??[]),q]);sideIndex.set(s,[...(sideIndex.get(s)??[]),q]);}for(const f of forecasts){const k=forecastKey(f);forecastIndex.set(k,[...(forecastIndex.get(k)??[]),f]);}
  for(const q of valid){try{
   const opposite=(pairIndex.get(pairKey(q))??[]).filter(p=>p.side!==q.side),same=sideIndex.get(sideKey(q))??[];if(options.metrics)options.metrics.pairLookups++;if((opposite.length!==1&&!(options.allowOneSidedAlternates&&capturedSingleAlternate(store,q)&&opposite.length===0))||same.length!==1)throw Error('MISSING_OR_AMBIGUOUS_MARKET_SIDE');const pair=opposite[0]??null;if(pair&&Math.abs(ms(q.retrievedAt)-ms(pair.retrievedAt))>30000)throw Error('PAIR_RETRIEVAL_TIMESTAMP_MISMATCH');
-  const fair=pair?(q.side==='over'?comparableSides(q,pair).over:comparableSides(pair,q).under):1/q.decimalOdds;verifiedSides.set(`${q.bookmaker}:${q.prop}`,(verifiedSides.get(`${q.bookmaker}:${q.prop}`)??0)+1);
+  const fair=pair?(q.side==='over'?comparableSides(q,pair).over:comparableSides(pair,q).under):null;verifiedSides.set(`${q.bookmaker}:${q.prop}`,(verifiedSides.get(`${q.bookmaker}:${q.prop}`)??0)+1);
   if(!comparisonEnabled)continue;
   if(!enabled[q.bookmaker as Bookmaker].includes(q.prop))throw Error('BOOKMAKER_MARKET_DISABLED');
   const matches=forecastIndex.get(forecastKey(q))??[];if(matches.length!==1)throw Error('EXACT_FROZEN_FORECAST_MISSING_OR_AMBIGUOUS');const f=matches[0],t=terms.find(t=>t.id===q.termsId)!;const checkKey=hash([f.event,f.playerId,f.teamId]);if(!playerChecks.has(checkKey)){if(options.metrics)options.metrics.playerSourceChecks++;try{currentPlayerEvidence(store,f,at);playerChecks.set(checkKey,null);}catch(e){playerChecks.set(checkKey,(e as Error).message);}}if(playerChecks.get(checkKey))throw Error(playerChecks.get(checkKey)!);sourceOffers.push({quote:q,opposite:pair});const assessment=assessConfiguredOffer(store,q,pair,f,t,at);
