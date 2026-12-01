@@ -10,11 +10,15 @@ import {productionDue} from '../research-advanced/prospective';
 import {HybridJournal,type ComparisonPlan} from './journal';
 import {productionManifest} from './manifest';
 export const COMPARISON_LEASE_SECONDS=150;
-export function verifiedPlan(path:string):ComparisonPlan{
- const plan=JSON.parse(readFileSync(path,'utf8')) as ComparisonPlan;
+type OperationalComparisonPlan=ComparisonPlan&{operationalRepair?:{release:string;code:ComparisonPlan['code']}};
+export const comparisonCommit=(plan:OperationalComparisonPlan)=>plan.operationalRepair?.code.commit??plan.code.commit;
+export function verifiedPlan(path:string):OperationalComparisonPlan{
+ const plan=JSON.parse(readFileSync(path,'utf8')) as OperationalComparisonPlan;
  const release=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
  if(plan.code.dirty||!/^[a-f0-9]{40}$/.test(plan.code.commit)||!Object.keys(plan.code.files).includes('src/production/journal.ts'))throw new Error('PINNED_COMPARISON_CODE_REQUIRED');
- if(hash(productionManifest(release))!==hash(plan.code.files))throw new Error('PINNED_COMPARISON_CODE_CHANGED');
+ const actual=productionManifest(release),repair=plan.operationalRepair,expected=repair?.code??plan.code;
+ if(repair&&(resolve(repair.release)!==release||repair.code.dirty||!/^[a-f0-9]{40}$/.test(repair.code.commit)||hash(Object.keys(plan.code.files).sort())!==hash(Object.keys(actual).sort())||Object.entries(plan.code.files).some(([f,h])=>f!=='src/production/supervisor.ts'&&actual[f]!==h)))throw new Error('FROZEN_COMPARATOR_CLOSURE_CHANGED');
+ if(hash(actual)!==hash(expected.files))throw new Error('PINNED_COMPARISON_CODE_CHANGED');
  if(resolve(plan.sourcePath)===resolve(plan.journalPath)||!resolve(plan.sourcePath).startsWith(resolve('.local')+'/'))throw new Error('SEPARATE_PRIVATE_SOURCE_REQUIRED');
  return plan;
 }
@@ -43,7 +47,7 @@ export async function runComparisonWorker(planPath:string){
  try{while(!stopping){
   const at=nowISO(),gap=Date.now()-lastTick;lastTick=Date.now();if(gap>30000)task?.cancel('COMPARISON_SLEEP_WAKE_GAP');
   const due=productionDue(source,at);if(due)task?.cancel('YIELD_TO_PRODUCTION_DEADLINE');
-  const renewed=comparisonHeartbeat(j,owner,at,{at,pid:process.pid,version:'1.4.7',commit:plan.code.commit,state:task?'working':due?'yielded':'waiting',childPID:task?.child.pid??null,lastGapMs:gap,networkRequests:0,outboundMessages:0,sourceReadOnly:true,journalOnlyWrites:true});
+  const renewed=comparisonHeartbeat(j,owner,at,{at,pid:process.pid,version:'1.4.7',commit:comparisonCommit(plan),state:task?'working':due?'yielded':'waiting',childPID:task?.child.pid??null,lastGapMs:gap,networkRequests:0,outboundMessages:0,sourceReadOnly:true,journalOnlyWrites:true});
   if(renewed==='busy'){task?.cancel('JOURNAL_BUSY_YIELD');await new Promise(r=>setTimeout(r,1000));continue;}if(!renewed){task?.cancel('COMPARISON_OWNERSHIP_LOST');throw new Error('COMPARISON_OWNERSHIP_LOST');}
   if(!task&&!due){const kind=Date.now()>=nextReport?'report':Date.now()>=nextRegister?'register':null;if(kind){
    task=boundedComparisonChild(planPath,owner,kind);if(kind==='report')nextReport=Date.now()+300000;else nextRegister=Date.now()+15000;
