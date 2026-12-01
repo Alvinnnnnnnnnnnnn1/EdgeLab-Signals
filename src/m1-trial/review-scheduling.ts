@@ -13,6 +13,7 @@ export function cachedTrialReviewCurrent(s:Store,j:EngineeringJournal,m:TrialMar
  [s.db,`SELECT 1 FROM experimental_grades g JOIN experimental_suggestions p ON p.id=g.signal_id WHERE json_extract(p.body,'$.quote.event.id') IN (${marks}) AND g.at>? LIMIT 1`,[...ids,after]],
  [s.db,"SELECT 1 FROM quota WHERE provider='odds' AND at>? LIMIT 1",[after]],
  [s.db,"SELECT 1 FROM confirmed_placement_receipts WHERE at>? LIMIT 1",[after]]];
+ queries.sort((a,b)=>Number(/JOIN/.test(a[1]))-Number(/JOIN/.test(b[1])));
  for(const[db,sql,args]of queries)if(db.prepare(sql).get(...args as any[]))return false;return{at:after,id:String(latest.id)};
 }
 export function reviewMayRun(s:Store,result:any,at:string){if(result?.state!=='COMPLETE')return false;return!s.db.prepare("SELECT id FROM recurring_market_jobs WHERE state IN ('queued','deferred','observed','requesting') AND deadline>? AND due_at<=? LIMIT 1").get(at,new Date(Date.parse(at)+30*60000).toISOString());}
