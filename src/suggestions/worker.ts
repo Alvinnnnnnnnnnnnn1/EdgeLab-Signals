@@ -1,3 +1,4 @@
+import{marketProgressKeeper,marketProgressStore}from'./worker-progress';
 import{activatePaidAccount}from'./paid-account';
 import{recurringHTTP}from'./recurring-policy';
 import{activateV16}from'../v16/activation';
@@ -26,6 +27,7 @@ function log(value:unknown){mkdirSync('.local/logs',{recursive:true,mode:0o700})
 export function renewMarketOwner(store:Store,token:string,at=nowISO()){if(!store.renew('recurring-market-worker',token,at,150))throw new Error('Recurring worker lease expired');}
 export async function recurringWorker(store:Store,readConfig:()=>Config,policyPath:string,signal:AbortSignal){
   const lease=store.acquire('recurring-market-worker',nowISO(),150);if(!lease)throw new Error('A recurring market worker already owns this database');
+  const rawStore=store;let renewalError:unknown;const checkpoint=marketProgressKeeper(()=>{if(renewalError)throw renewalError;renewMarketOwner(rawStore,lease);},(phase,units)=>{const at=nowISO();rawStore.set('recurring:progress',{at,pid:process.pid,phase,workUnits:units});rawStore.set('recurring:worker',{at,state:'running',pid:process.pid,phase});},()=>!rawStore.db.isTransaction);store=marketProgressStore(rawStore,(phase,n)=>{if(renewalError)throw renewalError;checkpoint(phase,n);});const progressTimer=setInterval(()=>{try{checkpoint('cycle-wait',0);}catch(e){renewalError=e;}},20000);
   try{const p=readRecurringPolicy(policyPath,nowISO());if(p.account){activatePaidAccount(store,p,policyPath,lease,nowISO());await recurringHTTP(store,readConfig(),policyPath,nowISO).get('/v4/sports',{},0,0,true);}activateV16(store,policyPath,lease,nowISO());}catch(e){log({at:nowISO(),state:'v16_activation_held',reason:(e as Error).message});}
   let diagnostics:ChildProcess|null=null,lastDiagnosticAttempt=0,lastV16Review=0,childKind:'research'|'analytics'|'v16'|null=null;
   try{while(!signal.aborted){const at=nowISO(),config=readConfig(),previous=store.get<{at:string}>('recurring:worker');
@@ -52,5 +54,5 @@ export async function recurringWorker(store:Store,readConfig:()=>Config,policyPa
     if(!signal.aborted){try{v16Cycle(store,{name:'recurring-market-worker',token:lease},nowISO,{skipResearch:!!imminent});}catch(e){log({at:nowISO(),state:'v16_held',reason:(e as Error).message});}}
     renewMarketOwner(store,lease);store.set('recurring:worker',{at:nowISO(),state:'waiting'});
     await new Promise<void>(resolve=>{const timer=setTimeout(done,delay);function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});if(signal.aborted)done();});
-  }}finally{if(diagnostics){const child=diagnostics;await new Promise<void>(resolve=>{if(child.exitCode!==null){resolve();return;}const timer=setTimeout(resolve,3000);child.once('exit',()=>{clearTimeout(timer);resolve();});child.kill('SIGTERM');});}store.set('recurring:worker',{at:nowISO(),state:'stopped'});store.release('recurring-market-worker',lease);closeOpportunityJournal();closeV16();}
+  }}finally{clearInterval(progressTimer);if(diagnostics){const child=diagnostics;await new Promise<void>(resolve=>{if(child.exitCode!==null){resolve();return;}const timer=setTimeout(resolve,3000);child.once('exit',()=>{clearTimeout(timer);resolve();});child.kill('SIGTERM');});}store.set('recurring:worker',{at:nowISO(),state:'stopped'});store.release('recurring-market-worker',lease);closeOpportunityJournal();closeV16();}
 }
