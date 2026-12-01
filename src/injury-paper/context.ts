@@ -1,6 +1,6 @@
 import {hash,ms,assertReceipt,type Event,type Receipt} from '../core/domain';
 import type {Store} from '../core/store';
-export const INJURY_POLICY=Object.freeze({version:'injury-aware-paper/2',liveMaxAgeSeconds:86400,historicalMaxAgeSeconds:86400,minContextGames:10,reviewDays:7,parameters:'Frozen statistical artifacts; conditional empirical minutes, no universal injury bonus',missingRole:'HOLD material unsupported role response; missing confirmed starters stay unknown'});
+export const INJURY_POLICY=Object.freeze({version:'injury-aware-paper/3',liveMaxAgeSeconds:86400,historicalMaxAgeSeconds:86400,minContextGames:10,reviewDays:7,parameters:'Frozen statistical artifacts; conditional empirical minutes, no universal injury bonus',missingRole:'HOLD material unsupported role response; missing confirmed starters stay unknown',rotationEvidence:'Latest unambiguous correction; verified earlier final current-team/season participation; unresolved source evidence holds'});
 export const INJURY_POLICY_HASH=hash(INJURY_POLICY);
 export interface InjuryEntry {playerId:string;player:string;teamId:string;status:string;description:string;source:Receipt;}
 export interface InjurySweep {id:string;at:string;oldestAt:string;sources:Receipt[];entries:InjuryEntry[];}
