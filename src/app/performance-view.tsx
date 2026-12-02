@@ -1,0 +1,63 @@
+import Link from 'next/link';
+import type {performanceView,DashboardQuery} from '../dashboard/performance';
+import {parameter} from '../dashboard/performance';
+import {percent,time,Metric,Empty} from './ui';
+
+export type View=ReturnType<typeof performanceView>;
+export const money=(v:number|null)=>v===null?'—':`${v<0?'−':''}A$${new Intl.NumberFormat('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(v))}`;
+export const tone=(v:number|null)=>v===null||v===0?'neutral':v>0?'positive':'negative';
+function href(path:string,q:DashboardQuery,change:Record<string,string>={}) {
+  const p=new URLSearchParams();for(const k of ['version','cohort','from','to','result']){const value=change[k]??parameter(q[k]);if(value&&value!=='all')p.set(k,value);}
+  return path+(p.size?'?'+p.toString():'');
+}
+export function VersionTabs({data:d,path,query}:{data:View;path:string;query:DashboardQuery}) {
+  return <section className="version-picker" aria-label="Performance model filters">
+    <div className="section-title"><h2>Model version</h2><span>Attributed from each original issued record</span></div>
+    <nav className="version-tabs" aria-label="Model versions">{d.versions.map(v=><Link href={href(path,query,{version:v.key})} key={v.key} aria-current={v.key===d.selected?'page':undefined}><span>{v.label}</span><b>{v.count}</b></Link>)}</nav>
+    <p className="muted provenance-note">Selection-projection versions take precedence only with matching frozen lineage and probability. Otherwise, the recorded forecast version or legacy artifact version is used. Missing or conflicting provenance stays Unknown. Deployment and policy revisions are separate.</p>
+  </section>;
+}
+export function PerformanceCards({data:d}:{data:View}) {
+  const s=d.summary;
+  return <><div className="metrics performance-metrics" data-view={d.selected}>
+    <Metric label="Total suggestions" value={s.total} sub={`${s.push} push · ${s.void} void`}/>
+    <Metric label="Won / Lost / Pending" value={`${s.won} / ${s.lost} / ${s.pending}`} sub="Pending results stay outside realised ROI"/>
+    <div className={`metric ${tone(s.profitAUD)}`}><span>Hypothetical cumulative P/L</span><strong>{money(s.profitAUD)}</strong><small>A$5 per original issued selection</small></div>
+    <div className={`metric ${tone(s.roi)}`}><span>Hypothetical ROI</span><strong>{percent(s.roi)}</strong><small>{s.settled} settled · {money(s.turnoverAUD)} hypothetical turnover</small></div>
+  </div><div className="summary-strip"><span>Hit rate <strong>{percent(s.hitRate)}</strong> · {s.won+s.lost} decisive outcomes</span><span>{d.selectedLabel}</span><span>Snapshot {time(d.at)} · refreshes every 30 seconds while visible</span></div></>;
+}
+export function Filters({data:d,path}:{data:View;path:string}) {
+  return <form action={path} method="get" className="filters performance-filters">
+    <input type="hidden" name="version" value={d.selected}/>
+    <label><span>Recorded cohort</span><select name="cohort" defaultValue={d.cohort}><option value="all">All recorded cohorts</option>{d.cohorts.map(c=><option key={c.key} value={c.key}>{c.label} ({c.count})</option>)}</select></label>
+    <label><span>From</span><input type="date" name="from" defaultValue={d.from}/></label>
+    <label><span>To</span><input type="date" name="to" defaultValue={d.to}/></label>
+    <label><span>Result</span><select name="result" defaultValue={d.result}><option value="">All results</option>{['won','lost','pending','push','void'].map(r=><option key={r} value={r}>{r[0].toUpperCase()+r.slice(1)}</option>)}</select></label>
+    <button type="submit">Apply filters</button><Link href={path} className="reset-link">Reset</Link>
+  </form>;
+}
+export function ScopeNote({data:d}:{data:View}) {
+  return <div className="scope-note"><p>Performance scope: <strong>{d.selectedLabel}</strong> · {d.rows.length} original issued selections. Date, result and cohort filters apply to every statistic and table in this view.</p>
+    <p>{d.byCohort.length>1?'This view combines distinct recorded cohorts; use the cohort filter or the separate comparison below. ':''}Pregame issuance is a timing fact, not proof of independent validation. Retrospective research candidates are excluded; explicit test/retrospective issue records, if present, are labelled separately.</p>
+    {d.accountingWarnings.length>0&&<p role="alert">{d.accountingWarnings.length} persisted grades differ from the original-price arithmetic. Recorded results are preserved; investigate the existing settlement evidence.</p>}
+    {!!d.duplicateIDs&&<p>{d.duplicateIDs} repeated issue IDs across ledgers are counted once. Distinct historical family positions remain included.</p>}
+  </div>;
+}
+export function CumulativeChart({data:d}:{data:View}) {
+  if(!d.rows.length)return <Empty title="No recorded selections in this view" text="Choose another version or clear the filters. Missing records are not estimated."/>;
+  const values=[0,...d.rows.map(r=>r.cumulativeProfitAUD)],lo=Math.min(...values),hi=Math.max(...values),range=hi-lo||1;
+  const x=(i:number)=>44+i/(values.length-1)*700,y=(v:number)=>20+(hi-v)/range*160;
+  return <section className="panel padded chart-panel"><div className="section-title"><div><h2>Cumulative hypothetical return</h2><p className="muted">A$5 positions · chronological issuance order · latest persisted grades</p></div><strong className={tone(d.summary.profitAUD)}>{money(d.summary.profitAUD)}</strong></div>
+    <svg viewBox="0 0 780 215" role="img" aria-label={`Cumulative hypothetical profit for ${d.rows.length} selections: ${money(d.summary.profitAUD)}`}>
+      <line x1="44" x2="744" y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".25" strokeDasharray="4 5"/>
+      <polyline fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" className={tone(d.summary.profitAUD)} points={values.map((v,i)=>`${x(i)},${y(v)}`).join(' ')}/>
+      <text x="44" y="205">First issued</text><text x="744" y="205" textAnchor="end">Latest issued</text><text x="44" y="12">{money(hi)}</text><text x="744" y="190" textAnchor="end">{money(lo)}</text>
+    </svg></section>;
+}
+export function CohortComparison({data:d}:{data:View}) {
+  return <section className="panel padded"><div className="section-title"><h2>Version and cohort comparison</h2><span>Separate recorded populations · current filters applied</span></div>
+    {d.comparison.length?<div className="table-scroll"><table><thead><tr><th>Prediction version / recorded cohort</th><th>Issued</th><th>Won / Lost / Pending</th><th>Settled</th><th>P/L</th><th>ROI</th><th>Hit rate</th></tr></thead><tbody>{d.comparison.map((g,i)=><tr key={i}><td><strong>{g.version}</strong><small>{g.cohort}</small></td><td>{g.total}</td><td>{g.won} / {g.lost} / {g.pending}</td><td>{g.settled}</td><td className={tone(g.profitAUD)}>{money(g.profitAUD)}</td><td className={tone(g.roi)}>{percent(g.roi)}</td><td>{percent(g.hitRate)}</td></tr>)}</tbody></table></div>:<Empty title="No comparison sample" text="No issued selections match these filters."/>}
+    <p className="note muted">Different dates, prices, qualification policies and correlated player/game exposures limit comparisons. These results do not establish a predictive or profitable advantage. Unknown cohorts are never assigned to the current experiment.</p>
+  </section>;
+}
+export function PerformanceLoading(){return <div className="analytics-loading" role="status" aria-live="polite"><p>Loading recorded performance…</p><div className="metrics">{[1,2,3,4].map(i=><div className="metric skeleton" key={i}><span/><strong/><small/></div>)}</div></div>;}
