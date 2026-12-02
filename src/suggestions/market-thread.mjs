@@ -1,0 +1,3 @@
+import{parentPort,workerData}from'node:worker_threads';import{tsImport}from'tsx/esm/api';
+const controller=new AbortController();const receive=m=>{if(m?.type==='stop')controller.abort();};parentPort.on('message',receive);
+try{const{Store}=await tsImport('../core/store.ts',import.meta.url),{loadConfig}=await tsImport('../core/config.ts',import.meta.url),{recurringWorker}=await tsImport('./worker.ts',import.meta.url);const s=new Store(workerData.database);try{await recurringWorker(s,()=>loadConfig(workerData.configPath),workerData.policyPath,controller.signal);}finally{s.close();}}finally{parentPort.off('message',receive);parentPort.close();}

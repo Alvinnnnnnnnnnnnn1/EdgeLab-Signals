@@ -1,4 +1,7 @@
 import{marketProgressKeeper,marketProgressStore}from'./worker-progress';
+import{isMainThread,parentPort}from'node:worker_threads';
+import{marketController}from'./market-controller';
+import{fenceMarketExecution}from'./market-execution';
 import{activatePaidAccount}from'./paid-account';
 import{recurringHTTP}from'./recurring-policy';
 import{activateV16}from'../v16/activation';
@@ -26,7 +29,10 @@ export const marketTickDelay=(state:unknown,minIntervalSeconds?:number)=>minInte
 function log(value:unknown){mkdirSync('.local/logs',{recursive:true,mode:0o700});const path='.local/logs/markets.jsonl';if(existsSync(path)&&statSync(path).size>1000000)renameSync(path,`${path}.1`);appendFileSync(path,JSON.stringify(value)+'\n',{mode:0o600});}
 export function renewMarketOwner(store:Store,token:string,at=nowISO()){if(!store.renew('recurring-market-worker',token,at,150))throw new Error('Recurring worker lease expired');}
 export async function recurringWorker(store:Store,readConfig:()=>Config,policyPath:string,signal:AbortSignal){
+  if(isMainThread)return marketController(store,readConfig,policyPath,signal);
+  if(signal.aborted)return;
   const lease=store.acquire('recurring-market-worker',nowISO(),150);if(!lease)throw new Error('A recurring market worker already owns this database');
+  fenceMarketExecution(store,lease,value=>parentPort?.postMessage(value));
   const rawStore=store;let renewalError:unknown;const checkpoint=marketProgressKeeper(()=>{if(renewalError)throw renewalError;renewMarketOwner(rawStore,lease);},(phase,units)=>{const at=nowISO();rawStore.set('recurring:progress',{at,pid:process.pid,phase,workUnits:units});rawStore.set('recurring:worker',{at,state:'running',pid:process.pid,phase});},()=>!rawStore.db.isTransaction);store=marketProgressStore(rawStore,(phase,n)=>{if(renewalError)throw renewalError;checkpoint(phase,n);});const progressTimer=setInterval(()=>{try{checkpoint('cycle-wait',0);}catch(e){renewalError=e;}},20000);
   try{const p=readRecurringPolicy(policyPath,nowISO());if(p.account){activatePaidAccount(store,p,policyPath,lease,nowISO());await recurringHTTP(store,readConfig(),policyPath,nowISO).get('/v4/sports',{},0,0,true);}activateV16(store,policyPath,lease,nowISO());}catch(e){log({at:nowISO(),state:'v16_activation_held',reason:(e as Error).message});}
   let diagnostics:ChildProcess|null=null,lastDiagnosticAttempt=0,lastV16Review=0,childKind:'research'|'analytics'|'v16'|null=null;
