@@ -45,10 +45,10 @@ export function originOf(s:Evidence):Origin {
     Number.isFinite(clock(f.at))&&clock(f.at)<=clock(s.at)&&clock(s.at)<clock(s.quote.event.startsAt)&&
     clock(s.quote.quotedAt)<=clock(s.at)&&clock(s.quote.retrievedAt)<=clock(s.at);
   const timing=test?'Test / simulated':retrospective?'Retrospective':pregame?'Recorded pregame issues':'Timing / cohort unknown';
-  const cohortLabel=timing+(experimentId?` · experiment ${experimentId.slice(0,12)}`:' · no experiment ID')+(selectionPolicy?` · ${selectionPolicy}`:'');
+  const acquisition=(s as any).acquisition;const cohortLabel=(acquisition?'Acquisition '+acquisition.version+' · '+acquisition.cohortId.slice(0,12)+' · ':'')+timing+(experimentId?` · experiment ${experimentId.slice(0,12)}`:' · no experiment ID')+(selectionPolicy?` · ${selectionPolicy}`:'');
   return{version:selected,forecastVersion,projectionVersion,basis,model:typeof f.model==='string'?f.model:null,
     artifactHash:typeof f.artifactHash==='string'?f.artifactHash:null,experimentId,selectionPolicy,
-    cohortKey:hash([timing,experimentId,selectionPolicy]),cohortLabel};
+    cohortKey:hash([timing,experimentId,selectionPolicy,...(acquisition?[acquisition.cohortId]:[])]),cohortLabel};
 }
 
 const table=(s:Store,name:string)=>!!s.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'AND name=?").get(name);
