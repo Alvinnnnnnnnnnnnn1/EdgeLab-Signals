@@ -34,9 +34,10 @@ export const gameLogSchema = z.object({
 export type GameLog = z.infer<typeof gameLogSchema>;
 export const termsSchema = z.object({
   id, bookmaker: id, prop: propSchema, league: leagueSchema, includesOvertime: z.literal(true),
-  integerPush: z.literal(true), dnpVoid: z.literal(true), source: receiptSchema,
-}).strict();
+  integerPush: z.literal(true).nullable(), lineScope:z.literal('HALF_ONLY').optional(), dnpVoid: z.literal(true), source: receiptSchema,
+}).strict().refine(t=>t.integerPush===true||t.lineScope==='HALF_ONLY','Unknown push rules permit half-integer lines only');
 export type Terms = z.infer<typeof termsSchema>;
+export const termsSupportLine=(t:Terms,line:number)=>t.lineScope==='HALF_ONLY'?Number.isInteger(line-.5):t.integerPush===true;
 export const eventMappingSchema=z.object({oddsId:id,event:eventSchema,verifiedAt:stamp,source:receiptSchema,sourceStartsAt:stamp.optional(),clockBridgePolicy:z.literal('unique-team-pair-earliest-clock/1').optional(),canonicalFixtureSource:receiptSchema.optional()}).strict();
 export const playerMappingSchema=z.object({eventId:id,description:id,playerId:id,player:id,teamId:id,verifiedAt:stamp,source:receiptSchema}).strict();
 export const mappingProofSchema=z.object({event:eventMappingSchema,player:playerMappingSchema}).strict();

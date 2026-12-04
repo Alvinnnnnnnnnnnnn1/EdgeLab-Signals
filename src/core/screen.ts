@@ -1,4 +1,4 @@
-import { quoteSchema, contextSchema, termsSchema, quoteFresh, assertReceipt, ev, hash, ms, type Quote, type Context, type Terms, type GameLog, type Decision } from './domain';
+import { termsSupportLine, quoteSchema, contextSchema, termsSchema, quoteFresh, assertReceipt, ev, hash, ms, type Quote, type Context, type Terms, type GameLog, type Decision } from './domain';
 import { forecast, MODEL_VERSION } from './models';
 import type { LiveValidation } from '../providers/import';
 import { isResearchValidation,researchForecast } from '../research/inference';
@@ -14,6 +14,7 @@ export function screen(quote:Quote,logs:GameLog[],context:Context|null,terms:Ter
   if(!terms||terms.id!==q.termsId)reasons.push('Verified exact market terms missing');
   else {
     termsSchema.parse(terms);
+    if(!termsSupportLine(terms,q.line))reasons.push('SETTLEMENT_LINE_SCOPE_UNVERIFIED');
     try{assertReceipt(terms.source,at,simulated);}catch(e){reasons.push((e as Error).message);}
     if(terms.bookmaker!==q.bookmaker||terms.prop!==q.prop||terms.league!==q.event.league)reasons.push('Terms do not cover exact market');
   }

@@ -1,6 +1,6 @@
 import{MARKET_PROP,providerMarkets,isAlternate}from'../v16/markets';
 import { z } from 'zod';
-import { id, stamp, quoteSchema, hash, ms, type Prop, type Receipt, type Quote, type Terms, type League } from '../core/domain';
+import { termsSupportLine, id, stamp, quoteSchema, hash, ms, type Prop, type Receipt, type Quote, type Terms, type League } from '../core/domain';
 import { exactEvent, exactPlayer, type Registry } from './identity';
 import { JsonHTTP } from './http';
 const outcomeSchema = z.object({ name: z.string(), description: z.string().optional(), price: z.number(), point: z.number().optional() });
@@ -26,6 +26,7 @@ export function normalizeOdds(raw: unknown, receipt: Receipt, registry: Registry
         const p = exactPlayer(registry, event.id, o.description);
         const matching=terms.filter(t=>t.bookmaker===b.key&&t.prop===prop&&t.league===event.league),scoped=marketTerms?.[b.key+':'+m.key],explicit=matching.filter(t=>t.id===scoped),alternateIDs=new Set(Object.entries(marketTerms??{}).filter(([key])=>key.endsWith('_alternate')).map(([,id])=>id));
         const exactTerms=isAlternate(m.key)?explicit:explicit.length?explicit:matching.filter(t=>!alternateIDs.has(t.id));
+        if(exactTerms.length===1&&!termsSupportLine(exactTerms[0],o.point))throw Error('SETTLEMENT_LINE_SCOPE_UNVERIFIED');
         const q = quoteSchema.parse({...(isAlternate(m.key)?{marketKey:m.key}:{}), event, playerId: p.playerId, player: p.player, teamId: p.teamId, prop, side: o.name.toLowerCase(), line: o.point, decimalOdds: o.price, bookmaker: b.key,
           quotedAt: m.last_update, retrievedAt: receipt.retrievedAt, expiresAt: new Date(Math.min(ms(event.startsAt) - 120000, ms(m.last_update) + 180000)).toISOString(), source: receipt, termsId: exactTerms.length === 1 ? exactTerms[0].id : null, mappingProof:{event:registry.events.find(e=>e.event.id===event.id),player:registry.players.find(x=>x.eventId===event.id&&x.description===o.description)}, mappingHash: p.mappingHash });
         quotes.push(q);provenance.set(q,identity);
