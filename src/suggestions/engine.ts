@@ -92,12 +92,18 @@ export function issueQualifiedSuggestions(store:Store,config:Config,eligible:Qua
 
 export function archivePricedCandidates(store:Store,quotes:Quote[],at:string,provided?:ExperimentalForecast[],options:{allowOneSidedAlternates?:boolean}={}){
   const forecasts=provided??marketForecasts(store,at,[...new Set(quotes.map(q=>q.event.id))]);let inserted=0;
+  const forecastIndex=new Map<string,ExperimentalForecast[]>(),pairIndex=new Map<string,Quote[]>();
+  const forecastKey=(x:{event:Quote['event'];playerId:string;teamId:string;prop:string})=>hash([x.event,x.playerId,x.teamId,x.prop]);
+  const pairKey=(q:Quote)=>hash([q.event,q.playerId,q.teamId,q.prop,q.line,q.bookmaker,q.termsId,q.marketKey??null]);
+  for(const f of forecasts)if(ms(f.at)<=ms(at)&&f.inputHash===hash(f.inputs)){const k=forecastKey(f);forecastIndex.set(k,[...(forecastIndex.get(k)??[]),f]);}
+  for(const q of quotes){const k=pairKey(q);pairIndex.set(k,[...(pairIndex.get(k)??[]),q]);}
+  const insert=store.db.prepare('INSERT OR IGNORE INTO experimental_candidates VALUES (?,?,?)');
   for(const raw of quotes){const q=quoteSchema.parse(raw);retained(store,q.source,at);if(ms(at)>=ms(q.event.startsAt)||ms(q.retrievedAt)>=ms(q.event.startsAt)||ms(q.quotedAt)>=ms(q.event.startsAt))continue;
-    const matches=forecasts.filter(f=>hash(f.event)===hash(q.event)&&f.playerId===q.playerId&&f.teamId===q.teamId&&f.prop===q.prop&&ms(f.at)<=ms(at)&&f.inputHash===hash(f.inputs)),f=matches.length===1?matches[0]:null,id=hash(['observed-pregame-candidate',q,f?.id??null]);
+    const matches=forecastIndex.get(forecastKey(q))??[],f=matches.length===1?matches[0]:null,id=hash(['observed-pregame-candidate',q,f?.id??null]);
     let trialQualification:undefined|{state:'ELIGIBLE'|'REJECTED';reason:string|null};
-    if(store.get<any>('production:m1-trial')?.enabled){try{if(!f)throw Error('NO_CURRENT_FROZEN_FORECAST');const pair=quotes.filter(p=>hash(p.event)===hash(q.event)&&p.playerId===q.playerId&&p.teamId===q.teamId&&p.prop===q.prop&&p.line===q.line&&p.bookmaker===q.bookmaker&&p.termsId===q.termsId&&(p.marketKey??null)===(q.marketKey??null)&&p.side!==q.side);if(pair.length!==1&&!(options.allowOneSidedAlternates&&capturedSingleAlternate(store,q)&&pair.length===0))throw Error('EXACT_OPPOSITE_SIDE_MISSING_OR_AMBIGUOUS');const terms=scopedTerms(store,at).terms.filter(t=>t.id===q.termsId);if(terms?.length!==1)throw Error('EXACT_SETTLEMENT_TERMS_MISSING');currentPlayerEvidence(store,f,at);assessConfiguredOffer(store,q,pair[0]??null,f,terms[0],at);if(!modeAllows(store,q))throw Error('ALT_ONLY_PAPER_STANDARD_SUPPRESSED');trialQualification={state:'ELIGIBLE',reason:null};}catch(e){trialQualification={state:'REJECTED',reason:(e as Error).message};}}
+    if(store.get<any>('production:m1-trial')?.enabled){try{if(!f)throw Error('NO_CURRENT_FROZEN_FORECAST');const pair=(pairIndex.get(pairKey(q))??[]).filter(p=>p.side!==q.side);if(pair.length!==1&&!(options.allowOneSidedAlternates&&capturedSingleAlternate(store,q)&&pair.length===0))throw Error('EXACT_OPPOSITE_SIDE_MISSING_OR_AMBIGUOUS');const terms=scopedTerms(store,at).terms.filter(t=>t.id===q.termsId);if(terms?.length!==1)throw Error('EXACT_SETTLEMENT_TERMS_MISSING');currentPlayerEvidence(store,f,at);assessConfiguredOffer(store,q,pair[0]??null,f,terms[0],at);if(!modeAllows(store,q))throw Error('ALT_ONLY_PAPER_STANDARD_SUPPRESSED');trialQualification={state:'ELIGIBLE',reason:null};}catch(e){trialQualification={state:'REJECTED',reason:(e as Error).message};}}
     const record={id,at,sourceObservedAt:q.retrievedAt,kind:'observed-pregame-candidate',quote:q,forecastId:f?.id??null,forecastArtifact:f?.inputs.artifact??null,probability:f?probabilities(f.distribution,q.line,q.side):null,baseline:f?probabilities(f.baseline,q.line,q.side):null,challenger:f?probabilities(f.challenger,q.line,q.side):null,recommendationIndependent:true,...(trialQualification?{trialQualification}:{})};
-    inserted+=Number(store.db.prepare('INSERT OR IGNORE INTO experimental_candidates VALUES (?,?,?)').run(id,at,JSON.stringify(record)).changes);
+    inserted+=Number(insert.run(id,at,JSON.stringify(record)).changes);
   }return{inserted};
 }
 const labels={points:'Points',rebounds:'Rebounds',assists:'Assists',threes:'Made threes'};
