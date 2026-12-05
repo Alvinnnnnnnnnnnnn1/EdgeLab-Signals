@@ -13,7 +13,7 @@ import {versionedExport} from '../src/dashboard/export';
 function issued(d:ReturnType<typeof fixture>,name:string,v:string|null,options:any={}) {
   const f={...d.fs[0],modelVersion:v??undefined,inputs:{...d.fs[0].inputs,artifact:{}}};
   const s={id:hash(['TEST-ONLY dashboard issue',name]),at:d.at,quote:{...d.quotes[0],decimalOdds:2.2},forecastId:f.id,forecast:f,win:.7,push:0,terms:d.terms[0],...options};
-  d.store.db.prepare('INSERT INTO experimental_suggestions VALUES(?,?,?,?)').run(s.id,s.at,options.family??'TEST-ONLY-family-'+name,JSON.stringify(s));return s;
+  d.store.db.prepare('INSERT INTO experimental_suggestions VALUES(?,?,?,?)').run(s.id,s.at,options.family??'TEST-ONLY-family-'+name,JSON.stringify(s));d.store.db.prepare('INSERT INTO experimental_outbox(id,at,body,binding,state,next_at,message_id) VALUES(?,?,?,?,?,?,?)').run(hash(['TEST delivery',s.id]),s.at,JSON.stringify({ids:[s.id]}),'TEST-ONLY','accepted',s.at,'TEST-ACCEPTED');return s;
 }
 function graded(d:ReturnType<typeof fixture>,s:ReturnType<typeof issued>,result:Outcome['result'],at='2026-11-22T11:00:00Z') {
   const g={id:hash(['TEST-ONLY grade',s.id,result,at]),signalId:s.id,at,result,value:result==='void'?null:20,units:result==='won'?s.quote.decimalOdds-1:result==='lost'?-1:0,evidence:{...d.logs[0],event:d.event}};

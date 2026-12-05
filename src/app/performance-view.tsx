@@ -20,9 +20,9 @@ export function VersionTabs({data:d,path,query}:{data:View;path:string;query:Das
 export function PerformanceCards({data:d}:{data:View}) {
   const s=d.summary;
   return <><div className="metrics performance-metrics" data-view={d.selected}>
-    <Metric label="Total suggestions" value={s.total} sub={`${s.push} push · ${s.void} void`}/>
+    <Metric label="Delivered CORE selections" value={s.total} sub={`${s.push} push · ${s.void} void`}/>
     <Metric label="Won / Lost / Pending" value={`${s.won} / ${s.lost} / ${s.pending}`} sub="Pending results stay outside realised ROI"/>
-    <div className={`metric ${tone(s.profitAUD)}`}><span>Hypothetical cumulative P/L</span><strong>{money(s.profitAUD)}</strong><small>A$5 per original issued selection</small></div>
+    <div className={`metric ${tone(s.profitAUD)}`}><span>Hypothetical cumulative P/L</span><strong>{money(s.profitAUD)}</strong><small>A$5 per Telegram-delivered CORE selection</small></div>
     <div className={`metric ${tone(s.roi)}`}><span>Hypothetical ROI</span><strong>{percent(s.roi)}</strong><small>{s.settled} settled · {money(s.turnoverAUD)} hypothetical turnover</small></div>
   </div><div className="summary-strip"><span>Hit rate <strong>{percent(s.hitRate)}</strong> · {s.won+s.lost} decisive outcomes</span><span>{d.selectedLabel}</span><span>Snapshot {time(d.at)} · refreshes every 30 seconds while visible</span></div></>;
 }
@@ -37,8 +37,8 @@ export function Filters({data:d,path}:{data:View;path:string}) {
   </form>;
 }
 export function ScopeNote({data:d}:{data:View}) {
-  return <div className="scope-note"><p>Performance scope: <strong>{d.selectedLabel}</strong> · {d.rows.length} original issued selections. Date, result and cohort filters apply to every statistic and table in this view.</p>
-    <p>{d.byCohort.length>1?'This view combines distinct recorded cohorts; use the cohort filter or the separate comparison below. ':''}Pregame issuance is a timing fact, not proof of independent validation. Retrospective research candidates are excluded; explicit test/retrospective issue records, if present, are labelled separately.</p>
+  return <div className="scope-note"><p>Performance scope: <strong>{d.selectedLabel}</strong> · {d.rows.length} Telegram-delivered CORE selections. Date, result and cohort filters apply to every statistic and table in this view.</p>
+    <p>{d.byCohort.length>1?'This view combines distinct recorded cohorts; use the cohort filter or the separate comparison below. ':''}Pregame issuance is a timing fact, not proof of independent validation. Undelivered selections are excluded. Full recorded history and delivery rejection reasons remain in the separate research/audit history. <Link href="/research-history">Open research / audit history</Link>.</p>
     {d.accountingWarnings.length>0&&<p role="alert">{d.accountingWarnings.length} persisted grades differ from the original-price arithmetic. Recorded results are preserved; investigate the existing settlement evidence.</p>}
     {!!d.duplicateIDs&&<p>{d.duplicateIDs} repeated issue IDs across ledgers are counted once. Distinct historical family positions remain included.</p>}
   </div>;

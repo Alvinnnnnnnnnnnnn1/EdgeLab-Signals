@@ -36,7 +36,7 @@ test('experimental source-clock bridge preserves both originals, uses earlier ex
 test('ledger mutation route rejects cross-origin writes and only appends annotations to issued mock suggestions',async()=>{
  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{backup}=await import('node:sqlite'),{POST}=await import('../src/app/api/ledger/[id]/route');
  const d=fixture(),directory=mkdtempSync(join(tmpdir(),'edgelab-ledger-api-')),oldDb=process.env.EDGELAB_DB,oldConfig=process.env.EDGELAB_CONFIG;
- try{rankAndIssue(d.store,d.config,d.quotes,d.terms,d.clock());const id=suggestions(d.store)[0].id,path=join(directory,'TEST-ONLY.sqlite'),configPath=join(directory,'TEST-ONLY-config.json');await backup(d.store.db,path);writeFileSync(configPath,'{}',{mode:0o600});process.env.EDGELAB_DB=path;process.env.EDGELAB_CONFIG=configPath;
+ try{rankAndIssue(d.store,d.config,d.quotes,d.terms,d.clock());await dispatchSuggestions(d.store,d.config,d.transport,d.clock);const id=suggestions(d.store)[0].id,path=join(directory,'TEST-ONLY.sqlite'),configPath=join(directory,'TEST-ONLY-config.json');await backup(d.store.db,path);writeFileSync(configPath,'{}',{mode:0o600});process.env.EDGELAB_DB=path;process.env.EDGELAB_CONFIG=configPath;
  const url=`http://127.0.0.1:3000/api/ledger/${id}`,body=JSON.stringify({placed:'placed',actualOdds:2.2,actualStakeAUD:5});
  assert.equal((await POST(new Request(url,{method:'POST',headers:{origin:'https://foreign.invalid','Content-Type':'application/json'},body}),{params:Promise.resolve({id})})).status,403);
  const saved=await POST(new Request(url,{method:'POST',headers:{origin:'http://127.0.0.1:3000','Content-Type':'application/json'},body}),{params:Promise.resolve({id})});assert.equal(saved.status,200);assert.equal((await saved.json()).row.annotation.actualStakeAUD,5);
@@ -64,6 +64,6 @@ test('rescheduled fixtures append new forecasts, preserve originals and reject o
 
 test('disabling new suggestions preserves automatic settlement of already-issued recommendations',async()=>{
  const {liveOnce}=await import('../src/research/live'),d=fixture();try{rankAndIssue(d.store,d.config,d.quotes,d.terms,d.clock());const issued=suggestions(d.store).length;assert.ok(issued>0);const at='2026-11-22T11:30:00.000Z',stats={points:30,rebounds:20,assists:15,threes:8},source=d.retain({label:'TEST-ONLY independently observed final',stats},'https://example.invalid/TEST-ONLY/final',at,'TEST-ONLY');d.store.ingest([{...d.logs[0],event:d.event,stats,source,observedAt:at,research:{...d.logs[0].research!,threeAttempts:12}}],at);d.setAt(at);
- await liveOnce(d.store,{...d.config,networkEnabled:false,liveSuggestionsEnabled:false},{clock:d.clock});const ledger=readLedger(d.store,d.config,at);assert.equal(ledger.summary.issued,issued);assert.equal(ledger.summary.settled,issued);assert.equal(d.sends(),0);
+ await liveOnce(d.store,{...d.config,networkEnabled:false,liveSuggestionsEnabled:false},{clock:d.clock});const ledger=readLedger(d.store,d.config,at,'research');assert.equal(ledger.summary.issued,issued);assert.equal(ledger.summary.settled,issued);assert.equal(d.sends(),0);
  }finally{d.close();}
 });

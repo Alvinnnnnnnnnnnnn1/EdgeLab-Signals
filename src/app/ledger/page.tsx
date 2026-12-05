@@ -7,9 +7,9 @@ import {OperationsPanel} from '../operations-panel';
 export const dynamic='force-dynamic';export const runtime='nodejs';
 export default async function BetLog({searchParams}:{searchParams:Promise<DashboardQuery>}){
   const query=await searchParams,d=betLogSnapshot(query),rows=[...d.rows].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)||b.at.localeCompare(a.at)||b.id.localeCompare(a.id));
-  return <div className="analytics"><Heading eyebrow="EDGELAB SIGNALS" title="Bet Log" description="Every NBA suggestion, automatically recorded and graded." tag="Original issued records"/>
-    <VersionTabs data={d} path="/ledger" query={query}/><PerformanceCards data={d}/><ScopeNote data={d}/>
-    <CumulativeChart data={d}/><section className="panel"><div className="opportunity-toolbar"><Filters data={d} path="/ledger"/><a className="text-link" href="/api/ledger">Export complete CSV</a></div>
+  return <div className="analytics"><Heading eyebrow="EDGELAB SIGNALS" title="Bet Log" description="Only CORE selections confirmed accepted by Telegram with a message ID. No wager confirmation required." tag="Delivered CORE records"/>
+    <p className="note"><a href="/research-history">Research / audit history — all recorded selections and delivery reasons</a></p><VersionTabs data={d} path="/ledger" query={query}/><PerformanceCards data={d}/><ScopeNote data={d}/>
+    <CumulativeChart data={d}/><section className="panel"><div className="opportunity-toolbar"><Filters data={d} path="/ledger"/><a className="text-link" href="/api/ledger">Export delivered CORE CSV</a></div>
       {rows.length?<div className="table-scroll"><table className="history-table"><thead><tr><th>Date / reference</th><th>Player / fixture</th><th>Market / line</th><th>Recorded odds</th><th>Model probability</th><th>Model version</th><th>Result</th><th>Hypothetical P/L</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}>
         <td>{time(r.at)}<small><code title={r.id}>{r.id.slice(0,12)}</code></small></td><td><strong>{r.quote.player}</strong><small>{r.quote.event.away} at {r.quote.event.home}</small></td>
         <td>{r.quote.side.toUpperCase()} {r.quote.line}<small>{r.quote.prop}</small></td><td>{r.quote.decimalOdds.toFixed(2)}<small>{BOOK_NAMES[r.quote.bookmaker as Bookmaker]??r.quote.bookmaker}</small></td>
@@ -18,6 +18,6 @@ export default async function BetLog({searchParams}:{searchParams:Promise<Dashbo
         <td className={tone(r.profitAUD)}>{money(r.profitAUD)}</td>
       </tr>)}</tbody></table></div>:<Empty title="No suggestions in this view" text="Choose another version or clear the filters. Genuine issued records appear automatically; no result is fabricated."/>}
     </section><CohortComparison data={d}/><OperationsPanel data={operationsSnapshot()} compact/>
-    <p className="note muted">All times are Melbourne local time unless marked UTC. Original A$5 analytical positions use their genuine recorded prices and latest persisted grade; pending selections do not enter realised ROI. Pushes and voids retain the existing zero-return treatment and settled-turnover denominator. Historical family duplicates remain visible; issue IDs are counted once. CSV continues to export the complete original history.</p>
+    <p className="note muted">All times are Melbourne local time unless marked UTC. Original A$5 analytical positions use their genuine recorded prices and latest persisted grade; pending selections do not enter realised ROI. Pushes and voids retain the existing zero-return treatment and settled-turnover denominator. Historical family duplicates remain visible; issue IDs are counted once. CSV exports the same delivered CORE population. Undelivered records and outcomes remain in research/audit history.</p>
   </div>;
 }

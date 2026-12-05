@@ -1,3 +1,4 @@
+import {selectionDeliveries,betLogEligible,type HistoryScope,type DeliveryEvidence} from '../suggestions/delivery-eligibility';
 import {existsSync} from 'node:fs';
 import {Store,type Outcome} from '../core/store';
 import {loadConfig} from '../core/config';
@@ -15,7 +16,7 @@ export interface PerformanceRow {
   probability:number|null;conditionalProbability:number|null;origin:Origin;
   result:Outcome['result']|null;value:number|null;profitAUD:number|null;
   cumulativeProfitAUD:number;cumulativeROI:number|null;
-  settlementState:string;settlementReason:string|null;gradeId:string|null;
+  settlementState:string;settlementReason:string|null;gradeId:string|null;delivery?:DeliveryEvidence;
 }
 type Evidence={forecast?:any;alternatePolicy?:any;recommendationExperiment?:any;quote:Quote;at:string;forecastId?:string;win?:number;push?:number;simulated?:boolean;cohort?:{kind?:string}};
 const version=(v:unknown)=>typeof v==='string'&&v.trim()&&!['unknown','legacy','null'].includes(v.trim().toLowerCase())?v.trim():null;
@@ -61,7 +62,7 @@ const fields=`json_object('quote',json_extract(body,'$.quote'),'terms',json_extr
    'inputHash',json_extract(body,'$.forecast.inputHash'),'policy',json_extract(body,'$.forecast.policy'),
    'inputs',json_object('artifact',json_object('modelVersion',json_extract(body,'$.forecast.inputs.artifact.modelVersion')))),
  'alternatePolicy',CASE WHEN json_type(body,'$.alternatePolicy')='object' THEN json_object(
-   'policyId',json_extract(body,'$.alternatePolicy.policyId'),
+   'classification',json_extract(body,'$.alternatePolicy.classification'),'policyId',json_extract(body,'$.alternatePolicy.policyId'),
    'history',json_object('hash',json_extract(body,'$.alternatePolicy.history.hash')),
    'metrics',json_object('selectionWin',json_extract(body,'$.alternatePolicy.metrics.selectionWin')),
    'projection',CASE WHEN json_type(body,'$.alternatePolicy.projection')='object' THEN json_object(
@@ -71,7 +72,7 @@ const fields=`json_object('quote',json_extract(body,'$.quote'),'terms',json_extr
 
 /** Compact JSON projection avoids loading every frozen training array/PMF into
  * the web process. It does not read research candidates or generate any result. */
-export function readPerformance(s:Store,at=new Date().toISOString()) {
+export function readPerformance(s:Store,at=new Date().toISOString(),scope:HistoryScope='delivered') {
   const grades=new Map<string,Outcome>();
   if(table(s,'experimental_grades'))for(const r of s.db.prepare('SELECT body FROM experimental_grades ORDER BY at,rowid').all()){
     const g=JSON.parse(String(r.body))as Outcome;grades.set(g.signalId,g);
@@ -91,13 +92,14 @@ export function readPerformance(s:Store,at=new Date().toISOString()) {
   }
   issues.sort((a,b)=>clock(a.s.at)-clock(b.s.at)||a.id.localeCompare(b.id));
   const accountingWarnings:string[]=[];
-  const rows:PerformanceRow[]=issues.map(({id,family,s:e,terms})=>{
+  const deliveries=selectionDeliveries(s);
+  const rows:PerformanceRow[]=issues.filter(r=>scope==='research'||betLogEligible(r.s,deliveries.get(r.id))).map(({id,family,s:e,terms})=>{
     const g=grades.get(id),q=e.quote;
     if(g){const expected=g.result==='won'?q.decimalOdds-1:g.result==='lost'?-1:0;
       if(!Number.isFinite(g.units)||Math.abs(g.units-expected)>1e-8)accountingWarnings.push(id);
     }
     const readiness=settlementReadiness(s,{id,at:e.at,quote:q,terms},g,at),win=e.win,push=e.push;
-    return{id,at:e.at,date:localParts(e.at).date,family,quote:q,forecastId:e.forecastId??null,
+    return{id,delivery:deliveries.get(id)??{state:'not_queued',messageId:null,error:null},at:e.at,date:localParts(e.at).date,family,quote:q,forecastId:e.forecastId??null,
       probability:typeof win==='number'&&Number.isFinite(win)?win:null,
       conditionalProbability:typeof win==='number'&&typeof push==='number'&&push<1&&win>=0&&win<=1-push?win/(1-push):null,
       origin:originOf(e),result:g?.result??null,value:g?.value??null,profitAUD:g?g.units*5:null,
@@ -138,7 +140,7 @@ export function performanceView(data:ReturnType<typeof readPerformance>,query:Da
     trend:[...new Set(rows.map(r=>r.date))].sort().map(date=>({date,...summarize(rows.filter(r=>r.date===date))})),
     comparison:versionSummary.flatMap(v=>cohorts.map(c=>({version:v.label,cohort:c.label,...summarize(rows.filter(r=>key(r)===v.key&&r.origin.cohortKey===c.key))}))).filter(g=>g.total)};
 }
-export function performanceSnapshot(query:DashboardQuery={}) {
+export function performanceSnapshot(query:DashboardQuery={},scope:HistoryScope='delivered') {
   const c=loadConfig(),path=process.env.EDGELAB_DB??c.database,s=existsSync(path)?new Store(path,true):new Store(':memory:');
-  try{s.db.exec('BEGIN');return performanceView(readPerformance(s),query);}finally{if(s.db.isTransaction)s.db.exec('ROLLBACK');s.close();}
+  try{s.db.exec('BEGIN');return performanceView(readPerformance(s,undefined,scope),query);}finally{if(s.db.isTransaction)s.db.exec('ROLLBACK');s.close();}
 }
