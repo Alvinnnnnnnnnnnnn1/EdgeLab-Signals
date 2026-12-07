@@ -14,7 +14,7 @@ export interface Origin {
 export interface PerformanceRow {
   id:string;at:string;date:string;family:string;quote:Quote;forecastId:string|null;
   probability:number|null;conditionalProbability:number|null;origin:Origin;
-  result:Outcome['result']|null;value:number|null;profitAUD:number|null;
+  settledAt:string|null;result:Outcome['result']|null;value:number|null;profitAUD:number|null;
   cumulativeProfitAUD:number;cumulativeROI:number|null;
   settlementState:string;settlementReason:string|null;gradeId:string|null;delivery?:DeliveryEvidence;
 }
@@ -102,7 +102,7 @@ export function readPerformance(s:Store,at=new Date().toISOString(),scope:Histor
     return{id,delivery:deliveries.get(id)??{state:'not_queued',messageId:null,error:null},at:e.at,date:localParts(e.at).date,family,quote:q,forecastId:e.forecastId??null,
       probability:typeof win==='number'&&Number.isFinite(win)?win:null,
       conditionalProbability:typeof win==='number'&&typeof push==='number'&&push<1&&win>=0&&win<=1-push?win/(1-push):null,
-      origin:originOf(e),result:g?.result??null,value:g?.value??null,profitAUD:g?g.units*5:null,
+      origin:originOf(e),settledAt:g?.at??null,result:g?.result??null,value:g?.value??null,profitAUD:g?g.units*5:null,
       cumulativeProfitAUD:0,cumulativeROI:null,settlementState:readiness.state,settlementReason:readiness.reason,gradeId:g?.id??null};
   });
   return{at,rows,accountingWarnings,duplicateIDs,readOnly:true as const};
