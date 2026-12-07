@@ -70,6 +70,8 @@ const fields=`json_object('quote',json_extract(body,'$.quote'),'terms',json_extr
      'forecastInputHash',json_extract(body,'$.alternatePolicy.projection.forecastInputHash'),
      'historyHash',json_extract(body,'$.alternatePolicy.projection.historyHash')) ELSE NULL END) ELSE NULL END)`;
 
+export {fields as performanceEvidenceSQL};
+
 /** Compact JSON projection avoids loading every frozen training array/PMF into
  * the web process. It does not read research candidates or generate any result. */
 export function readPerformance(s:Store,at=new Date().toISOString(),scope:HistoryScope='delivered') {
