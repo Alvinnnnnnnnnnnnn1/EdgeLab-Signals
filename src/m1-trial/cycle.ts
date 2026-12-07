@@ -53,8 +53,9 @@ export class TrialForecaster {
       const epoch=hash(s.db.prepare('SELECT rowid,id FROM logs ORDER BY rowid DESC LIMIT 1').get());
       if(!this.get||epoch!==this.epoch){this.rows=retainedRows(s,at);this.get=generationFeatures(this.rows,at);this.epoch=epoch;this.attempted.clear();}
       const rowRefs=new Map(this.rows.map(r=>[r.log,r.ref]));
-      const models=s.db.prepare('SELECT body FROM research_models ORDER BY at,id').all().map(r=>JSON.parse(String(r.body))),inferenceStart=performance.now(),contexts=new Map<string,ReturnType<typeof trialContext>>();
-      let fixtures=upcomingFixtures(s,at);const imminent=fixtures.filter(f=>ms(f.event.startsAt)-ms(at)<=120*60000);
+      const models=s.db.prepare('SELECT body FROM research_models ORDER BY at,id').all().map(r=>JSON.parse(String(r.body))),contexts=new Map<string,ReturnType<typeof trialContext>>();
+      let fixtures=upcomingFixtures(s,at);const preparing=new Set(s.db.prepare("SELECT event_id FROM recurring_market_jobs WHERE state IN('queued','deferred','observed','requesting') AND deadline>? AND due_at<=?").all(at,new Date(ms(at)+30*60000).toISOString()).map(r=>String(r.event_id)));
+      const imminent=fixtures.filter(f=>preparing.has(f.event.id)||ms(f.event.startsAt)-ms(at)<=120*60000);
       // Give the earliest stage thirty minutes of preparation before T-90,
       // while every alternate bounded batch still advances the whole slate.
       if(imminent.length&&this.urgentTurn)fixtures=imminent.slice(0,1);
@@ -66,7 +67,8 @@ export class TrialForecaster {
       const allTargets=fixtures.flatMap(fixture=>s.db.prepare("SELECT value FROM meta WHERE key LIKE 'live:roster:%' AND json_extract(value,'$.teamId') IN (?,?) ORDER BY key").all(fixture.event.homeId,fixture.event.awayId).flatMap(r=>{const player=JSON.parse(String(r.value));return props.map(prop=>({fixture,player,prop,key:hash([fixture.event,player.playerId,prop])}));}));
       const requests=liveForecastPriorities(s,at),priced=allTargets.filter(t=>requests.has(t.key)),usePriority=this.priorityTurn&&priced.length>0;this.priorityTurn=!this.priorityTurn;const targets=usePriority?priced:allTargets,activeCursor=usePriority?this.priorityCursor:this.cursor;
       const priorIndex=targets.findIndex(t=>t.key===activeCursor),startIndex=priorIndex<0?0:(priorIndex+1)%targets.length;
-      const checkedFixtures=new Set<string>();
+      // Preparation cannot consume the entire target-processing allowance.
+      const inferenceStart=performance.now(),checkedFixtures=new Set<string>();
       for(let offset=0;offset<targets.length;offset++){
           const {fixture,player,prop,key}=targets[(startIndex+offset)%targets.length],now=this.clock();
           if(performance.now()-inferenceStart>=budgetMs||examined>=maxRecords)return{state:'YIELDED',inserted,examined,holds,preparationMs:inferenceStart-began,networkRequests:0};
