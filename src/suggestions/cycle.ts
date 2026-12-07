@@ -1,3 +1,4 @@
+import {sameFixtureTeams} from '../providers/nba-teams';
 import {Store} from '../core/store';
 import {z} from 'zod';
 import type {Config} from '../core/config';
@@ -18,7 +19,7 @@ export function buildSportsbetRegistry(store:Store,raw:{id:string;sport_key:stri
   const fixture=upcomingFixtures(store,at).find(f=>f.event.id===eventId);if(!fixture)throw new Error('Exact current NBA fixture missing');fixtureProof(store,fixture.event,fixture.source,at);retained(store,discovery,at);
   const origin=new URL(discovery.endpoint),observed=JSON.parse((store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(discovery.hash) as {body:string}).body);
   if(discovery.provider!=='odds'||origin.origin!=='https://api.the-odds-api.com'||origin.pathname!=='/v4/sports/basketball_nba/events'||!Array.isArray(observed)||observed.filter(e=>e.id===raw.id&&e.sport_key===raw.sport_key&&ms(e.commence_time)===ms(raw.commence_time)&&e.home_team===raw.home_team&&e.away_team===raw.away_team).length!==1)throw new Error('Exact original bookmaker discovery evidence missing');
-  const delta=ms(raw.commence_time)-ms(fixture.event.startsAt),samePair=(e:{home_team:string;away_team:string;commence_time:string})=>e.home_team===fixture.event.home&&e.away_team===fixture.event.away&&e.commence_time.slice(0,10)===fixture.event.startsAt.slice(0,10);
+  const delta=ms(raw.commence_time)-ms(fixture.event.startsAt),samePair=(e:{home_team:string;away_team:string;commence_time:string})=>sameFixtureTeams(e,fixture.event)&&e.commence_time.slice(0,10)===fixture.event.startsAt.slice(0,10);
   if(raw.sport_key!=='basketball_nba'||delta<0||delta>15*60000||!samePair(raw)||observed.filter(samePair).length!==1||upcomingFixtures(store,at).filter(f=>f.event.homeId===fixture.event.homeId&&f.event.awayId===fixture.event.awayId&&f.event.startsAt.slice(0,10)===fixture.event.startsAt.slice(0,10)).length!==1)throw new Error('Exact bookmaker fixture metadata changed or ambiguous');
   const players=(store.db.prepare("SELECT value FROM meta WHERE key LIKE 'live:roster:%'").all() as {value:string}[]).map(r=>JSON.parse(r.value) as {playerId:string;player:string;teamId:string;source:Receipt;observedAt:string}).filter(p=>[fixture.event.homeId,fixture.event.awayId].includes(p.teamId));
   const descriptions=new Set(raw.bookmakers.filter(b=>bookmakers.includes(b.key)).flatMap(b=>b.markets.flatMap(m=>m.outcomes.map(o=>o.description).filter((s):s is string=>!!s))));
@@ -50,7 +51,7 @@ export async function suggestionsCycle(store:Store,config:Config,options:{manual
     const http=options.http??protectedSuggestionsHTTP(store,config,config.suggestionsGrantFile,clock,options.fetcher).http,provider=new OddsProvider(http);
     if(state.phase==='quota'){await http.get('odds','/v4/sports',{},0,0,true);const headers=store.get<{at:string}>('quota:odds');if(!headers||ms(headers.at)<ms(at))throw new Error('Fresh account quota headers unavailable');state.phase=state.oddsId&&state.discovery?'prices':'events';}
     else if(state.phase==='events'){
-      const page=await provider.events('NBA');if(!Array.isArray(page.body))throw new Error('NBA event schema invalid');const matches=page.body.filter(e=>e.sport_key==='basketball_nba'&&ms(e.commence_time)>=ms(fixture.event.startsAt)&&ms(e.commence_time)-ms(fixture.event.startsAt)<=15*60000&&e.commence_time.slice(0,10)===fixture.event.startsAt.slice(0,10)&&e.home_team===fixture.event.home&&e.away_team===fixture.event.away);
+      const page=await provider.events('NBA');if(!Array.isArray(page.body))throw new Error('NBA event schema invalid');const matches=page.body.filter(e=>e.sport_key==='basketball_nba'&&ms(e.commence_time)>=ms(fixture.event.startsAt)&&ms(e.commence_time)-ms(fixture.event.startsAt)<=15*60000&&e.commence_time.slice(0,10)===fixture.event.startsAt.slice(0,10)&&sameFixtureTeams(e,fixture.event));
       if(matches.length!==1||!/^[a-zA-Z0-9_-]+$/.test(matches[0].id))throw new Error('Exact NBA event bridge missing or ambiguous');state.oddsId=matches[0].id;state.discovery=page.receipt;state.phase='catalogue';
     }else if(state.phase==='catalogue'){
       const page=await provider.markets('NBA',state.oddsId!),metadata=z.object({id:z.string(),sport_key:z.string(),commence_time:z.iso.datetime({offset:true}),home_team:z.string(),away_team:z.string()}).parse(page.body);const registry=buildSportsbetRegistry(store,{...metadata,bookmakers:[]},grant.bdlEventId,state.discovery!,clock());

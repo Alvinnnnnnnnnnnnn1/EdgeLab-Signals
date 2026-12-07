@@ -1,3 +1,4 @@
+import {sameFixtureTeams} from '../providers/nba-teams';
 import{Store}from'../core/store';import type{Config}from'../core/config';
 import{hash,ms,nowISO,props,type Event,type Receipt,type Terms,type Prop}from'../core/domain';import type{Fetcher}from'../providers/http';import{marketKeys}from'../providers/odds';
 import{readRecurringPolicy,recurringHTTP}from'../suggestions/recurring-policy';import{fixtureProof,experimentalForecasts,generateExperimentalForecasts,retained}from'../suggestions/forecasts';import{marketForecasts}from'../production/router';import{issueQualifiedSuggestions,archivePricedCandidates}from'../suggestions/engine';
@@ -52,7 +53,7 @@ export async function runMultiStage(store:Store,config:Config,policyPath:string,
    else{
     const recent=store.db.prepare("SELECT max(at) at FROM quota WHERE provider='odds'").get()as{at:string|null};if(recent.at&&ms(clock())-ms(recent.at)<config.providers.odds.minIntervalSeconds*1000)return{...summary,state:'cooldown'};
     if(p!.phase==='events'){
-     const page=await http().get('/v4/sports/basketball_nba/events',{},900,0);if(!Array.isArray(page.body))throw Error('MULTI_DISCOVERY_SCHEMA_ERROR');const matches=page.body.filter((e:any)=>e&&e.sport_key==='basketball_nba'&&e.home_team===event.home&&e.away_team===event.away&&typeof e.commence_time==='string'&&e.commence_time.slice(0,10)===event.startsAt.slice(0,10)&&ms(e.commence_time)>=ms(event.startsAt)&&ms(e.commence_time)-ms(event.startsAt)<=15*60000);if(matches.length!==1||!/^[a-zA-Z0-9_-]+$/.test(matches[0].id))throw Error('MULTI_EXACT_FIXTURE_AMBIGUOUS');p!.discovery=page.receipt;p!.oddsId=matches[0].id;p!.phase='prices';update(store,job,p!,'queued',owner,clock());if(!page.cached)return{...summary,state:'fixture_discovered',networkRequests:1};
+     const page=await http().get('/v4/sports/basketball_nba/events',{},900,0);if(!Array.isArray(page.body))throw Error('MULTI_DISCOVERY_SCHEMA_ERROR');const matches=page.body.filter((e:any)=>e&&e.sport_key==='basketball_nba'&&sameFixtureTeams(e,event)&&typeof e.commence_time==='string'&&e.commence_time.slice(0,10)===event.startsAt.slice(0,10)&&ms(e.commence_time)>=ms(event.startsAt)&&ms(e.commence_time)-ms(event.startsAt)<=15*60000);if(matches.length!==1||!/^[a-zA-Z0-9_-]+$/.test(matches[0].id))throw Error('MULTI_EXACT_FIXTURE_AMBIGUOUS');p!.discovery=page.receipt;p!.oddsId=matches[0].id;p!.phase='prices';update(store,job,p!,'queued',owner,clock());if(!page.cached)return{...summary,state:'fixture_discovered',networkRequests:1};
     }
     if(p!.phase==='prices'){
      p!.phase='requesting';p!.requestStartedAt=clock();update(store,job,p!,'requesting',owner,clock());

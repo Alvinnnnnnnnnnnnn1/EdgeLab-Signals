@@ -1,3 +1,4 @@
+import {sameFixtureTeams} from './nba-teams';
 import { z } from 'zod';
 import { eventSchema, id, stamp, receiptSchema, ms, hash, assertReceipt, type Event, eventMappingSchema, playerMappingSchema } from '../core/domain';
 import { Store } from '../core/store';
@@ -29,7 +30,7 @@ export function exactEvent(registry: Registry, input: { id: string; sport_key: s
   if (matches.length !== 1) throw new Error('Exact event mapping missing or ambiguous');
   const e = matches[0].event;
   const mapping=matches[0],clockMatches=ms(input.commence_time)===ms(e.startsAt)||allowClockBridge&&mapping.clockBridgePolicy==='unique-team-pair-earliest-clock/1'&&!!mapping.sourceStartsAt&&ms(input.commence_time)===ms(mapping.sourceStartsAt)&&ms(mapping.sourceStartsAt)>=ms(e.startsAt)&&ms(mapping.sourceStartsAt)-ms(e.startsAt)<=15*60000;
-  if (input.sport_key !== (e.league === 'NBA' ? 'basketball_nba' : 'basketball_nbl') || input.home_team !== e.home || input.away_team !== e.away || !clockMatches) throw new Error('Event metadata changed; reverify exact bridge');
+  if (input.sport_key !== (e.league === 'NBA' ? 'basketball_nba' : 'basketball_nbl') || !sameFixtureTeams(input,e) || !clockMatches) throw new Error('Event metadata changed; reverify exact bridge');
   return e;
 }
 export function exactPlayer(registry: Registry, eventId: string, description: string) {
