@@ -1,3 +1,4 @@
+import {protectedMarketWork} from './background-budget';
 import {ForecastRefreshHandoff} from './forecast-handoff';
 import {sameFixtureTeams} from '../providers/nba-teams';
 import{seedAU,fairJobs}from'../au-intelligence/runtime';import{acquisitionQuery,auScope,stageCurrent}from'../au-intelligence/policy';import{captureAU}from'../au-intelligence/evidence';
@@ -24,7 +25,7 @@ import {rankAndIssue,dispatchSuggestions,settleSuggestions,scoreExperimentalFore
 import {recurringHTTP,recurringBudget,readRecurringPolicy,type RecurringPolicy} from './recurring-policy';
 
 type Job={id:string;event_id:string;stage:string;due_at:string;deadline:string;state:string;body:string;error:string|null};
-type Body={event:Event;m1RefreshYieldedFor?:string;v16?:{grantId:string;marketKeys:string[];bookmakers:string[]};manualVerification?:boolean;retryAt?:string;discovery?:Receipt;oddsId?:string;lastPrice?:Receipt;selection?:unknown;reservationFloor?:number;requestStartedAt?:string};
+type Body={event:Event;m1RefreshYieldedFor?:string;v16?:{grantId:string;marketKeys:string[];bookmakers:string[]};manualVerification?:boolean;retryAt?:string;discovery?:Receipt;oddsId?:string;lastPrice?:Receipt;selection?:unknown;reservationFloor?:number;requestStartedAt?:string;accountFreshnessRetry?:boolean;lastAcquisitionFailure?:{at:string;reason:string}};
 /** One retained paid snapshot may wait for an immutable refresh only while
  * the ORIGINAL quote and stage clocks leave a full scheduler tick. */
 export function retainedPriceWait(quotes:Quote[],missingKnownForecast:boolean,at:string,deadline:string){
@@ -62,10 +63,12 @@ export function reconcileHypothetical(store:Store,at:string){
   return settlement;
 }
 export async function recurringCycle(store:Store,config:Config,policyPath:string,options:{clock?:()=>string;fetcher?:Fetcher;transport?:Telegram;earlyFixtureId?:string}={}){
-  const clock=options.clock??nowISO,at=clock(),result:Record<string,unknown>={at,state:'waiting',networkRequests:0};
+  const clock=options.clock??nowISO,startedAt=clock(),result:Record<string,unknown>={at:startedAt,state:'waiting',networkRequests:0};
   if(config.operatingMode==='disabled')return Object.assign(result,{state:'disabled'});
   // Grading precedes all policy and acquisition checks, including expiry.
-  result.grading=settleSuggestions(store,at);
+  result.grading=settleSuggestions(store,startedAt);
+  // Grading may be slow. Admission and authority use the actual current clock.
+  const at=clock();
   if(!config.liveSuggestionsEnabled)return Object.assign(result,{state:'new_suggestions_disabled'});
   const lease=store.acquire('experimental-cycle',at,150);if(!lease)return Object.assign(result,{state:'busy'});
   const before=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);
@@ -87,6 +90,9 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     selected=(auScope(activeV16)?fairJobs(store,jobs):jobs).find(j=>{if(auScope(activeV16)&&!stageCurrent(j,at))return false;const b=JSON.parse(j.body) as Body;return!b.retryAt||ms(b.retryAt)<=ms(at);});
     if(selected&&multiTarget(store,config,selected,JSON.parse(selected.body).event,at)){const marker=store.get<{operatingDate?:string}>('multi:active-release');if(marker?.operatingDate){const plan=slatePlan(store,config,policy,marker.operatingDate,at),next=jobs.find(j=>j.id===plan.next?.jobId);if(next)selected=next;}}
     if(!selected){
+      // An observed receipt waiting for its retry owns the time budget.
+      // Do not run population/report work while acquisition or delivery is protected.
+      if(protectedMarketWork(store,clock()))return Object.assign(result,{state:'waiting_for_market_retry'});
       // Initial/ongoing prospective forecasts are independent of market funding.
       const next=upcomingFixtures(store,at).find(f=>ms(f.event.startsAt)-ms(at)<=24*3600000&&!store.get(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(f.event)}`));
       if(next&&researchSchedule(at).activeWindow){if(config.multiBookmaker.codeEnabled){result.state='full_slate_research_required';result.forecasts='EXISTING_BOUNDED_RESEARCH_CHILD';}else{try{const f=generateExperimentalForecasts(store,next.event.id,at,clock);store.set(`suggestions:forecast-complete:${SUGGESTION_POLICY}:${hash(next.event)}`,{at:clock(),...f});result.forecasts=f;}catch{result.forecasts='CURRENT_SOURCE_EVIDENCE_REQUIRED';}}}
@@ -105,8 +111,8 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     if(!auScope(v16Grant)&&!experimentalForecasts(store,[body.event.id]).some(f=>hash(f.event)===hash(body.event))){if(config.multiBookmaker.codeEnabled)return Object.assign(result,{state:'full_slate_research_required',forecasts:'EXISTING_BOUNDED_RESEARCH_CHILD'});const f=generateExperimentalForecasts(store,body.event.id,at,clock);result.forecasts=f;if(!f.inserted&&!f.existing)throw new Error('INSUFFICIENT_PLAYER_FORECAST_EVIDENCE');}
     const candidates=marketForecasts(store,at,[body.event.id],{name:'experimental-cycle',token:lease,deferReport:auScope(v16Grant)},clock).filter(f=>hash(f.event)===hash(body.event)&&f.n>=10&&(recommendationMode(store)==='ALT_ONLY_PAPER'||f.currentSeasonGames>=5&&f.expectedMinutes>=18&&f.minutesSD<=6)&&!f.teamChanged);
     if(!auScope(v16Grant)&&!body.lastPrice&&!candidates.some(f=>{try{currentPlayerEvidence(store,f,at);return true;}catch{return false;}}))throw new Error('INSUFFICIENT_CURRENT_PLAYER_EVIDENCE');
-    const finishObservation=(receipt:Receipt,raw:unknown)=>{
-      if(body.v16){if(auScope(v16Grant)){captureAU(store,raw,receipt,clock(),{oddsId:body.oddsId!,startsAt:body.event.startsAt});store.set('au:last-fixture:'+body.event.id,{retrievedAt:receipt.retrievedAt,sourceHash:receipt.hash});if(selected!.stage==='T-3m'){setJob(store,selected!,'complete',{...body,lastPrice:receipt},'CLOSING_RESEARCH_ONLY_NO_ISSUANCE');result.state='complete';result.researchOnly=true;return;}}if(!v16Grant||v16Grant.id!==body.v16.grantId)throw Error('V16_RETAINED_GRANT_CHANGED');let evaluated:ReturnType<typeof evaluateV16Snapshot>;try{evaluated=evaluateV16Snapshot(store,config,raw,receipt,body.event,body.discovery!,selected!.id,v16Grant,body.v16.marketKeys,lease,clock,body.m1RefreshYieldedFor===receipt.hash);}catch(e){if(!(e instanceof ForecastRefreshHandoff))throw e;body.lastPrice=receipt;body.m1RefreshYieldedFor=receipt.hash;body.retryAt=new Date(ms(clock())+20000).toISOString();setJob(store,selected!,'observed',body,e.message);result.state='forecast_refresh_pending';return;}body.lastPrice=receipt;body.selection=evaluated.selection;const missing=evaluated.quotes.filter(q=>q.prop!=='threes'&&!evaluated.forecasts.some(f=>f.event.id===q.event.id&&f.playerId===q.playerId&&f.prop===q.prop)&&hasForecastHistory(store,q,clock()));if(retainedPriceWait(missing,missing.length>0,clock(),selected!.deadline)){body.retryAt=new Date(ms(clock())+5000).toISOString();setJob(store,selected!,'observed',body,'M1_REFRESH_IN_PROGRESS_RETAINED_PRICE');result.state='forecast_refresh_pending';result.selection=evaluated.selection;return;}store.set('suggestions:last-market',{at:clock(),source:receipt,quotes:evaluated.quotes.length,bookmakers:body.v16.bookmakers,marketKeys:body.v16.marketKeys});setJob(store,selected!,'complete',body,evaluated.quotes.length?null:'NO_EXACT_CURRENT_MARKETS');result.state='complete';result.selection=evaluated.selection;return;}
+    const finishObservation=async(receipt:Receipt,raw:unknown)=>{
+      if(body.v16){if(auScope(v16Grant)){captureAU(store,raw,receipt,clock(),{oddsId:body.oddsId!,startsAt:body.event.startsAt});store.set('au:last-fixture:'+body.event.id,{retrievedAt:receipt.retrievedAt,sourceHash:receipt.hash});if(selected!.stage==='T-3m'){setJob(store,selected!,'complete',{...body,lastPrice:receipt},'CLOSING_RESEARCH_ONLY_NO_ISSUANCE');result.state='complete';result.researchOnly=true;return;}}if(!v16Grant||v16Grant.id!==body.v16.grantId)throw Error('V16_RETAINED_GRANT_CHANGED');let evaluated:ReturnType<typeof evaluateV16Snapshot>;try{evaluated=evaluateV16Snapshot(store,config,raw,receipt,body.event,body.discovery!,selected!.id,v16Grant,body.v16.marketKeys,lease,clock,body.m1RefreshYieldedFor===receipt.hash,{deferPostIssueWork:true});}catch(e){if(!(e instanceof ForecastRefreshHandoff))throw e;body.lastPrice=receipt;body.m1RefreshYieldedFor=receipt.hash;body.retryAt=new Date(ms(clock())+20000).toISOString();setJob(store,selected!,'observed',body,e.message);result.state='forecast_refresh_pending';return;}if('complete'in evaluated){const delivered=await dispatchSuggestions(store,config,options.transport??new Telegram(config,store,options.fetcher,clock),clock);result.delivery=delivered;evaluated=evaluated.complete();}body.lastPrice=receipt;body.selection=evaluated.selection;const missing=evaluated.quotes.filter(q=>q.prop!=='threes'&&!evaluated.forecasts.some(f=>f.event.id===q.event.id&&f.playerId===q.playerId&&f.prop===q.prop)&&hasForecastHistory(store,q,clock()));if(retainedPriceWait(missing,missing.length>0,clock(),selected!.deadline)){body.retryAt=new Date(ms(clock())+5000).toISOString();setJob(store,selected!,'observed',body,'M1_REFRESH_IN_PROGRESS_RETAINED_PRICE');result.state='forecast_refresh_pending';result.selection=evaluated.selection;return;}store.set('suggestions:last-market',{at:clock(),source:receipt,quotes:evaluated.quotes.length,bookmakers:body.v16.bookmakers,marketKeys:body.v16.marketKeys});setJob(store,selected!,'complete',body,evaluated.quotes.length?null:'NO_EXACT_CURRENT_MARKETS');result.state='complete';result.selection=evaluated.selection;return;}
       const registry=buildSportsbetRegistry(store,raw as Parameters<typeof buildSportsbetRegistry>[1],body.event.id,body.discovery!,clock()),normalized=normalizeOdds(raw,receipt,registry,terms,'sportsbet',true);
       body.lastPrice=receipt;persistNormalizationExclusions(store,receipt.hash,normalized.exclusions,{name:'experimental-cycle',token:lease},clock);
       const current=marketForecasts(store,clock(),[body.event.id]);
@@ -118,11 +124,11 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
       store.set('suggestions:last-market',{at:clock(),source:receipt,quotes:normalized.quotes.length,exclusions:normalized.exclusions,bookmaker:'sportsbet'});
       setJob(store,selected!,'complete',body,normalized.quotes.length?null:'NO_EXACT_CURRENT_MARKETS');result.selection=selection;result.state='complete';
     };
-    if(body.lastPrice){retained(store,body.lastPrice,at);const raw=JSON.parse((store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(body.lastPrice.hash) as {body:string}).body);finishObservation(body.lastPrice,raw);return result;}
-    const recent=store.db.prepare("SELECT max(at) AS at FROM quota WHERE provider='odds'").get() as {at:string|null};
-    if(recent.at&&ms(at)-ms(recent.at)<(policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds)*1000)return Object.assign(result,{state:'cooldown'});
+    if(body.lastPrice){retained(store,body.lastPrice,at);const raw=JSON.parse((store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(body.lastPrice.hash) as {body:string}).body);await finishObservation(body.lastPrice,raw);return result;}
+    const budgetAt=clock(),recent=store.db.prepare("SELECT max(at) AS at FROM quota WHERE provider='odds'").get() as {at:string|null};
+    if(recent.at&&ms(budgetAt)-ms(recent.at)<(policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds)*1000)return Object.assign(result,{state:'cooldown'});
     let budget:ReturnType<typeof recurringBudget>;
-    try{budget=recurringBudget(store,policy,at);}catch(e){
+    try{budget=recurringBudget(store,policy,budgetAt);}catch(e){
       const reason=e instanceof Error?e.message:'';
       if(['ACCOUNT_EVIDENCE_STALE','UNATTRIBUTED_SHARED_ACCOUNT_USAGE','ACCOUNT_PLAN_OR_HEADERS_CHANGED'].includes(reason)){
         const response=await recurringHTTP(store,config,policyPath,clock,{fetcher:options.fetcher}).get('/v4/sports',{},0,0,true);result.accountEvidence=response.receipt;result.state='account_refreshed';return result;
@@ -147,16 +153,16 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
     body.reservationFloor=Number((store.db.prepare("SELECT coalesce(max(rowid),0) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);body.requestStartedAt=clock();setJob(store,selected,'requesting',body);
     try{
       const response=await recurringHTTP(store,config,policyPath,clock,{fetcher:options.fetcher,oddsId:body.oddsId,...(body.v16?{v16:{grantPath:v16GrantPath()!,job:selected,event:body.event,owner:lease,marketKeys:requestMarkets}}:{})}).get(`/v4/sports/basketball_nba/events/${body.oddsId}/odds`,acquisitionQuery(v16Grant,requestBooks,requestMarkets),120,requestMarkets.length,!auScope(v16Grant));
-      body.lastPrice=response.receipt;setJob(store,selected,'observed',body);finishObservation(response.receipt,response.body);
+      body.lastPrice=response.receipt;setJob(store,selected,'observed',body);await finishObservation(response.receipt,response.body);
     }catch(e){
       const debit=store.db.prepare("SELECT o.body FROM quota q JOIN odds_account_observations o ON o.quota_id=q.id WHERE q.rowid>? AND q.provider='odds' ORDER BY q.rowid DESC LIMIT 1").get(body.reservationFloor??Number.MAX_SAFE_INTEGER) as {body:string}|undefined;
       const paid=debit&&Number(JSON.parse(debit.body).charged)>0;
       setJob(store,selected,body.lastPrice||paid?'blocked':'deferred',{...body,retryAt:new Date(ms(clock())+5*60000).toISOString()},'ACQUISITION_OR_PRICE_EVIDENCE_FAILED');throw e;
     }
   }catch(e){const message=e instanceof Error?e.message:'RECURRING_CYCLE_FAILED';result.state='blocked';result.reason=/^[A-Z][A-Z0-9_ ;:-]+$/.test(message)?message:'SOURCE_OR_ACCOUNT_EVIDENCE_REQUIRED';
-    if(selected&&(!multiClaimed(store,selected.id)||store.leaseValid('experimental-cycle',lease,clock()))){const current=store.db.prepare('SELECT body,state FROM recurring_market_jobs WHERE id=?').get(selected.id) as {body:string;state:string};if(!['complete','blocked','expired'].includes(current.state)){const body=JSON.parse(current.body) as Body;body.retryAt=new Date(ms(clock())+5*60000).toISOString();setJob(store,selected,'deferred',body,String(result.reason));}}
+    if(selected&&(!multiClaimed(store,selected.id)||store.leaseValid('experimental-cycle',lease,clock()))){const current=store.db.prepare('SELECT body,state FROM recurring_market_jobs WHERE id=?').get(selected.id) as {body:string;state:string};if(!['complete','blocked','expired'].includes(current.state)){const body=JSON.parse(current.body) as Body;body.lastAcquisitionFailure={at:clock(),reason:String(result.reason)};const noReservation=body.reservationFloor!==undefined&&!store.db.prepare("SELECT id FROM quota WHERE provider='odds'AND rowid>? LIMIT 1").get(body.reservationFloor);const recoverAccount=message==='ACCOUNT_EVIDENCE_STALE'&&!body.lastPrice&&!body.accountFreshnessRetry&&noReservation;if(recoverAccount){body.accountFreshnessRetry=true;result.state='account_refresh_required';}body.retryAt=new Date(ms(clock())+(recoverAccount?1000:5*60000)).toISOString();setJob(store,selected,'deferred',body,String(result.reason));}}
   }finally{
-    try{result.delivery=selected&&multiClaimed(store,selected.id)&&!store.leaseValid('experimental-cycle',lease,clock())?{state:'ownership_lost'}:await dispatchSuggestions(store,config,options.transport??new Telegram(config,store,options.fetcher,clock),clock);}catch{result.delivery={state:'dispatch_error'};}
+    try{const earlyAccepted=Number((result.delivery as {accepted?:number}|undefined)?.accepted??0);result.delivery=selected&&multiClaimed(store,selected.id)&&!store.leaseValid('experimental-cycle',lease,clock())?{state:'ownership_lost'}:await dispatchSuggestions(store,config,options.transport??new Telegram(config,store,options.fetcher,clock),clock);if(earlyAccepted&&result.delivery)(result.delivery as any).accepted=Number((result.delivery as any).accepted??0)+earlyAccepted;}catch{const accepted=Number((result.delivery as {accepted?:number}|undefined)?.accepted??0);result.delivery={state:'dispatch_error',...(accepted?{accepted}:{})};}
     result.at=clock();result.networkRequests=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n)-before;
     if(!selected||!multiClaimed(store,selected.id)||store.leaseValid('experimental-cycle',lease,clock()))store.set('recurring:last-run',result);store.release('experimental-cycle',lease);
   }

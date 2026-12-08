@@ -26,7 +26,7 @@ export function diagnosticFailure(code:number|null,signal:string|null,stderr:str
 }
 /** Honour a retained-price refresh retry before its original quote expires.
  * Ordinary cycles retain their existing pacing; this cannot acquire again. */
-export const marketTickDelay=(state:unknown,minIntervalSeconds?:number)=>minIntervalSeconds!==undefined&&['account_refreshed','fixture_discovered','cooldown'].includes(String(state))?Math.max(1000,Math.min(60000,(minIntervalSeconds+1)*1000)):['forecast_refresh_pending','paper_population_pending'].includes(String(state))?5000:60000;
+export const marketTickDelay=(state:unknown,minIntervalSeconds?:number)=>minIntervalSeconds!==undefined&&['account_refreshed','fixture_discovered','cooldown'].includes(String(state))?Math.max(1000,Math.min(60000,(minIntervalSeconds+1)*1000)):['forecast_refresh_pending','paper_population_pending','waiting_for_market_retry','account_refresh_required'].includes(String(state))?5000:60000;
 function log(value:unknown){mkdirSync('.local/logs',{recursive:true,mode:0o700});const path='.local/logs/markets.jsonl';if(existsSync(path)&&statSync(path).size>1000000)renameSync(path,`${path}.1`);appendFileSync(path,JSON.stringify(value)+'\n',{mode:0o600});}
 export function renewMarketOwner(store:Store,token:string,at=nowISO()){if(!store.renew('recurring-market-worker',token,at,150))throw new Error('Recurring worker lease expired');}
 export async function recurringWorker(store:Store,readConfig:()=>Config,policyPath:string,signal:AbortSignal){
