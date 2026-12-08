@@ -132,3 +132,9 @@ V1.4.5 operational extension: `npm run reliability -- health` provides a read-on
 ## V1.4.5.1 recommendation families
 
 The prepared policy permits one recommendation per `hash([event.id, playerId, prop])` permanently, including all prior issued rows regardless of delivery/grading state. Independent price research continues. See [v1451-permanent-recommendation-dedup.md](v1451-permanent-recommendation-dedup.md) for the eight-family historical audit, atomic database guard, delivery safeguards, tests and market-only deployment/rollback plan. The market worker requires a separately approved restart; do not restart SHADOW or migrate the live guard during preparation.
+
+## Deadline-sensitive M1 service policy
+
+The cached M1 LaunchAgent requires `ProcessType=Standard` and `LowPriorityIO=false`, validated by `assertM1LaunchPolicy` before bootstrap and against the installed plist after cutover. macOS background scheduling is unsuitable for the existing ten-second prediction-registration limit: a retained genuine target took 107.5 seconds under `taskpolicy -b` and failed registration, versus 10.2 seconds with the same opportunity-journal configuration at normal priority and successful registration. These are operational timings, not predictive-performance evidence.
+
+Apply this policy through the existing isolated M1 deployment procedure: pinned release, fresh verified source/journal recovery, current process/lease proof, normal M1 exit, unchanged admission gates, bootstrap exactly one worker and awake observation. Preserve the 90-second owner TTL, registration clocks, Node memory limit and other services. A scheduling-policy correction never authorises model, source-validity or acquisition-schedule changes; retain the previous plist for guarded rollback.

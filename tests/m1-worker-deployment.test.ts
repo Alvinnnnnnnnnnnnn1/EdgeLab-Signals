@@ -1,4 +1,11 @@
 import{test}from'node:test';import assert from'node:assert/strict';import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{DatabaseSync}from'node:sqlite';import{EfficientStore}from'../src/research/reliability/store';import{isolatedWorkerGate}from'../src/m1-trial/worker-deployment';
+import{assertM1LaunchPolicy,m1LaunchPolicy}from'../src/m1-trial/worker-deployment';
+test('M1 deployment rejects background CPU or disk throttling without changing worker arguments',()=>{
+ const args=['node','--max-old-space-size=768','service.ts','pinned-plan.json'];
+ const desired={ProgramArguments:args,...m1LaunchPolicy};
+ assert.doesNotThrow(()=>assertM1LaunchPolicy(desired));assert.equal(desired.ProgramArguments,args);
+ for(const bad of [{ProcessType:'Background',LowPriorityIO:true},{ProcessType:'Background',LowPriorityIO:false},{ProcessType:'Standard',LowPriorityIO:true},{ProcessType:'Standard'},{}])assert.throws(()=>assertM1LaunchPolicy(bad),/M1_BACKGROUND_THROTTLING_FORBIDDEN/);
+});
 test('isolated admission tolerates concurrent source writer without replacing its lease; snapshot and gates remain enforced',()=>{
  const dir=mkdtempSync(tmpdir()+'/signals-worker-gate-'),path=dir+'/source.sqlite',jp=dir+'/engineering-shadow.sqlite',writer=new DatabaseSync(path),j=new DatabaseSync(jp);
  writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE leases(name TEXT,token TEXT,expires_at TEXT);CREATE TABLE quota(id TEXT,provider TEXT,outcome TEXT);CREATE TABLE experimental_outbox(id TEXT,state TEXT);CREATE TABLE recurring_market_jobs(id TEXT,state TEXT,deadline TEXT,due_at TEXT);INSERT INTO leases VALUES('reliable-source-task','incumbent','2099-01-01');INSERT INTO meta VALUES('fact','1')");j.exec('CREATE TABLE engineering_runtime(key TEXT,value TEXT)');const source=new EfficientStore(path,true),at='2026-11-25T07:00:00.000Z';
