@@ -5,7 +5,18 @@ from active SQLite files. A code rollback must keep current live databases and
 post-capture evidence. A previous point is not a current-state backup. Its capture
 time must remain explicit even when unchanged proof bindings are reviewed again.
 
-The six-file verifier commits each complete integrity/hash phase independently.
+The active M1-only recovery scope is four core databases (source, opportunities,
+performance and M1), plus the exact frozen statistical-input cache. The cache
+requires its own independent restore, hashes and original lookup-contract proof.
+Retired V1.5 and comparator journals belong in independently verified historical
+archives; they are not required runtime or rollback databases. Preserve their
+original six-role recovery manifests as historical receipts. Do not run the old
+six-role capture CLI after retirement or recreate retired model databases to
+satisfy it. A fresh unchanged-point review must bind all four raw proofs, the
+frozen-input restore, the recorded restore overlay and the sealed retired archive.
+A code rollback keeps current live data; it does not restore the older point.
+
+The verifier commits each complete integrity/hash phase independently.
 Reuse a phase only while its capture, exact private inode/size/mtime, and proof
 bindings remain valid. Never substitute an incomplete phase for integrity proof.
 One private child, a maximum 900-second maintenance attempt, explicit admission,
