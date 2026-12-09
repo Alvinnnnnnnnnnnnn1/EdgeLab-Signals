@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Guarded independent verification of atomically captured SQLite/WAL files.
+Only private recovery inodes are writable. No acquisition/delivery capability.
+Run one background-I/O child, time-sliced by an independent foreground guardian.
+A failed/lost maintenance or worker lease immediately stops verification.
+"""
+import argparse,ctypes,datetime,hashlib,json,os,pathlib,signal,sqlite3,subprocess,sys,time
+GIB=1024**3
+class Deferred(Exception):pass
+class HeartbeatLag(Deferred):pass
+def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def stamp(x):return datetime.datetime.fromisoformat(x.replace('Z','+00:00')).timestamp()
+def save(path,value):
+ p=pathlib.Path(path);p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+'.tmp');tmp.write_text(json.dumps(value,indent=2));tmp.chmod(0o600);tmp.replace(p)
+def signature(path):
+ s=pathlib.Path(path).stat();return[s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns]
+def digest(path,rate):
+ h=hashlib.sha256();start=time.monotonic();count=0
+ with open(path,'rb',buffering=0)as f:
+  # Darwin cache bypass prevents streaming hashes evicting production pages.
+  if sys.platform=='darwin':
+   import fcntl
+   fcntl.fcntl(f.fileno(),48,1) # F_NOCACHE, sys/fcntl.h
+  while True:
+   b=f.read(1024*1024)
+   if not b:break
+   h.update(b);count+=len(b);delay=count/(rate*1024**2)-(time.monotonic()-start)
+   if delay>0:time.sleep(delay)
+ return h.hexdigest()
+def clone(a,b):
+ if sys.platform=='darwin':
+  lib=ctypes.CDLL('/usr/lib/libSystem.B.dylib',use_errno=True)
+  if lib.clonefile(os.fsencode(a),os.fsencode(b),0):raise OSError(ctypes.get_errno(),'PRIVATE_RESTORE_CLONE_FAILED')
+ else:
+  import shutil
+  shutil.copyfile(a,b)
+ os.chmod(b,0o600)
+def verify_one(proof,out,rate,prior=None):
+ p=pathlib.Path(proof['backup']);source=pathlib.Path(proof['source']);assert p.resolve()!=source.resolve()and p.stat().st_ino!=source.stat().st_ino,'PRIVATE_INDEPENDENT_SNAPSHOT_REQUIRED'
+ if prior and prior.get('backup')==proof['backup']and prior.get('capturedAt')==proof.get('capturedAt')and prior.get('sourcePageCount')==proof['sourcePageCount']and prior.get('verifiedRestoredBytes')and prior.get('integrity')=='ok'and prior.get('sha256')==prior.get('restoredSHA256'):
+  # Old receipts without stat binding must be rehashed, never blindly trusted.
+  if prior.get('fileSignature')==signature(p)or digest(p,rate)==prior['sha256']:
+   result={**proof,**prior,'fileSignature':signature(p),'reusedIdenticalVerifiedFile':True};save(out,result);return
+ c=sqlite3.connect(p,timeout=.15)
+ try:
+  c.execute('PRAGMA cache_size=-4096');c.execute('PRAGMA mmap_size=0');checkpoint=c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone();assert checkpoint[0]==0,'PRIVATE_RECOVERY_CHECKPOINT_BUSY'
+  assert c.execute('PRAGMA quick_check').fetchall()==[('ok',)],'PRIVATE_RECOVERY_INTEGRITY_FAILED';assert c.execute('PRAGMA page_count').fetchone()[0]==proof['sourcePageCount'],'SNAPSHOT_PAGE_COUNT_CHANGED';c.commit()
+ finally:c.close()
+ checksum=digest(p,rate);restore=p.with_name(p.stem+'-restore-check.sqlite')
+ intent=restore.with_suffix(restore.suffix+'.intent.json')
+ if restore.exists():
+  old=json.loads(intent.read_text())if intent.exists()else{}
+  assert old.get('primarySHA256')==checksum and old.get('restoreSignature')==signature(restore),'UNREVIEWED_RESTORE_SCRATCH_EXISTS'
+ else:
+  clone(p,restore);save(intent,{'primarySHA256':checksum,'restoreSignature':signature(restore)})
+ assert restore.stat().st_ino!=p.stat().st_ino,'INDEPENDENT_RESTORE_INODE_REQUIRED'
+ r=sqlite3.connect('file:'+str(restore)+'?mode=ro&immutable=1',uri=True)
+ try:
+  r.execute('PRAGMA cache_size=-4096');r.execute('PRAGMA mmap_size=0');assert r.execute('PRAGMA quick_check').fetchall()==[('ok',)],'RESTORE_INTEGRITY_FAILED'
+ finally:r.close()
+ restored=digest(restore,rate);assert restored==checksum,'RESTORED_BYTES_DIFFER';restore.unlink();intent.unlink()
+ result={**proof,'bytes':p.stat().st_size,'sha256':checksum,'restoredSHA256':restored,'verifiedRestoredBytes':True,'integrity':'ok','format':'sqlite-apfs-clone','fileSignature':signature(p),'finishedAt':now(),'provenance':'Complete private committed-WAL recovery, full quick_check; independent restored inode full quick_check and rate-limited full SHA256 equality; no production checkpoint/restore.'};save(out,result)
+def health(capture,intent,expected):
+ source=capture['files']['source']['source'];s=sqlite3.connect('file:'+source+'?mode=ro',uri=True,timeout=.1)
+ try:
+  def get(k):
+   row=s.execute('SELECT value FROM meta WHERE key=?',(k,)).fetchone();return json.loads(row[0])if row else None
+  t=time.time();iso=now();lag=[];lease=s.execute("SELECT token,expires_at FROM leases WHERE name='experimental-cycle'").fetchone()
+  if not lease or lease[0]!=intent['token']or stamp(lease[1])-t<30:raise Deferred('OWNED_MAINTENANCE_ADMISSION_LOST_OR_EXPIRING')
+  for key,name in [('recurring:worker','markets'),('reliable:worker','research')]:
+   h=get(key)
+   owned=s.execute('SELECT token,expires_at FROM leases WHERE name=?',('recurring-market-worker' if name=='markets' else 'live-worker',)).fetchone()
+   if not owned or owned[0]!=expected[name]['leaseToken']or stamp(owned[1])-t<30:raise Deferred('WORKER_LEASE_CHANGED_OR_EXPIRING:'+name)
+   # Market execution writes a transient PID-less heartbeat; its exact bound
+   # lease and process birth still have to match. This never acknowledges idle.
+   if not h or h.get('state')=='stopped'or h.get('pid')not in([None,expected[name]['pid']]if name=='markets'else[expected[name]['pid']]):raise Deferred('WORKER_OWNER_CHANGED:'+name)
+   if t-stamp(h['at'])>30:lag.append('WORKER_HEARTBEAT_LAG:'+name)
+  sourceLease=s.execute("SELECT expires_at FROM leases WHERE name='live-worker'").fetchone()
+  if not sourceLease or stamp(sourceLease[0])-t<30:raise Deferred('SOURCE_LEASE_UNVERIFIED')
+  if s.execute("SELECT id FROM recurring_market_jobs WHERE state='requesting'OR(state IN('queued','deferred','observed')AND deadline>?AND due_at<=?)LIMIT 1",(iso,datetime.datetime.fromtimestamp(t+900,datetime.timezone.utc).isoformat())).fetchone():raise Deferred('PROTECTED_ACQUISITION_WINDOW')
+  if s.execute("SELECT id FROM experimental_outbox WHERE state IN('pending','retryable_failed','sending','uncertain')LIMIT 1").fetchone():raise Deferred('CORE_DELIVERY_PRIORITY')
+  if s.execute("SELECT id FROM quota WHERE provider='odds'AND outcome='reserved'LIMIT 1").fetchone()or get('recurring:uncertain-debit'):raise Deferred('UNRESOLVED_PAID_REQUEST')
+ finally:s.close()
+ j=sqlite3.connect('file:'+capture['files']['m1']['source']+'?mode=ro',uri=True,timeout=.1)
+ try:
+  def runtime(k):
+   r=j.execute('SELECT value FROM engineering_runtime WHERE key=?',(k,)).fetchone();return json.loads(r[0])if r else None
+  o=runtime('trial-owner');h=runtime('trial-controller-heartbeat')
+  if not o or o.get('pid')!=expected['m1-trial']['pid']or stamp(o['expiresAt'])-t<30:raise Deferred('M1_OWNER_UNVERIFIED')
+  if not h or h.get('token')!=o['token']or h.get('pid')!=o['pid']:raise Deferred('M1_CONTROLLER_OWNER_MISMATCH')
+  if t-stamp(h['at'])>30:lag.append('M1_CONTROLLER_HEARTBEAT_LAG')
+ finally:j.close()
+ # Process birth/command identity prevents accepting a reused PID.
+ for name,v in expected.items():
+  r=subprocess.run(['ps','-p',str(v['pid']),'-o','lstart=,command='],capture_output=True,text=True)
+  if r.returncode or r.stdout.strip()!=v['identity']:raise Deferred('PROCESS_IDENTITY_CHANGED:'+name)
+ if lag:raise HeartbeatLag(';'.join(lag))
+def supervised(cmd,check,duty=.5,popen=subprocess.Popen):
+ check();child=popen(cmd,stdin=subprocess.DEVNULL);stopping=False
+ def stop(*_):
+  nonlocal stopping
+  stopping=True
+ old={sig:signal.signal(sig,stop)for sig in [signal.SIGTERM,signal.SIGINT]}
+ try:
+  while child.poll()is None:
+   if stopping:raise Deferred('MAINTENANCE_INTERRUPTED')
+   
+   try:check()
+   except HeartbeatLag:
+    os.kill(child.pid,signal.SIGSTOP);paused=time.monotonic()
+    try:
+     while True:
+      if stopping or time.monotonic()-paused>15:raise Deferred('BOUNDED_HEARTBEAT_RECOVERY_DEFERRED')
+      time.sleep(1)
+      try:check();break
+      except HeartbeatLag:continue
+    finally:
+     if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+   time.sleep(.1*duty)
+   if child.poll()is not None:break
+   os.kill(child.pid,signal.SIGSTOP)
+   try:time.sleep(.1*(1-duty))
+   finally:
+    if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+  if child.returncode!=0:raise RuntimeError('PRIVATE_VERIFICATION_FAILED:'+str(child.returncode))
+ finally:
+  if child.poll()is None:
+   # Only this private verification child is ever signalled, never a worker.
+   try:os.kill(child.pid,signal.SIGCONT)
+   except ProcessLookupError:pass
+   child.terminate()
+   try:child.wait(timeout=3)
+   except subprocess.TimeoutExpired:child.kill();child.wait()
+  for sig,handler in old.items():signal.signal(sig,handler)
+def main():
+ a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
+ if v.worker_proof:
+  os.nice(10)
+  verify_one(json.loads(pathlib.Path(v.worker_proof).read_text()),v.worker_output,v.rate_mib,json.loads(pathlib.Path(v.worker_prior).read_text())if v.worker_prior else None);return
+ assert all([v.capture,v.intent,v.baseline,v.progress,v.output])and 0<v.duty<=.8 and 0<v.rate_mib<=128,'BOUNDED_GUARDED_ARGUMENTS_REQUIRED';capture=json.loads(pathlib.Path(v.capture).read_text());intent=json.loads(pathlib.Path(v.intent).read_text());expected=json.loads(pathlib.Path(v.baseline).read_text())['services'];assert set(capture['files'])=={'source','m1','performance','opportunities','v15','comparison'},'EXACT_SIX_DATABASE_CAPTURE_REQUIRED';progress=pathlib.Path(v.progress);proofs=json.loads(progress.read_text())if progress.exists()else{};lastCheck=[0.]
+ def check():
+  if time.monotonic()-lastCheck[0]>=1:
+   health(capture,intent,expected);lastCheck[0]=time.monotonic()
+ target=pathlib.Path(v.output)
+ if target.exists():
+  archive=target.with_name(target.name+'.previous-'+str(time.time_ns()));target.replace(archive)
+ try:
+  for name,proof in capture['files'].items():
+   check();one=progress.with_name(name+'-input.json');out=progress.with_name(name+'-verified.json');prior=progress.with_name(name+'-prior.json');save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(v.rate_mib)]
+   if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
+   if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-b',*cmd]
+   supervised(cmd,check,v.duty);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['integrity']=='ok'and result['sha256']==result['restoredSHA256'];proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True)
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+ except BaseException as e:
+  save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
+if __name__=='__main__':main()

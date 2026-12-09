@@ -1,0 +1,47 @@
+import test from'node:test';import assert from'node:assert/strict';import{execFileSync}from'node:child_process';import{resolve}from'node:path';
+test('recovery verifier preserves full independent restore integrity, resumes identical receipts and rejects corruption',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json,os
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_recovery_')as tmp:
+ d=pathlib.Path(tmp);source=d/'source.sqlite';c=sqlite3.connect(source);c.execute('CREATE TABLE evidence(id TEXT PRIMARY KEY,value TEXT CHECK(length(value)>0))');c.execute("INSERT INTO evidence VALUES('authentic-test-id','TEST_ONLY')");c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/'snapshot.sqlite';m.clone(source,p);proof={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY','sourceSQLChanges':0};out=d/'proof.json';m.verify_one(proof,out,128);a=json.loads(out.read_text());assert a['integrity']=='ok'and a['sha256']==a['restoredSHA256']and a['verifiedRestoredBytes'];assert not list(d.glob('*restore-check.sqlite'));m.verify_one(proof,out,128,a);assert json.loads(out.read_text())['reusedIdenticalVerifiedFile'];assert m.digest(source,128)==m.digest(p,128)
+ with p.open('r+b')as f:f.write(b'NOT SQLITE')
+ try:m.verify_one(proof,out,128,a)
+ except(Exception,AssertionError):pass
+ else:raise AssertionError('CORRUPTION_WAS_ACCEPTED')
+`;execFileSync('python3',['-c',code],{timeout:15000,stdio:'pipe'});});
+test('an expired maintenance admission immediately cancels private computation instead of publishing success',()=>{const code=String.raw`
+import importlib.util,sys,time,subprocess
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);calls=0;spawned=[]
+def check():
+ global calls
+ calls+=1
+ if calls>2:raise m.Deferred('TEST_ONLY_OWNER_LOST')
+def launch(*a,**kw):
+ p=subprocess.Popen(*a,**kw);spawned.append(p);return p
+start=time.monotonic()
+try:m.supervised([sys.executable,'-c','import time;time.sleep(30)'],check,.5,launch)
+except m.Deferred:pass
+else:raise AssertionError('LOST_OWNER_NOT_DEFERRED')
+assert spawned and spawned[0].poll()is not None and time.monotonic()-start<3
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});assert.ok(true);});
+
+test('temporary heartbeat lag pauses maintenance, then resumes only after an independent healthy check',()=>{const code=String.raw`
+import importlib.util,sys,time,subprocess
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);calls=0
+def check():
+ global calls
+ calls+=1
+ if calls==2:raise m.HeartbeatLag('TEST_ONLY_LAG')
+start=time.monotonic();m.supervised([sys.executable,'-c','import time;time.sleep(.1)'],check,.5);assert calls>=3 and time.monotonic()-start>=1
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('health checks bind real ownership and defer for acquisition or delivery priority',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json,os,subprocess,datetime
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_guard_')as tmp:
+ d=pathlib.Path(tmp);s=sqlite3.connect(d/'source.sqlite');s.executescript('CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE leases(name TEXT,token TEXT,expires_at TEXT);CREATE TABLE recurring_market_jobs(id TEXT,state TEXT,deadline TEXT,due_at TEXT);CREATE TABLE experimental_outbox(id TEXT,state TEXT);CREATE TABLE quota(id TEXT,provider TEXT,outcome TEXT)');at=m.now();future=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=120)).isoformat();pid=os.getpid();identity=subprocess.check_output(['ps','-p',str(pid),'-o','lstart=,command='],text=True).strip();expected={n:{'pid':pid,'identity':identity,'leaseToken':n}for n in ['research','markets','m1-trial']};s.executemany('INSERT INTO leases VALUES(?,?,?)',[('experimental-cycle','TEST_ONLY',future),('live-worker','research',future),('recurring-market-worker','markets',future)]);s.executemany('INSERT INTO meta VALUES(?,?)',[('reliable:worker',json.dumps({'pid':pid,'at':at,'state':'waiting'})),('recurring:worker',json.dumps({'at':at,'state':'running'}))]);s.commit();j=sqlite3.connect(d/'m1.sqlite');j.execute('CREATE TABLE engineering_runtime(key TEXT,value TEXT)');j.executemany('INSERT INTO engineering_runtime VALUES(?,?)',[('trial-owner',json.dumps({'pid':pid,'token':'TEST_ONLY_M1','expiresAt':future})),('trial-controller-heartbeat',json.dumps({'pid':pid,'token':'TEST_ONLY_M1','at':at}))]);j.commit();capture={'files':{'source':{'source':str(d/'source.sqlite')},'m1':{'source':str(d/'m1.sqlite')}}};intent={'token':'TEST_ONLY'};m.health(capture,intent,expected)
+ def rejected(reason):
+  try:m.health(capture,intent,expected)
+  except m.Deferred as e:assert reason in str(e),str(e)
+  else:raise AssertionError('UNSAFE_MAINTENANCE_ACCEPTED')
+ s.execute("UPDATE leases SET token='OTHER'WHERE name='live-worker'");s.commit();rejected('WORKER_LEASE_CHANGED');s.execute("UPDATE leases SET token='research'WHERE name='live-worker'");s.execute("INSERT INTO recurring_market_jobs VALUES('TEST_ONLY','queued',?,?)",(future,at));s.commit();rejected('PROTECTED_ACQUISITION_WINDOW');s.execute('DELETE FROM recurring_market_jobs');s.execute("INSERT INTO experimental_outbox VALUES('TEST_ONLY','pending')");s.commit();rejected('CORE_DELIVERY_PRIORITY');s.close();j.close()
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
