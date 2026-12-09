@@ -191,3 +191,8 @@ assert m.phase_estimate(size,'primaryIntegrity',63,[done])==m.phase_estimate(siz
 partial={'processedBytes':size,'elapsedSeconds':900};assert m.phase_estimate(size,'primaryHash',63,[partial])==m.phase_estimate(size,'primaryHash',63,[])
 assert m.phase_estimate(size,None,63,[done])==0
 `;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});
+
+test('directly paced hashes avoid utility timer coalescing while integrity retains its QoS clamp',()=>{const code=String.raw`
+import importlib.util
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);m.sys.platform='darwin';cmd=['python','private-exact-phase'];assert m.worker_command(cmd,True)==['/usr/sbin/taskpolicy','-d','standard',*cmd];assert m.worker_command(cmd,False)==['/usr/sbin/taskpolicy','-d','standard','-c','utility',*cmd]
+`;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});

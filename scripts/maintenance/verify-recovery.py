@@ -232,6 +232,12 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_byte
    try:child.wait(timeout=3)
    except subprocess.TimeoutExpired:child.kill();child.wait()
   for sig,handler in old.items():signal.signal(sig,handler)
+def worker_command(cmd,hash_phase):
+ if sys.platform!='darwin':return cmd
+ # Utility timer coalescing multiplies every byte-pacing sleep. Hashes are
+ # already directly limited to63MiB/s, nice10 and <=80%duty by the guardian.
+ # Keep utility QoS for SQLite scans, without applying its timer clamp to hashes.
+ return ['/usr/sbin/taskpolicy','-d','standard',*([]if hash_phase else['-c','utility']),*cmd]
 def main():
  global HASH_PROGRESS
  a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--window-seconds',type=float,default=900);a.add_argument('--worker-phase-only',action='store_true');a.add_argument('--worker-expected-phase');a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
@@ -270,7 +276,7 @@ def main():
     save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(min(v.rate_mib,63)),'--worker-phase-only']
     if not reusable and nextPhase:cmd+=['--worker-expected-phase',nextPhase]
     if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
-    if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','standard','-c','utility',*cmd]
+    cmd=worker_command(cmd,hashPhase)
     activeLedger[0]=ledger;phaseSignature[0]=signature(ledger)if ledger.exists()else None;phaseStarted[0]=time.monotonic()
     def telemetry(value):
      with open(str(out)+'.io.jsonl','a')as f:f.write(json.dumps(value)+'\n')
@@ -281,7 +287,7 @@ def main():
       proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True);break
     # A phase-only child must have durably advanced this exact capture ledger.
     current=json.loads(ledger.read_text());assert current['proof']==proof and current['primarySignature']==signature(proof['backup'])and current.get('lastPhase')not in phases,'NO_DURABLE_VERIFICATION_PROGRESS'
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':min(v.rate_mib,63),'hashThrottling':'direct logical read pacing; no accumulated catch-up credit after pause; expected hash phase enforced','failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':min(v.rate_mib,63),'hashThrottling':'direct logical read pacing; no accumulated catch-up credit after pause; expected hash phase enforced','hashQoS':'unclamped timer, nice10, direct63MiB/s maximum, guardian duty<=0.8; SQLite integrity remains utility QoS','failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()
