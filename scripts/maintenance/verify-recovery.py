@@ -54,7 +54,7 @@ def clone(a,b):
 def verify_one(proof,out,rate,prior=None):
  p=pathlib.Path(proof['backup']);source=pathlib.Path(proof['source']);assert p.resolve()!=source.resolve()and p.stat().st_ino!=source.stat().st_ino,'PRIVATE_INDEPENDENT_SNAPSHOT_REQUIRED'
  if prior is None and pathlib.Path(out).exists():prior=json.loads(pathlib.Path(out).read_text())
- if prior and prior.get('backup')==proof['backup']and prior.get('capturedAt')==proof.get('capturedAt')and prior.get('sourcePageCount')==proof['sourcePageCount']and prior.get('verifiedRestoredBytes')and prior.get('integrity')=='ok'and prior.get('sha256')==prior.get('restoredSHA256'):
+ if prior and prior.get('backup')==proof['backup']and prior.get('capturedAt')==proof.get('capturedAt')and prior.get('sourcePageCount')==proof['sourcePageCount']and prior.get('verifiedRestoredBytes')and prior.get('integrity')=='ok'and prior.get('sha256')==prior.get('restoredSHA256')and(not pathlib.Path(str(p)+'-wal').exists()or pathlib.Path(str(p)+'-wal').stat().st_size==0):
   # Old receipts without stat binding must be rehashed, never blindly trusted.
   if prior.get('fileSignature')==signature(p)or digest(p,rate)==prior['sha256']:
    result={**proof,**prior,'fileSignature':signature(p),'reusedIdenticalVerifiedFile':True};save(out,result);return
@@ -63,6 +63,7 @@ def verify_one(proof,out,rate,prior=None):
   assert state['proof']==proof and state['primarySignature']==signature(p),'PRIMARY_PHASE_BINDING_CHANGED'
   assert not pathlib.Path(str(p)+'-wal').exists()or pathlib.Path(str(p)+'-wal').stat().st_size==0,'PRIVATE_WAL_CHANGED_AFTER_CHECKPOINT'
  def record(phase,started,**values):
+  if state:assert state['primarySignature']==signature(p),'PRIMARY_CHANGED_DURING_PHASE'
   state.update(values);state.update({'proof':proof,'primarySignature':signature(p),'lastPhase':phase,'at':now()});state.setdefault('phases',{})[phase]={'completedAt':now(),'elapsedSeconds':time.monotonic()-started};save(ledger,state);print('RECOVERY_PHASE_VERIFIED',p.name,phase,state['phases'][phase]['elapsedSeconds'],flush=True)
  if 'primaryIntegrity'not in state.get('phases',{}):
   started=time.monotonic();c=sqlite3.connect(p,timeout=.15)
