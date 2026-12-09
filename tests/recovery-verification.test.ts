@@ -76,3 +76,15 @@ spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve(
 with tempfile.TemporaryDirectory(prefix='TEST_ONLY_capacity_')as tmp:
  d=pathlib.Path(tmp);a=d/'large';b=d/'small';a.write_bytes(b'A'*100);b.write_bytes(b'B'*20);pa={'backup':str(a),'capturedAt':'A','sourcePageCount':1};pb={'backup':str(b),'capturedAt':'B','sourcePageCount':1};capture={'files':{'source':pa,'other':pb}};good={**pa,'fileSignature':m.signature(a),'verifiedRestoredBytes':True,'integrity':'ok','sha256':'TEST_HASH','restoredSHA256':'TEST_HASH'};assert m.required_headroom(capture,{})==m.GIB+100;assert m.required_headroom(capture,{'source':good})==m.GIB+20;pathlib.Path(str(b)+'-wal').write_bytes(b'W'*200);assert m.required_headroom(capture,{'source':good})==m.GIB+220;a.write_bytes(b'CHANGED'*100);assert m.required_headroom(capture,{'source':good})==m.GIB+700
 `;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});
+test('private verifier IO debt pauses its child while ownership checks remain responsive',()=>{const code=String.raw`
+import importlib.util,sys,time
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);calls=0;checks=0
+def sample(pid):
+ global calls
+ calls+=1
+ return 0 if calls==1 else 32*1024**2
+def check():
+ global checks
+ checks+=1
+start=time.monotonic();m.supervised([sys.executable,'-c','import time;time.sleep(.15)'],check,.5,io_bytes=sample,io_mib=32);assert time.monotonic()-start>=.4 and checks>=4
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});

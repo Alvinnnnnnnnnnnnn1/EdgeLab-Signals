@@ -130,13 +130,24 @@ def health(capture,intent,expected):
   r=subprocess.run(['ps','-p',str(v['pid']),'-o','lstart=,command='],capture_output=True,text=True)
   if r.returncode or r.stdout.strip()!=v['identity']:raise Deferred('PROCESS_IDENTITY_CHANGED:'+name)
  if lag:raise HeartbeatLag(';'.join(lag))
-def supervised(cmd,check,duty=.5,popen=subprocess.Popen):
+class RUsage(ctypes.Structure):
+ _fields_=[('uuid',ctypes.c_ubyte*16)]+[(name,ctypes.c_uint64)for name in ['user','system','pkg','interrupt','pageins','wired','resident','footprint','start','exit','childuser','childsystem','childpkg','childinterrupt','childpageins','childelapsed','read','written']]
+def private_io_bytes(pid):
+ if sys.platform=='darwin':
+  value=RUsage();lib=ctypes.CDLL('/usr/lib/libproc.dylib')
+  if lib.proc_pid_rusage(pid,2,ctypes.byref(value))!=0:raise Deferred('PRIVATE_IO_ACCOUNTING_UNAVAILABLE')
+  return value.read+value.written
+ if sys.platform.startswith('linux'):
+  values=dict(line.split(':',1)for line in pathlib.Path('/proc/'+str(pid)+'/io').read_text().splitlines());return int(values['read_bytes'])+int(values['write_bytes'])
+ raise Deferred('PRIVATE_IO_ACCOUNTING_UNAVAILABLE')
+def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_bytes,io_mib=64,telemetry=None):
  check();child=popen(cmd,stdin=subprocess.DEVNULL);stopping=False
  def stop(*_):
   nonlocal stopping
   stopping=True
  old={sig:signal.signal(sig,stop)for sig in [signal.SIGTERM,signal.SIGINT]}
  try:
+  ioLast=io_bytes(child.pid);ioAt=time.monotonic();credits=16*1024**2;lastReport=ioAt
   while child.poll()is None:
    if stopping:raise Deferred('MAINTENANCE_INTERRUPTED')
    
@@ -151,6 +162,23 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen):
       except HeartbeatLag:continue
     finally:
      if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+   currentAt=time.monotonic()
+   try:currentIO=io_bytes(child.pid)
+   except(Exception,Deferred):
+    if child.poll()is not None:break
+    raise
+   assert currentIO>=ioLast,'PRIVATE_IO_COUNTER_REVERSED'
+   credits=min(16*1024**2,credits+(currentAt-ioAt)*io_mib*1024**2)-(currentIO-ioLast);ioAt=currentAt;ioLast=currentIO
+   if telemetry and currentAt-lastReport>=5:telemetry({'at':now(),'pid':child.pid,'readWriteBytes':currentIO,'budgetBytes':credits,'maxMiBPerSecond':io_mib,'burstMiB':16});lastReport=currentAt
+   if credits<0:
+    os.kill(child.pid,signal.SIGSTOP)
+    try:
+     while credits<0:
+      if stopping:raise Deferred('MAINTENANCE_INTERRUPTED')
+      check();time.sleep(min(.1,-credits/(io_mib*1024**2)));currentAt=time.monotonic();currentIO=io_bytes(child.pid);assert currentIO>=ioLast,'PRIVATE_IO_COUNTER_REVERSED';credits=min(16*1024**2,credits+(currentAt-ioAt)*io_mib*1024**2)-(currentIO-ioLast);ioAt=currentAt;ioLast=currentIO
+    finally:
+     if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+    continue
    time.sleep(.1*duty)
    if child.poll()is not None:break
    os.kill(child.pid,signal.SIGSTOP)
@@ -190,10 +218,12 @@ def main():
   for name,proof in capture['files'].items():
    check();one=progress.with_name(name+'-input.json');out=progress.with_name(name+'-verified.json');prior=progress.with_name(name+'-prior.json');save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(v.rate_mib)]
    if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
-   if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','utility','-c','utility',*cmd]
+   if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','standard','-c','utility',*cmd]
    activeLedger[0]=pathlib.Path(str(out)+'.phases.json');phaseSignature[0]=signature(activeLedger[0])if activeLedger[0].exists()else None;phaseStarted[0]=time.monotonic()
-   supervised(cmd,check,v.duty);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['integrity']=='ok'and result['sha256']==result['restoredSHA256'];proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True)
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'utility','maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+   def telemetry(value):
+    with open(str(out)+'.io.jsonl','a')as f:f.write(json.dumps(value)+'\n')
+   supervised(cmd,check,v.duty,telemetry=telemetry);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['integrity']=='ok'and result['sha256']==result['restoredSHA256'];proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True)
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()
