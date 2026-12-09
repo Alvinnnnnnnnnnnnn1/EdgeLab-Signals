@@ -90,3 +90,9 @@ Ordered source-membership digest verification also checkpoints the exact last
 rowid/hash, count and digest. Completed per-table proofs are reused unchanged;
 an interrupted long source-chain pass resumes rather than rescanning every
 previous source. Payload decoding and source-chain proofs remain separate gates.
+
+Preserve the exact Node/zlib decoder as a private compressed runtime capsule,
+including its licence, full original/restored hashes and an executable restore
+check. Bind that capsule to the final archive seal. This keeps exact transformed
+gzip bytes readable after a future runtime upgrade; archive access uses only
+built-in modules and does not require a running legacy model or service.
