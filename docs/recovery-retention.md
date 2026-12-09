@@ -96,3 +96,8 @@ including its licence, full original/restored hashes and an executable restore
 check. Bind that capsule to the final archive seal. This keeps exact transformed
 gzip bytes readable after a future runtime upgrade; archive access uses only
 built-in modules and does not require a running legacy model or service.
+
+Large-record export and independent decoding target a checkpoint after two
+seconds of completed-record work or1,000records, whichever comes first. One
+bounded record can take longer. An aborted export clears uncommitted payload
+cache entries before the same object resumes; completed proofs remain reusable.
