@@ -43,6 +43,8 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_guard_')as tmp:
   try:m.health(capture,intent,expected)
   except m.Deferred as e:assert reason in str(e),str(e)
   else:raise AssertionError('UNSAFE_MAINTENANCE_ACCEPTED')
+ intent['sourceMaintenanceToken']='TEST_ONLY_SOURCE';s.execute('INSERT INTO meta VALUES(?,?)',('maintenance:source',json.dumps({'state':'paused','token':'TEST_ONLY_SOURCE','expectedPID':pid})));s.execute("INSERT INTO leases VALUES('live-cycle','TEST_ONLY_SOURCE',?)",(future,));s.commit();m.health(capture,intent,expected)
+ s.execute("UPDATE leases SET token='OTHER'WHERE name='live-cycle'");s.commit();rejected('OWNED_SOURCE_MAINTENANCE_ADMISSION_LOST');s.execute("UPDATE leases SET token='TEST_ONLY_SOURCE'WHERE name='live-cycle'");s.commit()
  s.execute("UPDATE leases SET token='OTHER'WHERE name='live-worker'");s.commit();rejected('WORKER_LEASE_CHANGED');s.execute("UPDATE leases SET token='research'WHERE name='live-worker'");s.execute("INSERT INTO recurring_market_jobs VALUES('TEST_ONLY','queued',?,?)",(future,at));s.commit();rejected('PROTECTED_ACQUISITION_WINDOW');s.execute('DELETE FROM recurring_market_jobs');s.execute("INSERT INTO experimental_outbox VALUES('TEST_ONLY','pending')");s.commit();rejected('CORE_DELIVERY_PRIORITY');s.close();j.close()
 `;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
 test('interrupted restored hashing resumes completed integrity and primary hashing; changed files invalidate phase receipts',()=>{const code=String.raw`

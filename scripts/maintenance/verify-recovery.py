@@ -125,6 +125,10 @@ def health(capture,intent,expected):
    row=s.execute('SELECT value FROM meta WHERE key=?',(k,)).fetchone();return json.loads(row[0])if row else None
   t=time.time();iso=now();lag=[];lease=s.execute("SELECT token,expires_at FROM leases WHERE name='experimental-cycle'").fetchone()
   if not lease or lease[0]!=intent['token']or stamp(lease[1])-t<30:raise Deferred('OWNED_MAINTENANCE_ADMISSION_LOST_OR_EXPIRING')
+  if intent.get('sourceMaintenanceToken'):
+   pause=get('maintenance:source');sourceAdmission=s.execute("SELECT token,expires_at FROM leases WHERE name='live-cycle'").fetchone()
+   if not pause or pause.get('state')!='paused'or pause.get('token')!=intent['sourceMaintenanceToken']or pause.get('expectedPID')!=expected['research']['pid']or not sourceAdmission or sourceAdmission[0]!=intent['sourceMaintenanceToken']or stamp(sourceAdmission[1])-t<30:raise Deferred('OWNED_SOURCE_MAINTENANCE_ADMISSION_LOST_OR_EXPIRING')
+   if(get('reliable:worker')or{}).get('source')is not None:raise Deferred('SOURCE_WORK_ACTIVE_DURING_OWNED_PAUSE')
   for key,name in [('recurring:worker','markets'),('reliable:worker','research')]:
    h=get(key)
    owned=s.execute('SELECT token,expires_at FROM leases WHERE name=?',('recurring-market-worker' if name=='markets' else 'live-worker',)).fetchone()
@@ -287,7 +291,7 @@ def main():
       proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True);break
     # A phase-only child must have durably advanced this exact capture ledger.
     current=json.loads(ledger.read_text());assert current['proof']==proof and current['primarySignature']==signature(proof['backup'])and current.get('lastPhase')not in phases,'NO_DURABLE_VERIFICATION_PROGRESS'
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':min(v.rate_mib,63),'hashThrottling':'direct logical read pacing; no accumulated catch-up credit after pause; expected hash phase enforced','hashQoS':'unclamped timer, nice10, direct63MiB/s maximum, guardian duty<=0.8; SQLite integrity remains utility QoS','failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':min(v.rate_mib,63),'hashThrottling':'direct logical read pacing; no accumulated catch-up credit after pause; expected hash phase enforced','hashQoS':'unclamped timer, nice10, direct63MiB/s maximum, guardian duty<=0.8; SQLite integrity remains utility QoS','failFastHeartbeatSeconds':30,'independentGuardian':True,'supportedSourceAdmissionControlled':bool(intent.get('sourceMaintenanceToken')),'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()
