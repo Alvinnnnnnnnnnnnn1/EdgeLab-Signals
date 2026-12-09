@@ -85,3 +85,8 @@ URI, with their own schema, so archive reads create no WAL/SHM in retained
 recovery files. Nonempty committed WALs use ordinary read-only WAL semantics;
 unresolved rollback journals block extraction and retirement. Exact main/WAL
 identity binding and independent decoded-record verification remain mandatory.
+
+Ordered source-membership digest verification also checkpoints the exact last
+rowid/hash, count and digest. Completed per-table proofs are reused unchanged;
+an interrupted long source-chain pass resumes rather than rescanning every
+previous source. Payload decoding and source-chain proofs remain separate gates.
