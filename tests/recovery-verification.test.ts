@@ -119,3 +119,66 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_window_budget_')as tmp:
  else:raise AssertionError('BUDGET_NOT_ENFORCED')
  assert not(d/'result.json').exists();assert json.loads((d/'result.json.deferred.json').read_text())['allSixVerified']is False
 `;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('direct hash pacing preserves SHA256 and never accumulates catch-up read credit after a pause',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,hashlib,builtins
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_hash_pacing_')as tmp:
+ p=pathlib.Path(tmp)/'bytes';data=b'T'*3*1024**2;p.write_bytes(data);clock=[0.];sleeps=[]
+ def sleep(seconds):sleeps.append(seconds);clock[0]+=seconds
+ class Reader:
+  def __init__(self,f):self.f=f;self.reads=0
+  def __enter__(self):return self
+  def __exit__(self,*args):self.f.close()
+  def fileno(self):return self.f.fileno()
+  def read(self,n):
+   self.reads+=1
+   if self.reads==1:clock[0]+=100
+   return self.f.read(n)
+ m.open=lambda *a,**kw:Reader(builtins.open(*a,**kw));m.time.monotonic=lambda:clock[0];m.time.sleep=sleep;assert m.digest(p,1)==hashlib.sha256(data).hexdigest();assert sleeps and max(sleeps)<=1 and sum(sleeps)>=1,'PAUSE_CREATED_UNBOUNDED_CATCH_UP_CREDIT'
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('hash-only bypass of physical accounting requires the exact durable hash phase and single-phase boundary',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_expected_phase_')as tmp:
+ d=pathlib.Path(tmp);source=d/'source.sqlite';c=sqlite3.connect(source);c.execute('CREATE TABLE TEST_ONLY_evidence(id TEXT)');c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/'snapshot.sqlite';m.clone(source,p);proof={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY'};out=d/'out.json'
+ try:m.verify_one(proof,out,64,phase_only=True,expected_phase='primaryHash')
+ except AssertionError as e:assert str(e)=='EXPECTED_READ_ONLY_VERIFICATION_PHASE_CHANGED'
+ else:raise AssertionError('UNTHROTTLED_NON_HASH_WORK_ACCEPTED')
+ try:m.verify_one(proof,out,64,phase_only=True,expected_phase='primaryIntegrity')
+ except m.PhaseCheckpoint:pass
+ try:m.verify_one(proof,out,64,phase_only=False,expected_phase='primaryHash')
+ except AssertionError as e:assert str(e)=='HASH_WORKER_MUST_BE_PHASE_BOUND'
+ else:raise AssertionError('HASH_WORKER_ESCAPED_PHASE_BOUNDARY')
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('a live integrity worker counter reversal still fails closed and cancels only the private child',()=>{const code=String.raw`
+import importlib.util,sys,subprocess,time
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);calls=0;children=[]
+def sample(pid):
+ global calls
+ calls+=1
+ return [0,20*1024**2,10*1024**2][min(calls-1,2)]
+def launch(*a,**kw):
+ child=subprocess.Popen(*a,**kw);children.append(child);return child
+try:m.supervised([sys.executable,'-c','import time;time.sleep(30)'],lambda:None,.5,launch,io_bytes=sample)
+except m.Deferred as e:assert str(e).startswith('PRIVATE_IO_COUNTER_REVERSED_LIVE:')
+else:raise AssertionError('LIVE_ACCOUNTING_FAILURE_IGNORED')
+assert children[0].poll()is not None
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('hash proofs reject premature EOF instead of accepting a matching truncated prefix',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,builtins
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_short_hash_')as tmp:
+ p=pathlib.Path(tmp)/'bytes';p.write_bytes(b'T'*2*1024**2)
+ class Reader:
+  def __init__(self,f):self.f=f;self.reads=0
+  def __enter__(self):return self
+  def __exit__(self,*a):self.f.close()
+  def fileno(self):return self.f.fileno()
+  def read(self,n):
+   self.reads+=1
+   return self.f.read(n)if self.reads==1 else b''
+ m.open=lambda *a,**kw:Reader(builtins.open(*a,**kw))
+ try:m.digest(p,64)
+ except AssertionError as e:assert str(e)=='INCOMPLETE_FILE_HASH'
+ else:raise AssertionError('TRUNCATED_HASH_ACCEPTED')
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});

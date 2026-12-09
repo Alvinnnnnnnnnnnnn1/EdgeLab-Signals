@@ -6,6 +6,7 @@ A failed/lost maintenance or worker lease immediately stops verification.
 """
 import argparse,ctypes,datetime,hashlib,json,os,pathlib,signal,sqlite3,subprocess,sys,time
 GIB=1024**3
+HASH_PROGRESS=None
 class Deferred(Exception):pass
 class PhaseCheckpoint(Exception):pass
 class HeartbeatLag(Deferred):pass
@@ -33,17 +34,20 @@ def required_headroom(capture,proofs):
   if not verified:pending.append(p.stat().st_size+walBytes)
  return max(pending,default=0)+GIB
 def digest(path,rate):
- h=hashlib.sha256();start=time.monotonic();count=0
+ h=hashlib.sha256();nextRead=time.monotonic();count=0;reported=0
  with open(path,'rb',buffering=0)as f:
   # Darwin cache bypass prevents streaming hashes evicting production pages.
   if sys.platform=='darwin':
    import fcntl
    fcntl.fcntl(f.fileno(),48,1) # F_NOCACHE, sys/fcntl.h
   while True:
-   b=f.read(1024*1024)
+   readAt=time.monotonic()
+   if nextRead>readAt:time.sleep(nextRead-readAt)
+   readAt=time.monotonic();b=f.read(1024*1024)
    if not b:break
-   h.update(b);count+=len(b);delay=count/(rate*1024**2)-(time.monotonic()-start)
-   if delay>0:time.sleep(delay)
+   h.update(b);count+=len(b);nextRead=max(readAt,nextRead)+len(b)/(rate*1024**2)
+   if HASH_PROGRESS and count-reported>=128*1024**2:save(HASH_PROGRESS,{'at':now(),'state':'HASHING_NOT_A_RESTORE_PROOF','file':str(path),'processedBytes':count,'totalBytes':pathlib.Path(path).stat().st_size,'logicalMiBPerSecond':rate,'maximumReadBurstMiB':1});reported=count
+  assert count==os.fstat(f.fileno()).st_size,'INCOMPLETE_FILE_HASH'
  return h.hexdigest()
 def clone(a,b):
  if sys.platform=='darwin':
@@ -53,7 +57,7 @@ def clone(a,b):
   import shutil
   shutil.copyfile(a,b)
  os.chmod(b,0o600)
-def verify_one(proof,out,rate,prior=None,phase_only=False):
+def verify_one(proof,out,rate,prior=None,phase_only=False,expected_phase=None):
  p=pathlib.Path(proof['backup']);source=pathlib.Path(proof['source']);assert p.resolve()!=source.resolve()and p.stat().st_ino!=source.stat().st_ino,'PRIVATE_INDEPENDENT_SNAPSHOT_REQUIRED'
  if prior is None and pathlib.Path(out).exists():prior=json.loads(pathlib.Path(out).read_text())
  if prior and prior.get('backup')==proof['backup']and prior.get('capturedAt')==proof.get('capturedAt')and prior.get('sourcePageCount')==proof['sourcePageCount']and prior.get('verifiedRestoredBytes')and prior.get('integrity')=='ok'and valid_checksum(prior.get('sha256'))and prior.get('sha256')==prior.get('restoredSHA256')and(not pathlib.Path(str(p)+'-wal').exists()or pathlib.Path(str(p)+'-wal').stat().st_size==0):
@@ -64,6 +68,10 @@ def verify_one(proof,out,rate,prior=None,phase_only=False):
  if state:
   assert state['proof']==proof and state['primarySignature']==signature(p),'PRIMARY_PHASE_BINDING_CHANGED'
   assert not pathlib.Path(str(p)+'-wal').exists()or pathlib.Path(str(p)+'-wal').stat().st_size==0,'PRIVATE_WAL_CHANGED_AFTER_CHECKPOINT'
+ nextPhase=next((x for x in ['primaryIntegrity','primaryHash','restoreIntegrity','restoreHash']if x not in state.get('phases',{})),None)
+ if expected_phase:
+  assert nextPhase==expected_phase,'EXPECTED_READ_ONLY_VERIFICATION_PHASE_CHANGED'
+  if expected_phase.endswith('Hash'):assert phase_only,'HASH_WORKER_MUST_BE_PHASE_BOUND'
  def record(phase,started,**values):
   if state:assert state['primarySignature']==signature(p),'PRIMARY_CHANGED_DURING_PHASE'
   state.update(values);state.update({'proof':proof,'primarySignature':signature(p),'lastPhase':phase,'at':now()});state.setdefault('phases',{})[phase]={'completedAt':now(),'elapsedSeconds':time.monotonic()-started};save(ledger,state);print('RECOVERY_PHASE_VERIFIED',p.name,phase,state['phases'][phase]['elapsedSeconds'],flush=True)
@@ -143,14 +151,14 @@ def private_io_bytes(pid):
  if sys.platform.startswith('linux'):
   values=dict(line.split(':',1)for line in pathlib.Path('/proc/'+str(pid)+'/io').read_text().splitlines());return int(values['read_bytes'])+int(values['write_bytes'])
  raise Deferred('PRIVATE_IO_ACCOUNTING_UNAVAILABLE')
-def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_bytes,io_mib=64,telemetry=None):
+def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_bytes,io_mib=64,telemetry=None,account_io=True):
  check();child=popen(cmd,stdin=subprocess.DEVNULL);stopping=False
  def stop(*_):
   nonlocal stopping
   stopping=True
  old={sig:signal.signal(sig,stop)for sig in [signal.SIGTERM,signal.SIGINT]}
  try:
-  ioLast=io_bytes(child.pid);ioAt=time.monotonic();credits=16*1024**2;lastReport=ioAt
+  ioLast=io_bytes(child.pid)if account_io else 0;ioAt=time.monotonic();credits=16*1024**2;lastReport=ioAt
   while child.poll()is None:
    if stopping:raise Deferred('MAINTENANCE_INTERRUPTED')
    
@@ -165,12 +173,22 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_byte
       except HeartbeatLag:continue
     finally:
      if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+   if not account_io:
+    time.sleep(.1*duty)
+    if child.poll()is not None:break
+    os.kill(child.pid,signal.SIGSTOP)
+    try:time.sleep(.1*(1-duty))
+    finally:
+     if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
+    continue
    currentAt=time.monotonic()
    try:currentIO=io_bytes(child.pid)
    except(Exception,Deferred):
     if child.poll()is not None:break
     raise
-   assert currentIO>=ioLast,'PRIVATE_IO_COUNTER_REVERSED'
+   if currentIO<ioLast:
+    if child.poll()is not None:break
+    raise Deferred('PRIVATE_IO_COUNTER_REVERSED_LIVE:'+str(child.pid)+':'+str(ioLast)+':'+str(currentIO))
    credits=min(16*1024**2,credits+(currentAt-ioAt)*io_mib*1024**2)-(currentIO-ioLast);ioAt=currentAt;ioLast=currentIO
    if telemetry and currentAt-lastReport>=5:telemetry({'at':now(),'pid':child.pid,'readWriteBytes':currentIO,'budgetBytes':credits,'maxMiBPerSecond':io_mib,'burstMiB':16});lastReport=currentAt
    if credits<0:
@@ -178,7 +196,11 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_byte
     try:
      while credits<0:
       if stopping:raise Deferred('MAINTENANCE_INTERRUPTED')
-      check();time.sleep(min(.1,-credits/(io_mib*1024**2)));currentAt=time.monotonic();currentIO=io_bytes(child.pid);assert currentIO>=ioLast,'PRIVATE_IO_COUNTER_REVERSED';credits=min(16*1024**2,credits+(currentAt-ioAt)*io_mib*1024**2)-(currentIO-ioLast);ioAt=currentAt;ioLast=currentIO
+      check();time.sleep(min(.1,-credits/(io_mib*1024**2)));currentAt=time.monotonic();currentIO=io_bytes(child.pid)
+      if currentIO<ioLast:
+       if child.poll()is not None:break
+       raise Deferred('PRIVATE_IO_COUNTER_REVERSED_LIVE:'+str(child.pid)+':'+str(ioLast)+':'+str(currentIO))
+      credits=min(16*1024**2,credits+(currentAt-ioAt)*io_mib*1024**2)-(currentIO-ioLast);ioAt=currentAt;ioLast=currentIO
     finally:
      if child.poll()is None:os.kill(child.pid,signal.SIGCONT)
     continue
@@ -199,10 +221,11 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen,io_bytes=private_io_byte
    except subprocess.TimeoutExpired:child.kill();child.wait()
   for sig,handler in old.items():signal.signal(sig,handler)
 def main():
- a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--window-seconds',type=float,default=900);a.add_argument('--worker-phase-only',action='store_true');a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
+ global HASH_PROGRESS
+ a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--window-seconds',type=float,default=900);a.add_argument('--worker-phase-only',action='store_true');a.add_argument('--worker-expected-phase');a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
  if v.worker_proof:
-  os.nice(10)
-  try:verify_one(json.loads(pathlib.Path(v.worker_proof).read_text()),v.worker_output,v.rate_mib,json.loads(pathlib.Path(v.worker_prior).read_text())if v.worker_prior else None,v.worker_phase_only)
+  os.nice(10);HASH_PROGRESS=str(v.worker_output)+'.hash-progress.json'
+  try:verify_one(json.loads(pathlib.Path(v.worker_proof).read_text()),v.worker_output,min(v.rate_mib,63),json.loads(pathlib.Path(v.worker_prior).read_text())if v.worker_prior else None,v.worker_phase_only,v.worker_expected_phase)
   except PhaseCheckpoint as e:save(str(v.worker_output)+'.checkpoint.json',{'at':now(),'completedPhase':str(e),'allSixVerified':False})
   return
 
@@ -228,23 +251,25 @@ def main():
     if reusable:estimate=0
     else:
      nextPhase=next((x for x in ['primaryIntegrity','primaryHash','restoreIntegrity','restoreHash']if x not in phases),None)
-     estimate=(pathlib.Path(proof['backup']).stat().st_size/((24 if nextPhase and 'Integrity'in nextPhase else 48)*1024**2)+30)if nextPhase else 0
+     estimate=(pathlib.Path(proof['backup']).stat().st_size/((24 if nextPhase and 'Integrity'in nextPhase else min(48,min(v.rate_mib,63)*.75))*1024**2)+30)if nextPhase else 0
     if estimate>v.window_seconds:raise Deferred('INDIVISIBLE_PHASE_EXCEEDS_WINDOW_REQUIRE_SMALLER_INTEGRITY_UNIT:'+name)
     if time.monotonic()-started+estimate>v.window_seconds:raise Deferred('RECOVERY_PHASE_CHECKPOINT_WINDOW_BUDGET')
-    save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(v.rate_mib),'--worker-phase-only']
+    hashPhase=not reusable and nextPhase in ['primaryHash','restoreHash']
+    save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(min(v.rate_mib,63)),'--worker-phase-only']
+    if not reusable and nextPhase:cmd+=['--worker-expected-phase',nextPhase]
     if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
     if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','standard','-c','utility',*cmd]
     activeLedger[0]=ledger;phaseSignature[0]=signature(ledger)if ledger.exists()else None;phaseStarted[0]=time.monotonic()
     def telemetry(value):
      with open(str(out)+'.io.jsonl','a')as f:f.write(json.dumps(value)+'\n')
-    supervised(cmd,check,v.duty,telemetry=telemetry)
+    supervised(cmd,check,v.duty,telemetry=telemetry,account_io=not hashPhase)
     if out.exists():
      result=json.loads(out.read_text())
      if result.get('backup')==proof['backup']and result.get('capturedAt')==proof.get('capturedAt')and result.get('sourcePageCount')==proof['sourcePageCount']and result.get('fileSignature')==signature(proof['backup'])and result.get('verifiedRestoredBytes')and result.get('integrity')=='ok'and valid_checksum(result.get('sha256'))and result.get('sha256')==result.get('restoredSHA256'):
       proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True);break
     # A phase-only child must have durably advanced this exact capture ledger.
     current=json.loads(ledger.read_text());assert current['proof']==proof and current['primarySignature']==signature(proof['backup'])and current.get('lastPhase')not in phases,'NO_DURABLE_VERIFICATION_PROGRESS'
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'standard-with-explicit-private-process-io-budget','maximumReadWriteMiBPerSecond':64,'maximumIOBurstMiB':16,'maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':min(v.rate_mib,63),'hashThrottling':'direct logical read pacing; no accumulated catch-up credit after pause; expected hash phase enforced','failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()
