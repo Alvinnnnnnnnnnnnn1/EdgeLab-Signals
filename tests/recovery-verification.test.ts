@@ -70,3 +70,9 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_phases_')as tmp:
  except(Exception,AssertionError):pass
  else:raise AssertionError('CHANGED_FILE_ACCEPTED')
 `;execFileSync('python3',['-c',code],{timeout:15000,stdio:'pipe'});});
+test('verification headroom reserves a full pending restore plus WAL and margin; completed receipts exclude only unchanged captures',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_capacity_')as tmp:
+ d=pathlib.Path(tmp);a=d/'large';b=d/'small';a.write_bytes(b'A'*100);b.write_bytes(b'B'*20);pa={'backup':str(a),'capturedAt':'A','sourcePageCount':1};pb={'backup':str(b),'capturedAt':'B','sourcePageCount':1};capture={'files':{'source':pa,'other':pb}};good={**pa,'fileSignature':m.signature(a),'verifiedRestoredBytes':True,'integrity':'ok','sha256':'TEST_HASH','restoredSHA256':'TEST_HASH'};assert m.required_headroom(capture,{})==m.GIB+100;assert m.required_headroom(capture,{'source':good})==m.GIB+20;pathlib.Path(str(b)+'-wal').write_bytes(b'W'*200);assert m.required_headroom(capture,{'source':good})==m.GIB+220;a.write_bytes(b'CHANGED'*100);assert m.required_headroom(capture,{'source':good})==m.GIB+700
+`;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});

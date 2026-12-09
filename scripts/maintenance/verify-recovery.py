@@ -20,6 +20,16 @@ def save(path,value):
  finally:os.close(fd)
 def signature(path):
  s=pathlib.Path(path).stat();return[s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns]
+def required_headroom(capture,proofs):
+ # One private database is materialised/restored at a time. A completed,
+ # unchanged proof never allocates another restore, so exclude it only when
+ # all identity and independent-restore checks still bind to that capture.
+ pending=[]
+ for name,proof in capture['files'].items():
+  p=pathlib.Path(proof['backup']);v=proofs.get(name,{});wal=pathlib.Path(str(p)+'-wal');walBytes=wal.stat().st_size if wal.exists()else 0
+  verified=(v.get('backup')==proof['backup']and v.get('capturedAt')==proof.get('capturedAt')and v.get('sourcePageCount')==proof['sourcePageCount']and v.get('fileSignature')==signature(p)and v.get('verifiedRestoredBytes')and v.get('integrity')=='ok'and v.get('sha256')and v.get('sha256')==v.get('restoredSHA256')and walBytes==0)
+  if not verified:pending.append(p.stat().st_size+walBytes)
+ return max(pending,default=0)+GIB
 def digest(path,rate):
  h=hashlib.sha256();start=time.monotonic();count=0
  with open(path,'rb',buffering=0)as f:
@@ -169,6 +179,8 @@ def main():
   if time.monotonic()-started>=v.window_seconds:raise Deferred('BOUNDED_MAINTENANCE_WINDOW_COMPLETE')
   if time.monotonic()-phaseStarted[0]>=v.max_seconds:raise Deferred('BOUNDED_VERIFICATION_PHASE_COMPLETE')
   if time.monotonic()-lastCheck[0]>=1:
+   disk=os.statvfs(pathlib.Path(v.capture).parent)
+   if disk.f_bavail*disk.f_frsize<required_headroom(capture,proofs):raise Deferred('PENDING_FULL_RESTORE_HEADROOM_REQUIRED')
    health(capture,intent,expected);lastCheck[0]=time.monotonic()
  target=pathlib.Path(v.output)
  if target.exists():
