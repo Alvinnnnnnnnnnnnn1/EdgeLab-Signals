@@ -6,6 +6,14 @@ export const AU_STAGES=AU_POLICY.stages.map(s=>s.key);
 /** Reserve a complete stage across the slate before lower-priority checks.
  * This is planning, not spending authority: native headers/reservations still gate every request. */
 export function checkpoints(startsAt:string,fixtures:number,credits:number,requests:number){if(!Number.isFinite(ms(startsAt))||fixtures<1)return[];const capacity=Math.max(0,Math.min(Math.floor(credits/8),Math.floor(requests))),n=Math.min(8,Math.floor(capacity/fixtures)),funded=new Set([...AU_POLICY.stages].sort((a,b)=>a.priority-b.priority).slice(0,n).map(s=>s.key));return AU_POLICY.stages.filter(s=>funded.has(s.key)).map(s=>({...s,dueAt:new Date(ms(startsAt)-s.minutes*60000).toISOString(),deadline:new Date(stageDeadline(startsAt,s.key)).toISOString()}));}
+/** Persist every authorised actionable window even when an indicative planning
+ * envelope cannot fund all of them. Native reservations/primary-stage protection
+ * still decide acquisition; budget-held windows must remain visible evidence. */
+export function acquisitionAttempts(startsAt:string,fixtures:number,credits:number,requests:number){
+ if(!Number.isFinite(ms(startsAt))||fixtures<1)return[];
+ const funded=new Set(checkpoints(startsAt,fixtures,credits,requests).map(s=>s.key));
+ return AU_POLICY.stages.filter(s=>!s.researchOnly||funded.has(s.key)).map(s=>({...s,fundingPlanned:funded.has(s.key),dueAt:new Date(ms(startsAt)-s.minutes*60000).toISOString(),deadline:new Date(stageDeadline(startsAt,s.key)).toISOString()}));
+}
 export function auScope(g:any){return g?.acquisition?.version===ACQUISITION_VERSION&&g.acquisition.policyHash===AU_POLICY_HASH&&g.acquisition.regions==='au';}
 export function acquisitionQuery(g:any,books:string[],markets:string[]){return{...(auScope(g)?{regions:'au'}:{bookmakers:books.join(',')}),markets:markets.join(','),oddsFormat:'decimal',dateFormat:'iso'};}
 
