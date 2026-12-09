@@ -48,3 +48,34 @@ This local rollback policy does not protect against loss of the physical volume,
 long-undetected corruption, or unlimited loss of records created after capture.
 Independent off-volume archival remains a separate recovery requirement. No
 automatic old-backup purge is enabled until evidence-preservation proofs exist.
+
+## Exact historical archive and bounded retirement
+
+For large frozen historical SQLite copies, `evidence-archive.mjs` retains exact
+user-table rowids, ordered membership, SQL schemas (including views, indexes and
+triggers), typed cells, distinct versions of equal primary keys, original manifest
+bytes and prior raw-hash attestations. Gzip cells are transformed only when exact
+recompression reproduces their original bytes and hash; preserve the recorded
+Node/zlib codec for access. Internal SQLite statistics and free-page layout are
+not historical betting evidence and are excluded. This is a logical evidence
+archive, not a replacement operational database or a page-identical raw backup.
+
+Export and independent typed-record decoding checkpoint separately. Each source
+gets an ordered per-table digest proof. No original is disposable until all its
+proofs and provenance are complete and a separate-inode archive restore passes
+full integrity and SHA256 equality. `read-evidence.mjs` provides bounded offline
+access to the verified original-source/table rows, preserving unknowns and exact
+large integers. The archive has no production-read or network capability.
+
+`evidence-retention.mjs` retires at most eight explicitly registered files per
+invocation (four by default), after a fresh external production/dependency guard,
+no open file descriptors, exact unchanged source signatures and a sealed archive
+proof. It writes and fsyncs the authorisation receipt before unlinking. Only then
+can inactive source sidecars be retired with their archived main/WAL contents.
+Protected live paths and the single previous recovery point are always excluded.
+No age-based discovery or recursive arbitrary deletion is permitted. Run only
+under the existing production health/deadline/I/O admission controller. A failing
+guard stops the private cleanup; completed receipts remain durable and a later
+explicit continuation processes only remaining files. Future backups require a
+new reviewed allowlist and complete evidence/recovery proofs, never an automatic
+assumption that an older database is redundant.
