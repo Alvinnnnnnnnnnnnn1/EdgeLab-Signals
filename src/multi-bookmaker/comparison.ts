@@ -6,7 +6,7 @@ import{scopedTerms}from'../v16/terms';
 import {Store} from '../core/store';
 import {hash,ms,quoteSchema,quoteFresh,termsSchema,props,type Quote,type Terms,type Prop} from '../core/domain';
 import {normalizeOdds} from '../providers/odds';
-import {buildSportsbetRegistry} from '../suggestions/cycle';
+import {buildSportsbetRegistry,conservativePlayerName} from '../suggestions/cycle';
 import {retained,type ExperimentalForecast} from '../suggestions/forecasts';
 import {assessConfiguredOffer,currentPlayerEvidence} from '../suggestions/engine';
 import {comparableSides} from '../research/markets';
@@ -40,7 +40,7 @@ export function compareOffers(store:Store,quotes:Quote[],terms:Terms[],forecasts
   const u=new URL(q.source.endpoint);if(q.source.provider!=='odds'||u.origin!=='https://api.the-odds-api.com'||u.pathname!==`/v4/sports/basketball_nba/events/${q.mappingProof.event.oddsId}/odds`)throw Error('EXACT_SOURCE_ENDPOINT_REQUIRED');
   if(ms(q.mappingProof.event.verifiedAt)>ms(at)||ms(q.mappingProof.player.verifiedAt)>ms(at))throw Error('FUTURE_IDENTITY_PROOF');
   const matchingTerms=terms.filter(t=>t.id===q.termsId&&t.bookmaker===q.bookmaker&&t.prop===q.prop&&t.league==='NBA');if(matchingTerms.length!==1)throw Error('EXACT_SETTLEMENT_TERMS_MISSING');termsSchema.parse(matchingTerms[0]);retain(matchingTerms[0].source);if(ms(at)-ms(matchingTerms[0].source.retrievedAt)>30*86400000)throw Error('SETTLEMENT_SOURCE_STALE');
-  const names=roster.filter(p=>[q.event.homeId,q.event.awayId].includes(p.teamId)&&p.player===q.mappingProof.player.description);if(names.length!==1||names[0].playerId!==q.playerId||names[0].teamId!==q.teamId)throw Error('AUTHORITATIVE_PLAYER_IDENTITY_AMBIGUOUS');
+  const fixtureRoster=roster.filter(p=>[q.event.homeId,q.event.awayId].includes(p.teamId)),exactNames=fixtureRoster.filter(p=>p.player===q.mappingProof.player.description),names=exactNames.length?exactNames:fixtureRoster.filter(p=>conservativePlayerName(p.player)===conservativePlayerName(q.mappingProof.player.description));if(names.length!==1||names[0].playerId!==q.playerId||names[0].teamId!==q.teamId)throw Error('AUTHORITATIVE_PLAYER_IDENTITY_AMBIGUOUS');
   const bodyKey=hash([q.source,q.mappingProof.event,q.bookmaker,termsHash]);if(!cache.has(bodyKey)){if(!bodies.has(q.source.hash)){bodies.set(q.source.hash,JSON.parse(String(store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(q.source.hash)!.body)));if(options.metrics)options.metrics.sourceBodiesParsed++;}const body=bodies.get(q.source.hash),players=[...new Map(parseable.filter(p=>books.includes(p.bookmaker as never)&&hash(p.source)===hash(q.source)&&hash(p.mappingProof.event)===hash(q.mappingProof.event)).map(p=>[hash(p.mappingProof.player),p.mappingProof.player])).values()],registry:Registry={events:[q.mappingProof.event],players},actual=normalizeBook(body,q.source,registry,terms,q.bookmaker as Bookmaker,scopedTerms(store,at).marketTerms);cache.set(bodyKey,new Set(actual.quotes.map(hash)));}
   if(!cache.get(bodyKey)!.has(hash(q)))throw Error('QUOTE_NOT_IN_EXACT_RETAINED_SOURCE');valid.push(q);
  }catch(e){const r=reason(e);exclusions.push({bookmaker:raw.bookmaker,prop:raw.prop,playerId:raw.playerId,line:raw.line,side:raw.side,state:state(r),reason:r});}}
