@@ -133,12 +133,13 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen):
    except subprocess.TimeoutExpired:child.kill();child.wait()
   for sig,handler in old.items():signal.signal(sig,handler)
 def main():
- a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
+ a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
  if v.worker_proof:
   os.nice(10)
   verify_one(json.loads(pathlib.Path(v.worker_proof).read_text()),v.worker_output,v.rate_mib,json.loads(pathlib.Path(v.worker_prior).read_text())if v.worker_prior else None);return
- assert all([v.capture,v.intent,v.baseline,v.progress,v.output])and 0<v.duty<=.8 and 0<v.rate_mib<=128,'BOUNDED_GUARDED_ARGUMENTS_REQUIRED';capture=json.loads(pathlib.Path(v.capture).read_text());intent=json.loads(pathlib.Path(v.intent).read_text());expected=json.loads(pathlib.Path(v.baseline).read_text())['services'];assert set(capture['files'])=={'source','m1','performance','opportunities','v15','comparison'},'EXACT_SIX_DATABASE_CAPTURE_REQUIRED';progress=pathlib.Path(v.progress);proofs=json.loads(progress.read_text())if progress.exists()else{};lastCheck=[0.]
+ assert all([v.capture,v.intent,v.baseline,v.progress,v.output])and 0<v.duty<=.8 and 0<v.rate_mib<=128 and 0<v.max_seconds<=900,'BOUNDED_GUARDED_ARGUMENTS_REQUIRED';capture=json.loads(pathlib.Path(v.capture).read_text());intent=json.loads(pathlib.Path(v.intent).read_text());expected=json.loads(pathlib.Path(v.baseline).read_text())['services'];assert set(capture['files'])=={'source','m1','performance','opportunities','v15','comparison'},'EXACT_SIX_DATABASE_CAPTURE_REQUIRED';progress=pathlib.Path(v.progress);proofs=json.loads(progress.read_text())if progress.exists()else{};lastCheck=[0.];started=time.monotonic()
  def check():
+  if time.monotonic()-started>=v.max_seconds:raise Deferred('BOUNDED_MAINTENANCE_TIME_SLICE_COMPLETE')
   if time.monotonic()-lastCheck[0]>=1:
    health(capture,intent,expected);lastCheck[0]=time.monotonic()
  target=pathlib.Path(v.output)
@@ -148,9 +149,9 @@ def main():
   for name,proof in capture['files'].items():
    check();one=progress.with_name(name+'-input.json');out=progress.with_name(name+'-verified.json');prior=progress.with_name(name+'-prior.json');save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(v.rate_mib)]
    if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
-   if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-b',*cmd]
+   if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','utility','-c','utility',*cmd]
    supervised(cmd,check,v.duty);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['integrity']=='ok'and result['sha256']==result['restoredSHA256'];proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True)
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'utility','maximumAttemptSeconds':v.max_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()

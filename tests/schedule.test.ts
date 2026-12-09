@@ -15,10 +15,10 @@ test('quiet hours have exact boundaries and resolve 07:00 across both DST change
     for(const time of ['00:00','00:29','00:30','01:00','06:59']){
       const p=notificationWindow(melbourneInstant(date,time));assert.equal(p.state,'deferred');assert.equal(p.nextAt,melbourneInstant(date,'07:00'));
     }
-    for(const time of ['07:00','23:29'])assert.equal(notificationWindow(melbourneInstant(date,time)).state,'ready');
+    for(const time of ['07:00','22:59'])assert.equal(notificationWindow(melbourneInstant(date,time)).state,'ready');
   }
-  assert.equal(notificationWindow(melbourneInstant('2026-10-03','23:30')).nextAt,melbourneInstant('2026-10-04','07:00'));
-  assert.equal(notificationWindow(melbourneInstant('2027-04-03','23:30')).nextAt,melbourneInstant('2027-04-04','07:00'));
+  assert.equal(notificationWindow(melbourneInstant('2026-10-03','23:00')).nextAt,melbourneInstant('2026-10-04','07:00'));
+  assert.equal(notificationWindow(melbourneInstant('2027-04-03','23:00')).nextAt,melbourneInstant('2027-04-04','07:00'));
   for(const at of ['2027-04-03T15:30:00.000Z','2027-04-03T16:30:00.000Z'])assert.equal(notificationWindow(at).nextAt,'2027-04-03T21:00:00.000Z');
 });
 test('heartbeat admission closes after 30 minutes; next routine window uses Melbourne date rollover',()=>{
