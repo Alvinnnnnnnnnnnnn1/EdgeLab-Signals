@@ -13,7 +13,7 @@ export function eligibleRetirement({path,root,protectedPaths,source,proofs,catal
 }
 export function retireBatch({archivePath,archiveProof,entries,protectedPaths,root,receiptPath,maximumFiles=4,activeReferences,apply=false}){
  if(!Number.isInteger(maximumFiles)||maximumFiles<1||maximumFiles>8)throw Error('BOUNDED_BATCH_REQUIRED');if(typeof activeReferences!=='function')throw Error('FRESH_DEPENDENCY_GUARD_REQUIRED');const a=new EvidenceArchive(archivePath,()=>{},true),receipts=[];let fd;
- try{const sealSignature=signature(archivePath);if(signature(archiveProof.restoredPath).main.join()!==archiveProof.restoredSignature.main.join())throw Error('INDEPENDENT_RESTORE_CHANGED');
+ try{const sealSignature=signature(archivePath);if(JSON.stringify(signature(archiveProof.restoredPath))!==JSON.stringify(archiveProof.restoredSignature)||sealSignature.main.slice(0,2).join()===archiveProof.restoredSignature.main.slice(0,2).join())throw Error('INDEPENDENT_RESTORE_CHANGED');
  for(const entry of entries.slice(0,maximumFiles)){const p=resolve(entry.source);if(!existsSync(p)){receipts.push({path:p,state:'ALREADY_ABSENT_NO_ACTION'});continue;}
  const source=a.db.prepare('SELECT *FROM sources WHERE path=?').get(p),proofs=source?a.db.prepare('SELECT *FROM proofs WHERE source_id=?').all(source.id):[],catalogue=source?a.db.prepare('SELECT *FROM source_catalogue WHERE source_id=?').get(source.id):null;
  eligibleRetirement({path:p,root,protectedPaths,source,proofs,catalogue,archiveProof,archiveSignature:sealSignature});
