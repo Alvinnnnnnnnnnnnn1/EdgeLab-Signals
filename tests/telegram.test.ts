@@ -5,7 +5,7 @@ import { configSchema } from '../src/core/config';
 import { Telegram,enqueueTelegramCanary,dispatchTelegramStatus,enqueueResearchDigest } from '../src/core/telegram';
 
 function setup(send?:(n:number)=>Promise<Response>){
-  const store=new Store(':memory:'),config=configSchema.parse({networkEnabled:true,telegram:{allowlist:['123']}}),old={token:process.env.TELEGRAM_BOT_TOKEN,chat:process.env.TELEGRAM_CHAT_ID};process.env.TELEGRAM_BOT_TOKEN='TEST_ONLY_TOKEN';process.env.TELEGRAM_CHAT_ID='123';let at='2026-11-21T12:00:00.000Z',sends=0;
+  const store=new Store(':memory:'),config=configSchema.parse({networkEnabled:true,telegram:{allowlist:['123']}}),old={token:process.env.TELEGRAM_BOT_TOKEN,chat:process.env.TELEGRAM_CHAT_ID};process.env.TELEGRAM_BOT_TOKEN='TEST_ONLY_TOKEN';process.env.TELEGRAM_CHAT_ID='123';let at='2026-11-21T11:00:00.000Z',sends=0;
   const transport=new Telegram(config,store,async input=>{const method=new URL(input).pathname.split('/').at(-1);if(method==='getMe')return Response.json({ok:true,result:{id:7,is_bot:true}});if(method==='getChat')return Response.json({ok:true,result:{id:123,type:'private'}});sends++;return send?send(sends):Response.json({ok:true,result:{message_id:88,chat:{id:123,type:'private'}}});},()=>at);
   return{store,config,transport,clock:()=>at,tick:(ms:number)=>{at=new Date(Date.parse(at)+ms).toISOString();},sends:()=>sends,close:()=>{store.close();for(const [k,v] of [['TELEGRAM_BOT_TOKEN',old.token],['TELEGRAM_CHAT_ID',old.chat]])if(v===undefined)delete process.env[k!];else process.env[k!]=v;}};
 }
@@ -49,11 +49,11 @@ test('Telegram opportunity policy expires early fixtures instead of releasing th
   }finally{d.close();}
 });
 
-test('crossing 23:30 between claim and final HTTP boundary suppresses the digest',async()=>{
-  const d=setup();try{d.config.telegram.statusEnabled=true;await d.transport.verify();d.tick(30*60000);
+test('crossing 23:00 between claim and final HTTP boundary suppresses the digest',async()=>{
+  const d=setup();try{d.config.telegram.statusEnabled=true;await d.transport.verify();d.tick(60*60000);
     d.store.db.prepare('INSERT INTO research_runs VALUES (?,?,?)').run('boundary',d.clock(),JSON.stringify({state:'completed',fixturesReviewed:0,playersExamined:0,forecastsFrozen:0,forecastsGraded:0,playersExcluded:0,marketStatus:'MARKET_DATA_NOT_AUTHORISED'}));
-    const id=enqueueResearchDigest(d.store,'boundary','2026-11-21T12:29:59.000Z');
-    await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:()=> '2026-11-21T12:29:59.000Z'});
+    const id=enqueueResearchDigest(d.store,'boundary','2026-11-21T11:59:59.000Z');
+    await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:()=> '2026-11-21T11:59:59.000Z'});
     const row=d.store.db.prepare('SELECT state,attempts,next_at FROM telegram_outbox WHERE id=?').get(id)!;assert.equal(row.state,'rejected');assert.equal(row.attempts,0);assert.equal(d.sends(),0);
   }finally{d.close();}
 });
