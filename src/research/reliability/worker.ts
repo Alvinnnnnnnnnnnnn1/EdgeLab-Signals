@@ -7,18 +7,19 @@ import{startTask,renewOwnership,nextUrgent,safeReason,LEASE_SECONDS,type TaskHan
 function journal(value:unknown){mkdirSync('.local/logs',{recursive:true,mode:0o700});const p='.local/logs/reliability.jsonl';if(existsSync(p)&&statSync(p).size>1000000)renameSync(p,p+'.1');appendFileSync(p,JSON.stringify(value)+'\n',{mode:0o600});}
 export async function reliableWorker(store:Store,readConfig:()=>Config,signal:AbortSignal,options:{clock?:()=>string;heartbeatMs?:number;tickMs?:number;spawn?:(r:TaskRequest)=>TaskHandle;configFile?:string;metadataVersion?:(store:Store)=>string|Promise<string|null>}={}){
  const clock=options.clock??nowISO,start=clock(),token=store.acquire('live-worker',start,LEASE_SECONDS);if(!token)throw new Error('RESEARCH_WORKER_ALREADY_OWNED');
- const owner={name:'live-worker',token},fence=installFence(store,[owner],clock);let source:TaskHandle|null=null,analytics:TaskHandle|null=null,sourceSlot:Fence|null=null,analyticsSlot:Fence|null=null,lost=false,sourceSince=0,analysisRetry=0,lastGap=ms(start);
+ const owner={name:'live-worker',token},fence=installFence(store,[owner],clock);let source:TaskHandle|null=null,analytics:TaskHandle|null=null,sourceSlot:Fence|null=null,analyticsSlot:Fence|null=null,lost=false,sourceSince=0,metadata:AbortController|null=null,analysisRetry=0,lastGap=ms(start);
  const spawn=options.spawn??(request=>startTask(request,{clock}));
  const release=(lease:Fence)=>{try{fence.release(lease);}catch(e){if(!isBusy(e))throw e;journal({at:clock(),type:'busy',reason:'RELEASE_DEFERRED_TO_LEASE_EXPIRY'});}};
- const stop=()=>{source?.cancel('WORKER_STOPPED');analytics?.cancel('WORKER_STOPPED');};signal.addEventListener('abort',stop,{once:true});
+ const stop=()=>{metadata?.abort();source?.cancel('WORKER_STOPPED');analytics?.cancel('WORKER_STOPPED');};signal.addEventListener('abort',stop,{once:true});
  const beat=()=>{if(lost)return;try{
   const at=clock(),gap=ms(at)-lastGap;if(gap>LEASE_SECONDS*1000){journal({at,type:'gap',seconds:gap/1000});source?.cancel('SLEEP_OR_WAKE_OWNERSHIP_RECHECK');analytics?.cancel('SLEEP_OR_WAKE_OWNERSHIP_RECHECK');}
   renewOwnership(store,owner,source,at);for(const slot of [sourceSlot,analyticsSlot])if(slot&&!store.renew(slot.name,slot.token,at,LEASE_SECONDS))throw new OwnershipLost();
   store.set('live:worker',{at,state:source?'running':'waiting',implementation:'1.4.5',pid:process.pid});store.set('reliable:worker',{at,pid:process.pid,state:source?'running':'waiting',source:source?.job??null,sourceStartedAt:source?.startedAt??null,analyticsStartedAt:analytics?.startedAt??null});lastGap=ms(at);
-  const urgent=nextUrgent(store,at);if(urgent&&analytics)analytics.cancel('YIELD_TO_IMMINENT_PREGAME');
+  const urgent=nextUrgent(store,at);if(urgent)metadata?.abort();if(urgent&&analytics)analytics.cancel('YIELD_TO_IMMINENT_PREGAME');
   if(source?.job?.deadline&&ms(source.job.deadline)<=ms(at))source.cancel('PREGAME_TASK_DEADLINE_REACHED');
   if(urgent&&source?.job&&!source.job.deadline&&ms(at)-ms(source.startedAt)>1000)source.cancel('YIELD_TO_IMMINENT_PREGAME');
  }catch(e){if(isBusy(e)){journal({at:clock(),type:'busy',reason:'HEARTBEAT_RETRY'});return;}lost=true;source?.cancel('RESEARCH_OWNERSHIP_LOST');analytics?.cancel('RESEARCH_OWNERSHIP_LOST');journal({at:clock(),type:'lease_lost',reason:safeReason(e)});}};
+ async function metadataVersion(){if(nextUrgent(store,clock()))return null;const database=String(store.db.prepare('PRAGMA database_list').all().find(r=>r.name==='main')?.file??'');if(!database)return evaluationVersion(store);metadata=new AbortController();try{return await sourceVersion(database,AbortSignal.any([signal,metadata.signal]));}finally{metadata=null;}}
  const timer=setInterval(beat,options.heartbeatMs??20000);
  try{
   store.set('reliable:active',{at:start,version:'1.4.5',pid:process.pid});beat();
@@ -39,7 +40,7 @@ export async function reliableWorker(store:Store,readConfig:()=>Config,signal:Ab
    }
    if(lost||signal.aborted)break;
    // Unchanged inputs reuse the persisted result; no historical scans occur.
-   const cache=store.get<{version:string}>('reliable:analytics-cache'),version=options.metadataVersion?await options.metadataVersion(store):String(store.db.prepare('PRAGMA database_list').all().find(r=>r.name==='main')?.file??'')?await sourceVersion(String(store.db.prepare('PRAGMA database_list').all().find(r=>r.name==='main')?.file),signal):evaluationVersion(store),pending=store.db.prepare("SELECT id FROM research_jobs WHERE error='ANALYTICS_DELEGATED' LIMIT 1").get();
+   const cache=store.get<{version:string}>('reliable:analytics-cache'),version=options.metadataVersion?await options.metadataVersion(store):await metadataVersion(),pending=store.db.prepare("SELECT id FROM research_jobs WHERE error='ANALYTICS_DELEGATED' LIMIT 1").get();
    if(version===null)journal({at:clock(),type:'analytics_metadata_deferred',reason:'BOUNDED_METADATA_READ_UNAVAILABLE'});
    if(version!==null&&cache?.version===version&&pending)store.db.prepare("UPDATE research_jobs SET next_at=?,state='queued',error='ANALYTICS_UNCHANGED_REUSED' WHERE error='ANALYTICS_DELEGATED'").run(new Date(ms(clock())+6*3600000).toISOString());
    if(version!==null&&!analytics&&pending&&cache?.version!==version&&!nextUrgent(store,clock())&&ms(clock())>=analysisRetry){
