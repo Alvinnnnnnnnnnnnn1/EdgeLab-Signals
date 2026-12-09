@@ -109,7 +109,11 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_window_budget_')as tmp:
   source=d/(name+'-live.sqlite');c=sqlite3.connect(source);c.execute('CREATE TABLE evidence(id TEXT PRIMARY KEY)');c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/(name+'-snapshot.sqlite');m.clone(source,p);files[name]={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY'}
  m.save(d/'capture.json',{'files':files});m.save(d/'intent.json',{'token':'TEST_ONLY'});m.save(d/'baseline.json',{'services':{}});m.health=lambda *a:None
  def forbidden(*a,**kw):raise AssertionError('UNFINISHABLE_PHASE_STARTED')
- m.supervised=forbidden;sys.argv=['verifier','--capture',str(d/'capture.json'),'--intent',str(d/'intent.json'),'--baseline',str(d/'baseline.json'),'--progress',str(d/'progress.json'),'--output',str(d/'result.json'),'--window-seconds','1']
+ m.supervised=forbidden;clockCalls=[0]
+ def elapsed():
+  clockCalls[0]+=1
+  return 0 if clockCalls[0]==1 else 40
+ m.time.monotonic=elapsed;sys.argv=['verifier','--capture',str(d/'capture.json'),'--intent',str(d/'intent.json'),'--baseline',str(d/'baseline.json'),'--progress',str(d/'progress.json'),'--output',str(d/'result.json'),'--window-seconds','60']
  try:m.main()
  except m.Deferred as e:assert str(e)=='RECOVERY_PHASE_CHECKPOINT_WINDOW_BUDGET',str(e)
  else:raise AssertionError('BUDGET_NOT_ENFORCED')
