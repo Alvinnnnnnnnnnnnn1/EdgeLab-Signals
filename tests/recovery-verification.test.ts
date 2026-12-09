@@ -182,3 +182,12 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_short_hash_')as tmp:
  except AssertionError as e:assert str(e)=='INCOMPLETE_FILE_HASH'
  else:raise AssertionError('TRUNCATED_HASH_ACCEPTED')
 `;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+
+test('window estimates learn slow completed scans without treating progress as proof',()=>{const code=String.raw`
+import importlib.util
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+size=13369962496;done={'bytes':size,'phaseProofs':{'restoreHash':{'elapsedSeconds':636.48}}};estimate=m.phase_estimate(size,'primaryHash',63,[done]);assert estimate>636.48 and estimate<900
+assert m.phase_estimate(size,'primaryIntegrity',63,[done])==m.phase_estimate(size,'primaryIntegrity',63,[])
+partial={'processedBytes':size,'elapsedSeconds':900};assert m.phase_estimate(size,'primaryHash',63,[partial])==m.phase_estimate(size,'primaryHash',63,[])
+assert m.phase_estimate(size,None,63,[done])==0
+`;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});

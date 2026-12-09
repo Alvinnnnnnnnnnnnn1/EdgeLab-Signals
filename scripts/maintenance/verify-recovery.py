@@ -33,6 +33,18 @@ def required_headroom(capture,proofs):
   verified=(v.get('backup')==proof['backup']and v.get('capturedAt')==proof.get('capturedAt')and v.get('sourcePageCount')==proof['sourcePageCount']and v.get('fileSignature')==signature(p)and v.get('verifiedRestoredBytes')and v.get('integrity')=='ok'and valid_checksum(v.get('sha256'))and v.get('sha256')==v.get('restoredSHA256')and walBytes==0)
   if not verified:pending.append(p.stat().st_size+walBytes)
  return max(pending,default=0)+GIB
+def phase_estimate(byte_count,phase,rate,states):
+ if not phase:return 0
+ integrity='Integrity'in phase;speed=24 if integrity else min(48,min(rate,63)*.75)
+ # Use measured complete phases, never partial progress, to avoid optimistic
+ # estimates repeatedly abandoning a slow full hash at the window boundary.
+ for state in states:
+  size=state.get('bytes')or state.get('primarySignature',[0,0,0])[2]
+  for name,value in (state.get('phaseProofs')or state.get('phases')or{}).items():
+   elapsed=value.get('elapsedSeconds',0)
+   if ('Integrity'in name)==integrity and size>0 and elapsed>0:
+    speed=min(speed,size/(elapsed*1024**2)*.85)
+ return byte_count/(speed*1024**2)+30
 def digest(path,rate):
  h=hashlib.sha256();nextRead=time.monotonic();count=0;reported=0
  with open(path,'rb',buffering=0)as f:
@@ -251,7 +263,7 @@ def main():
     if reusable:estimate=0
     else:
      nextPhase=next((x for x in ['primaryIntegrity','primaryHash','restoreIntegrity','restoreHash']if x not in phases),None)
-     estimate=(pathlib.Path(proof['backup']).stat().st_size/((24 if nextPhase and 'Integrity'in nextPhase else min(48,min(v.rate_mib,63)*.75))*1024**2)+30)if nextPhase else 0
+     estimate=phase_estimate(pathlib.Path(proof['backup']).stat().st_size,nextPhase,v.rate_mib,[*proofs.values(),state])
     if estimate>v.window_seconds:raise Deferred('INDIVISIBLE_PHASE_EXCEEDS_WINDOW_REQUIRE_SMALLER_INTEGRITY_UNIT:'+name)
     if time.monotonic()-started+estimate>v.window_seconds:raise Deferred('RECOVERY_PHASE_CHECKPOINT_WINDOW_BUDGET')
     hashPhase=not reusable and nextPhase in ['primaryHash','restoreHash']
