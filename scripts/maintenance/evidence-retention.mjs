@@ -18,7 +18,8 @@ export function retireBatch({archivePath,archiveProof,entries,protectedPaths,roo
  const source=a.db.prepare('SELECT *FROM sources WHERE path=?').get(p),proofs=source?a.db.prepare('SELECT *FROM proofs WHERE source_id=?').all(source.id):[],catalogue=source?a.db.prepare('SELECT *FROM source_catalogue WHERE source_id=?').get(source.id):null;
  eligibleRetirement({path:p,root,protectedPaths,source,proofs,catalogue,archiveProof,archiveSignature:sealSignature});
  if(activeReferences().some(x=>x===p||x.startsWith(p+'/')))throw Error('ACTIVE_REFERENCE:'+p);
- const open=spawnSync('/usr/sbin/lsof',['-t','--',p,p+'-wal',p+'-shm'],{encoding:'utf8'});if(open.status!==1||open.stdout.trim())throw Error('OPEN_FILE_OR_LSOF_UNCERTAIN:'+p);
+ const open=spawnSync('/usr/sbin/lsof',['-t','--',p,p+'-wal',p+'-shm',p+'-journal'],{encoding:'utf8'});if(open.status!==1||open.stdout.trim())throw Error('OPEN_FILE_OR_LSOF_UNCERTAIN:'+p);
+ if(existsSync(p+'-journal')&&statSync(p+'-journal').size)throw Error('ROLLBACK_JOURNAL_PRESERVE_ORIGINAL:'+p);
  if(existsSync(p+'-wal')&&statSync(p+'-wal').size&&!JSON.parse(source.signature).wal)throw Error('UNARCHIVED_WAL_PRESERVE_ORIGINAL:'+p);
  const receipt={at:new Date().toISOString(),path:p,bytes:statSync(p).size,signature:signature(p),archivePath,archiveSHA256:archiveProof.sha256,sourceID:source.id,tableProofs:proofs,state:apply?'RETIRE_AUTHORISED':'DRY_RUN'};
  if(apply){fd=openSync(receiptPath,'a',0o600);writeSync(fd,JSON.stringify(receipt)+'\n');fsyncSync(fd);closeSync(fd);fd=undefined;eligibleRetirement({path:p,root,protectedPaths,source,proofs,catalogue,archiveProof,archiveSignature:signature(archivePath)});unlinkSync(p);for(const suffix of['-wal','-shm'])if(existsSync(p+suffix))unlinkSync(p+suffix);}

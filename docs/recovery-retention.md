@@ -79,3 +79,9 @@ guard stops the private cleanup; completed receipts remain durable and a later
 explicit continuation processes only remaining files. Future backups require a
 new reviewed allowlist and complete evidence/recovery proofs, never an automatic
 assumption that an older database is redundant.
+
+Closed main-file snapshots are read through SQLite's explicit read-only immutable
+URI, with their own schema, so archive reads create no WAL/SHM in retained
+recovery files. Nonempty committed WALs use ordinary read-only WAL semantics;
+unresolved rollback journals block extraction and retirement. Exact main/WAL
+identity binding and independent decoded-record verification remain mandatory.
