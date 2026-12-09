@@ -74,7 +74,7 @@ test('verification headroom reserves a full pending restore plus WAL and margin;
 import importlib.util,tempfile,pathlib
 spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 with tempfile.TemporaryDirectory(prefix='TEST_ONLY_capacity_')as tmp:
- d=pathlib.Path(tmp);a=d/'large';b=d/'small';a.write_bytes(b'A'*100);b.write_bytes(b'B'*20);pa={'backup':str(a),'capturedAt':'A','sourcePageCount':1};pb={'backup':str(b),'capturedAt':'B','sourcePageCount':1};capture={'files':{'source':pa,'other':pb}};good={**pa,'fileSignature':m.signature(a),'verifiedRestoredBytes':True,'integrity':'ok','sha256':'TEST_HASH','restoredSHA256':'TEST_HASH'};assert m.required_headroom(capture,{})==m.GIB+100;assert m.required_headroom(capture,{'source':good})==m.GIB+20;pathlib.Path(str(b)+'-wal').write_bytes(b'W'*200);assert m.required_headroom(capture,{'source':good})==m.GIB+220;a.write_bytes(b'CHANGED'*100);assert m.required_headroom(capture,{'source':good})==m.GIB+700
+ d=pathlib.Path(tmp);a=d/'large';b=d/'small';a.write_bytes(b'A'*100);b.write_bytes(b'B'*20);pa={'backup':str(a),'capturedAt':'A','sourcePageCount':1};pb={'backup':str(b),'capturedAt':'B','sourcePageCount':1};capture={'files':{'source':pa,'other':pb}};good={**pa,'fileSignature':m.signature(a),'verifiedRestoredBytes':True,'integrity':'ok','sha256':'a'*64,'restoredSHA256':'a'*64};assert m.required_headroom(capture,{})==m.GIB+100;assert m.required_headroom(capture,{'source':good})==m.GIB+20;pathlib.Path(str(b)+'-wal').write_bytes(b'W'*200);assert m.required_headroom(capture,{'source':good})==m.GIB+220;a.write_bytes(b'CHANGED'*100);assert m.required_headroom(capture,{'source':good})==m.GIB+700
 `;execFileSync('python3',['-c',code],{timeout:5000,stdio:'pipe'});});
 test('private verifier IO debt pauses its child while ownership checks remain responsive',()=>{const code=String.raw`
 import importlib.util,sys,time
@@ -87,4 +87,31 @@ def check():
  global checks
  checks+=1
 start=time.monotonic();m.supervised([sys.executable,'-c','import time;time.sleep(.15)'],check,.5,io_bytes=sample,io_mib=32);assert time.monotonic()-start>=.4 and checks>=4
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('one-phase workers preserve integrity receipts and publish a full result only after all four phases',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_one_phase_')as tmp:
+ d=pathlib.Path(tmp);source=d/'source.sqlite';c=sqlite3.connect(source);c.execute('CREATE TABLE evidence(id INTEGER PRIMARY KEY,v TEXT)');c.execute("INSERT INTO evidence VALUES(1,'TEST_ONLY')");c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/'snapshot.sqlite';m.clone(source,p);proof={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY'};out=d/'result.json';completed=[]
+ for expected in ['primaryIntegrity','primaryHash','restoreIntegrity']:
+  try:m.verify_one(proof,out,128,phase_only=True)
+  except m.PhaseCheckpoint as e:assert str(e)==expected;completed.append(str(e))
+  else:raise AssertionError('PARTIAL_PHASE_NOT_DISTINGUISHED')
+  assert not out.exists();assert list(json.loads(pathlib.Path(str(out)+'.phases.json').read_text())['phases'])==completed
+ m.verify_one(proof,out,128,phase_only=True);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['sha256']==result['restoredSHA256']and len(result['phaseProofs'])==4
+`;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('window planner defers before starting a phase that cannot fit, without publishing a partial recovery',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json,sys
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_window_budget_')as tmp:
+ d=pathlib.Path(tmp);files={}
+ for name in ['source','opportunities','performance','m1','v15','comparison']:
+  source=d/(name+'-live.sqlite');c=sqlite3.connect(source);c.execute('CREATE TABLE evidence(id TEXT PRIMARY KEY)');c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/(name+'-snapshot.sqlite');m.clone(source,p);files[name]={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY'}
+ m.save(d/'capture.json',{'files':files});m.save(d/'intent.json',{'token':'TEST_ONLY'});m.save(d/'baseline.json',{'services':{}});m.health=lambda *a:None
+ def forbidden(*a,**kw):raise AssertionError('UNFINISHABLE_PHASE_STARTED')
+ m.supervised=forbidden;sys.argv=['verifier','--capture',str(d/'capture.json'),'--intent',str(d/'intent.json'),'--baseline',str(d/'baseline.json'),'--progress',str(d/'progress.json'),'--output',str(d/'result.json'),'--window-seconds','1']
+ try:m.main()
+ except m.Deferred as e:assert str(e)=='RECOVERY_PHASE_CHECKPOINT_WINDOW_BUDGET',str(e)
+ else:raise AssertionError('BUDGET_NOT_ENFORCED')
+ assert not(d/'result.json').exists();assert json.loads((d/'result.json.deferred.json').read_text())['allSixVerified']is False
 `;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
