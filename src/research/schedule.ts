@@ -23,8 +23,8 @@ export function researchSchedule(at:string){
 }
 export function nextRoutineAt(at:string){const schedule=researchSchedule(at);return schedule.activeWindow?at:schedule.nextWindow;}
 export function notificationWindow(at:string,deadline:string|null=null){
-  const p=localParts(at),quiet=p.minutes>=30&&p.minutes<420;
-  const nextAt=quiet?melbourneInstant(p.date,'07:00'):at;
+  const p=localParts(at),quiet=p.minutes>=23*60+30||p.minutes<7*60;
+  const nextAt=quiet?melbourneInstant(p.minutes>=23*60+30?dayAfter(p.date):p.date,'07:00'):at;
   const expired=deadline!==null&&(!Number.isFinite(ms(deadline))||ms(nextAt)>=ms(deadline));
-  return {quiet,quietHours:'00:30–07:00',timeZone:MELBOURNE,nextAt,state:expired?'expired':quiet?'deferred':'ready'} as const;
+  return {quiet,quietHours:'23:30–07:00',timeZone:MELBOURNE,nextAt,state:expired?'expired':quiet?'deferred':'ready'} as const;
 }

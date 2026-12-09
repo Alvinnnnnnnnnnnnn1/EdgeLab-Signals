@@ -3,7 +3,7 @@ import type { Config } from './config';
 import { Store, type Signal } from './store';
 import type { Fetcher } from '../providers/http';
 export interface NotificationTransport {
-  deliveryWindow?(signal:Signal,at:string):{state:'ready'|'deferred'|'expired';nextAt:string};
+  deliveryWindow?(signal:Signal,at:string):{state:'ready'|'deferred'|'expired';nextAt:string;reason?:string};
   send(signal:Signal,text:string):Promise<{guid:string;deliveredAt:string|null}>;
   reconcile?(signal:Signal,text:string):Promise<{guid:string}|null>;
   status(guid:string):Promise<{deliveredAt:string|null;failed:boolean}>;
@@ -106,7 +106,7 @@ export async function dispatch(store:Store,transport:NotificationTransport,confi
       if(!['pending','failed'].includes(out.state)||out.attempts>=3||ms(out.nextAt)>ms(at))continue;
       if(!quoteFresh(signal.decision.quote,at,config.screen.maxQuoteAgeSeconds,config.scan.minBeforeStartSeconds)){store.transition(out.id,'expired',at,'Original signal quote expired');continue;}
       const permitted=transport.deliveryWindow?.(signal,at);
-      if(permitted?.state==='expired'){store.transition(out.id,'expired',at,'Opportunity expires before permitted notification window');continue;}
+      if(permitted?.state==='expired'){store.transition(out.id,'expired',at,permitted.reason??'Opportunity expires before permitted notification window');continue;}
       if(permitted?.state==='deferred'){store.transition(out.id,'pending',at,'Telegram quiet hours',null,Math.ceil((ms(permitted.nextAt)-ms(at))/1000));continue;}
       let refreshed:Revalidation;
       try{refreshed=await revalidate(signal);}catch{store.transition(out.id,'failed',clock(),'Pre-send source refresh failed',null,60);continue;}
@@ -123,7 +123,7 @@ export async function dispatch(store:Store,transport:NotificationTransport,confi
         const result=await transport.send(signal,message(signal));
         store.transition(out.id,'submitted',clock(),'API accepted; delivery unconfirmed',result.guid);
         sent++;store.set('relay:health',{at:clock(),state:'submitted'});
-      }catch(e){const uncertain=!(e instanceof TransportFailure)||e.uncertain;store.transition(out.id,uncertain?'uncertain':'failed',clock(),e instanceof TransportFailure?e.kind:'Unknown transport failure',null,Math.min(900,60*2**out.attempts));store.set('relay:health',{at:clock(),state:uncertain?'uncertain':'failed'});}
+      }catch(e){if(e instanceof TransportFailure&&e.kind==='telegram_quiet_hours'){store.transition(out.id,'expired',clock(),'MELBOURNE_QUIET_HOURS_SUPPRESSED');continue;}const uncertain=!(e instanceof TransportFailure)||e.uncertain;store.transition(out.id,uncertain?'uncertain':'failed',clock(),e instanceof TransportFailure?e.kind:'Unknown transport failure',null,Math.min(900,60*2**out.attempts));store.set('relay:health',{at:clock(),state:uncertain?'uncertain':'failed'});}
     }
   }finally{store.release('delivery',lease);}
   return{sent,disabled:false};
