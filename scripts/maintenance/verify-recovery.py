@@ -11,7 +11,13 @@ class HeartbeatLag(Deferred):pass
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def stamp(x):return datetime.datetime.fromisoformat(x.replace('Z','+00:00')).timestamp()
 def save(path,value):
- p=pathlib.Path(path);p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+'.tmp');tmp.write_text(json.dumps(value,indent=2));tmp.chmod(0o600);tmp.replace(p)
+ p=pathlib.Path(path);p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+'.tmp');
+ with open(tmp,'w')as f:
+  os.chmod(tmp,0o600);json.dump(value,f,indent=2);f.flush();os.fsync(f.fileno())
+ tmp.replace(p)
+ fd=os.open(p.parent,os.O_RDONLY)
+ try:os.fsync(fd)
+ finally:os.close(fd)
 def signature(path):
  s=pathlib.Path(path).stat();return[s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns]
 def digest(path,rate):
@@ -37,29 +43,47 @@ def clone(a,b):
  os.chmod(b,0o600)
 def verify_one(proof,out,rate,prior=None):
  p=pathlib.Path(proof['backup']);source=pathlib.Path(proof['source']);assert p.resolve()!=source.resolve()and p.stat().st_ino!=source.stat().st_ino,'PRIVATE_INDEPENDENT_SNAPSHOT_REQUIRED'
+ if prior is None and pathlib.Path(out).exists():prior=json.loads(pathlib.Path(out).read_text())
  if prior and prior.get('backup')==proof['backup']and prior.get('capturedAt')==proof.get('capturedAt')and prior.get('sourcePageCount')==proof['sourcePageCount']and prior.get('verifiedRestoredBytes')and prior.get('integrity')=='ok'and prior.get('sha256')==prior.get('restoredSHA256'):
   # Old receipts without stat binding must be rehashed, never blindly trusted.
   if prior.get('fileSignature')==signature(p)or digest(p,rate)==prior['sha256']:
    result={**proof,**prior,'fileSignature':signature(p),'reusedIdenticalVerifiedFile':True};save(out,result);return
- c=sqlite3.connect(p,timeout=.15)
- try:
-  c.execute('PRAGMA cache_size=-4096');c.execute('PRAGMA mmap_size=0');checkpoint=c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone();assert checkpoint[0]==0,'PRIVATE_RECOVERY_CHECKPOINT_BUSY'
-  assert c.execute('PRAGMA quick_check').fetchall()==[('ok',)],'PRIVATE_RECOVERY_INTEGRITY_FAILED';assert c.execute('PRAGMA page_count').fetchone()[0]==proof['sourcePageCount'],'SNAPSHOT_PAGE_COUNT_CHANGED';c.commit()
- finally:c.close()
- checksum=digest(p,rate);restore=p.with_name(p.stem+'-restore-check.sqlite')
- intent=restore.with_suffix(restore.suffix+'.intent.json')
+ ledger=pathlib.Path(str(out)+'.phases.json');state=json.loads(ledger.read_text())if ledger.exists()else{};restore=p.with_name(p.stem+'-restore-check.sqlite');intent=restore.with_suffix(restore.suffix+'.intent.json')
+ if state:
+  assert state['proof']==proof and state['primarySignature']==signature(p),'PRIMARY_PHASE_BINDING_CHANGED'
+  assert not pathlib.Path(str(p)+'-wal').exists()or pathlib.Path(str(p)+'-wal').stat().st_size==0,'PRIVATE_WAL_CHANGED_AFTER_CHECKPOINT'
+ def record(phase,started,**values):
+  state.update(values);state.update({'proof':proof,'primarySignature':signature(p),'lastPhase':phase,'at':now()});state.setdefault('phases',{})[phase]={'completedAt':now(),'elapsedSeconds':time.monotonic()-started};save(ledger,state);print('RECOVERY_PHASE_VERIFIED',p.name,phase,state['phases'][phase]['elapsedSeconds'],flush=True)
+ if 'primaryIntegrity'not in state.get('phases',{}):
+  started=time.monotonic();c=sqlite3.connect(p,timeout=.15)
+  try:
+   c.execute('PRAGMA cache_size=-4096');c.execute('PRAGMA mmap_size=0');checkpoint=c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone();assert checkpoint[0]==0,'PRIVATE_RECOVERY_CHECKPOINT_BUSY'
+   assert c.execute('PRAGMA quick_check').fetchall()==[('ok',)],'PRIVATE_RECOVERY_INTEGRITY_FAILED';assert c.execute('PRAGMA page_count').fetchone()[0]==proof['sourcePageCount'],'SNAPSHOT_PAGE_COUNT_CHANGED';c.commit()
+  finally:c.close()
+  record('primaryIntegrity',started)
+ assert signature(p)==state['primarySignature'],'PRIMARY_CHANGED_AFTER_INTEGRITY'
+ if 'primaryHash'not in state.get('phases',{}):
+  started=time.monotonic();before=signature(p);checksum=digest(p,rate);assert signature(p)==before,'PRIMARY_CHANGED_DURING_HASH';record('primaryHash',started,sha256=checksum)
+ checksum=state['sha256']
  if restore.exists():
   old=json.loads(intent.read_text())if intent.exists()else{}
   assert old.get('primarySHA256')==checksum and old.get('restoreSignature')==signature(restore),'UNREVIEWED_RESTORE_SCRATCH_EXISTS'
  else:
+  assert 'restoreIntegrity'not in state.get('phases',{}),'VERIFIED_RESTORE_DISAPPEARED'
   clone(p,restore);save(intent,{'primarySHA256':checksum,'restoreSignature':signature(restore)})
  assert restore.stat().st_ino!=p.stat().st_ino,'INDEPENDENT_RESTORE_INODE_REQUIRED'
- r=sqlite3.connect('file:'+str(restore)+'?mode=ro&immutable=1',uri=True)
- try:
-  r.execute('PRAGMA cache_size=-4096');r.execute('PRAGMA mmap_size=0');assert r.execute('PRAGMA quick_check').fetchall()==[('ok',)],'RESTORE_INTEGRITY_FAILED'
- finally:r.close()
- restored=digest(restore,rate);assert restored==checksum,'RESTORED_BYTES_DIFFER';restore.unlink();intent.unlink()
- result={**proof,'bytes':p.stat().st_size,'sha256':checksum,'restoredSHA256':restored,'verifiedRestoredBytes':True,'integrity':'ok','format':'sqlite-apfs-clone','fileSignature':signature(p),'finishedAt':now(),'provenance':'Complete private committed-WAL recovery, full quick_check; independent restored inode full quick_check and rate-limited full SHA256 equality; no production checkpoint/restore.'};save(out,result)
+ if state.get('restoreSignature'):assert state['restoreSignature']==signature(restore),'RESTORE_PHASE_BINDING_CHANGED'
+ if 'restoreIntegrity'not in state.get('phases',{}):
+  started=time.monotonic();before=signature(restore);r=sqlite3.connect('file:'+str(restore)+'?mode=ro&immutable=1',uri=True)
+  try:
+   r.execute('PRAGMA cache_size=-4096');r.execute('PRAGMA mmap_size=0');assert r.execute('PRAGMA quick_check').fetchall()==[('ok',)],'RESTORE_INTEGRITY_FAILED'
+  finally:r.close()
+  assert signature(restore)==before,'RESTORE_CHANGED_DURING_CHECK';record('restoreIntegrity',started,restoreSignature=signature(restore))
+ if 'restoreHash'not in state.get('phases',{}):
+  started=time.monotonic();before=signature(restore);restored=digest(restore,rate);assert signature(restore)==before,'RESTORE_CHANGED_DURING_HASH';assert restored==checksum,'RESTORED_BYTES_DIFFER';record('restoreHash',started,restoredSHA256=restored)
+ assert state['sha256']==state['restoredSHA256']and signature(p)==state['primarySignature'],'FINAL_RECOVERY_BINDING_FAILED'
+ result={**proof,'bytes':p.stat().st_size,'sha256':checksum,'restoredSHA256':state['restoredSHA256'],'verifiedRestoredBytes':True,'integrity':'ok','format':'sqlite-apfs-clone','fileSignature':signature(p),'finishedAt':now(),'phaseProofs':state['phases'],'provenance':'Complete private committed-WAL recovery, full quick_check; independent restored inode full quick_check and rate-limited full SHA256 equality; durable per-phase resume, no production checkpoint/restore.'};save(out,result);restore.unlink();intent.unlink()
+
 def health(capture,intent,expected):
  source=capture['files']['source']['source'];s=sqlite3.connect('file:'+source+'?mode=ro',uri=True,timeout=.1)
  try:
@@ -133,13 +157,17 @@ def supervised(cmd,check,duty=.5,popen=subprocess.Popen):
    except subprocess.TimeoutExpired:child.kill();child.wait()
   for sig,handler in old.items():signal.signal(sig,handler)
 def main():
- a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
+ a=argparse.ArgumentParser();a.add_argument('--capture');a.add_argument('--intent');a.add_argument('--baseline');a.add_argument('--progress');a.add_argument('--output');a.add_argument('--rate-mib',type=float,default=128);a.add_argument('--duty',type=float,default=.8);a.add_argument('--max-seconds',type=float,default=900);a.add_argument('--window-seconds',type=float,default=900);a.add_argument('--worker-proof');a.add_argument('--worker-output');a.add_argument('--worker-prior');v=a.parse_args()
  if v.worker_proof:
   os.nice(10)
   verify_one(json.loads(pathlib.Path(v.worker_proof).read_text()),v.worker_output,v.rate_mib,json.loads(pathlib.Path(v.worker_prior).read_text())if v.worker_prior else None);return
- assert all([v.capture,v.intent,v.baseline,v.progress,v.output])and 0<v.duty<=.8 and 0<v.rate_mib<=128 and 0<v.max_seconds<=900,'BOUNDED_GUARDED_ARGUMENTS_REQUIRED';capture=json.loads(pathlib.Path(v.capture).read_text());intent=json.loads(pathlib.Path(v.intent).read_text());expected=json.loads(pathlib.Path(v.baseline).read_text())['services'];assert set(capture['files'])=={'source','m1','performance','opportunities','v15','comparison'},'EXACT_SIX_DATABASE_CAPTURE_REQUIRED';progress=pathlib.Path(v.progress);proofs=json.loads(progress.read_text())if progress.exists()else{};lastCheck=[0.];started=time.monotonic()
+ assert all([v.capture,v.intent,v.baseline,v.progress,v.output])and 0<v.duty<=.8 and 0<v.rate_mib<=128 and 0<v.max_seconds<=900 and 0<v.window_seconds<=900,'BOUNDED_GUARDED_ARGUMENTS_REQUIRED';capture=json.loads(pathlib.Path(v.capture).read_text());intent=json.loads(pathlib.Path(v.intent).read_text());expected=json.loads(pathlib.Path(v.baseline).read_text())['services'];assert set(capture['files'])=={'source','m1','performance','opportunities','v15','comparison'},'EXACT_SIX_DATABASE_CAPTURE_REQUIRED';progress=pathlib.Path(v.progress);proofs=json.loads(progress.read_text())if progress.exists()else{};lastCheck=[0.];started=time.monotonic();phaseStarted=[started];phaseSignature=[None];activeLedger=[None]
  def check():
-  if time.monotonic()-started>=v.max_seconds:raise Deferred('BOUNDED_MAINTENANCE_TIME_SLICE_COMPLETE')
+  if activeLedger[0]and activeLedger[0].exists():
+   current=signature(activeLedger[0])
+   if current!=phaseSignature[0]:phaseSignature[0]=current;phaseStarted[0]=time.monotonic()
+  if time.monotonic()-started>=v.window_seconds:raise Deferred('BOUNDED_MAINTENANCE_WINDOW_COMPLETE')
+  if time.monotonic()-phaseStarted[0]>=v.max_seconds:raise Deferred('BOUNDED_VERIFICATION_PHASE_COMPLETE')
   if time.monotonic()-lastCheck[0]>=1:
    health(capture,intent,expected);lastCheck[0]=time.monotonic()
  target=pathlib.Path(v.output)
@@ -150,8 +178,9 @@ def main():
    check();one=progress.with_name(name+'-input.json');out=progress.with_name(name+'-verified.json');prior=progress.with_name(name+'-prior.json');save(one,proof);cmd=[sys.executable,str(pathlib.Path(__file__).resolve()),'--worker-proof',str(one),'--worker-output',str(out),'--rate-mib',str(v.rate_mib)]
    if name in proofs:save(prior,proofs[name]);cmd+=['--worker-prior',str(prior)]
    if sys.platform=='darwin':cmd=['/usr/sbin/taskpolicy','-d','utility','-c','utility',*cmd]
+   activeLedger[0]=pathlib.Path(str(out)+'.phases.json');phaseSignature[0]=signature(activeLedger[0])if activeLedger[0].exists()else None;phaseStarted[0]=time.monotonic()
    supervised(cmd,check,v.duty);result=json.loads(out.read_text());assert result['verifiedRestoredBytes']and result['integrity']=='ok'and result['sha256']==result['restoredSHA256'];proofs[name]=result;save(progress,proofs);print('RECOVERY_FILE_VERIFIED',name,now(),flush=True)
-  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'utility','maximumAttemptSeconds':v.max_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
+  lastCheck[0]=0;check();save(v.output,{**capture,'at':now(),'files':proofs,'allSixVerified':True,'onlineReadTransactions':True,'currentStateIncludesCommittedWAL':True,'verificationPolicy':{'concurrency':1,'backgroundIO':True,'ioPolicy':'utility','maximumPhaseSeconds':v.max_seconds,'maximumWindowSeconds':v.window_seconds,'maximumDuty':v.duty,'maximumHashMiBPerSecond':v.rate_mib,'failFastHeartbeatSeconds':30,'independentGuardian':True,'noSourceSQLWrites':True}})
  except BaseException as e:
   save(str(v.output)+'.deferred.json',{'at':now(),'state':'DEFERRED_NOT_VERIFIED','reason':str(e),'verifiedFiles':list(proofs),'allSixVerified':False});raise
 if __name__=='__main__':main()

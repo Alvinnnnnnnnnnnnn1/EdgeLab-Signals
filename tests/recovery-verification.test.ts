@@ -45,3 +45,28 @@ with tempfile.TemporaryDirectory(prefix='TEST_ONLY_guard_')as tmp:
   else:raise AssertionError('UNSAFE_MAINTENANCE_ACCEPTED')
  s.execute("UPDATE leases SET token='OTHER'WHERE name='live-worker'");s.commit();rejected('WORKER_LEASE_CHANGED');s.execute("UPDATE leases SET token='research'WHERE name='live-worker'");s.execute("INSERT INTO recurring_market_jobs VALUES('TEST_ONLY','queued',?,?)",(future,at));s.commit();rejected('PROTECTED_ACQUISITION_WINDOW');s.execute('DELETE FROM recurring_market_jobs');s.execute("INSERT INTO experimental_outbox VALUES('TEST_ONLY','pending')");s.commit();rejected('CORE_DELIVERY_PRIORITY');s.close();j.close()
 `;execFileSync('python3',['-c',code],{timeout:10000,stdio:'pipe'});});
+test('interrupted restored hashing resumes completed integrity and primary hashing; changed files invalidate phase receipts',()=>{const code=String.raw`
+import importlib.util,tempfile,pathlib,sqlite3,json
+spec=importlib.util.spec_from_file_location('verifier',${JSON.stringify(resolve('scripts/maintenance/verify-recovery.py'))});m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryDirectory(prefix='TEST_ONLY_phases_')as tmp:
+ d=pathlib.Path(tmp);source=d/'source.sqlite';c=sqlite3.connect(source);c.execute('CREATE TABLE evidence(id INTEGER PRIMARY KEY,v TEXT)');c.execute("INSERT INTO evidence VALUES(1,'TEST_ONLY')");c.commit();pages=c.execute('PRAGMA page_count').fetchone()[0];c.close();p=d/'snapshot.sqlite';m.clone(source,p);proof={'source':str(source),'backup':str(p),'sourcePageCount':pages,'capturedAt':'TEST_ONLY'};out=d/'result.json';original=m.digest;calls=[]
+ def interrupted(path,rate):
+  calls.append(str(path))
+  if 'restore-check'in str(path):raise m.Deferred('TEST_ONLY_BOUNDED_HASH_PAUSE')
+  return original(path,rate)
+ m.digest=interrupted
+ try:m.verify_one(proof,out,128)
+ except m.Deferred:pass
+ else:raise AssertionError('INTERRUPTION_IGNORED')
+ assert not out.exists();ledger=pathlib.Path(str(out)+'.phases.json');before=json.loads(ledger.read_text());assert set(before['phases'])=={'primaryIntegrity','primaryHash','restoreIntegrity'}
+ def resumed(path,rate):
+  assert 'restore-check'in str(path),'PRIMARY_HASH_UNNECESSARILY_REPEATED'
+  return original(path,rate)
+ m.digest=resumed;m.verify_one(proof,out,128);result=json.loads(out.read_text());after=json.loads(ledger.read_text());assert result['verifiedRestoredBytes']and result['sha256']==result['restoredSHA256'];assert all(after['phases'][k]==v for k,v in before['phases'].items())
+ # Completed output survives a crash before the aggregate proof was persisted.
+ m.verify_one(proof,out,128);assert json.loads(out.read_text())['reusedIdenticalVerifiedFile']
+ with p.open('r+b')as f:f.write(b'BROKEN SQLITE')
+ try:m.verify_one(proof,out,128)
+ except(Exception,AssertionError):pass
+ else:raise AssertionError('CHANGED_FILE_ACCEPTED')
+`;execFileSync('python3',['-c',code],{timeout:15000,stdio:'pipe'});});
