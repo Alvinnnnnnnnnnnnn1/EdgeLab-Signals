@@ -1,3 +1,4 @@
+import{publicModel,modelName,PUBLIC_MODELS}from'./model-identity';
 import type{StrategyLineage}from'../strategy/m2';
 import {selectionDeliveries,betLogEligible,type HistoryScope,type DeliveryEvidence} from '../suggestions/delivery-eligibility';
 import {existsSync} from 'node:fs';
@@ -125,16 +126,16 @@ export const parameter=(v:string|string[]|undefined)=>typeof v==='string'?v:'';
 export function performanceView(data:ReturnType<typeof readPerformance>&{strategyComparison?:ReturnType<typeof strategyComparison>},query:DashboardQuery={}) {
   const strategy=parameter(query.strategy)||'all',selected=parameter(query.version)||'all',cohort=parameter(query.cohort)||'all';
   const from=/^\d{4}-\d{2}-\d{2}$/.test(parameter(query.from))?parameter(query.from):'',to=/^\d{4}-\d{2}-\d{2}$/.test(parameter(query.to))?parameter(query.to):'';
-  const result=parameter(query.result),key=(r:PerformanceRow)=>r.origin.version===null?'unknown':`version:${r.origin.version}`;
-  const versions=[{key:'all',label:'All',count:data.rows.length},...[...new Set(data.rows.flatMap(r=>r.origin.version?[r.origin.version]:[]))].sort().map(v=>({key:`version:${v}`,label:v,count:data.rows.filter(r=>r.origin.version===v).length})),{key:'unknown',label:'Legacy / Unknown',count:data.rows.filter(r=>r.origin.version===null).length}];
+  const search=parameter(query.search).trim().toLowerCase(),odds=parameter(query.odds),sort=parameter(query.sort);const result=parameter(query.result),key=(r:PerformanceRow)=>publicModel(r.origin)===null?'unknown':`version:${publicModel(r.origin)}`;
+  const versions=[{key:'all',label:'All',count:data.rows.length},...[...new Set([...PUBLIC_MODELS.map(v=>v.id),...data.rows.flatMap(r=>publicModel(r.origin)?[publicModel(r.origin)!]:[])])].sort().map(v=>({key:`version:${v}`,label:modelName(v),count:data.rows.filter(r=>publicModel(r.origin)===v).length})),{key:'unknown',label:'Legacy / Unknown',count:data.rows.filter(r=>r.origin.version===null).length}];
   const cohorts=[...new Set(data.rows.map(r=>r.origin.cohortKey))].map(k=>({key:k,label:data.rows.find(r=>r.origin.cohortKey===k)!.origin.cohortLabel,count:data.rows.filter(r=>r.origin.cohortKey===k).length}));
   let cumulative=0,settled=0;
-  const rows=data.rows.filter(r=>(strategy==='all'||(strategy==='M2'?r.origin.strategy?.name==='M2':strategy.startsWith('M2/')?r.origin.strategy?.strategyVersion===strategy:r.origin.strategy?.name!=='M2'))&&(selected==='all'||key(r)===selected)&&(cohort==='all'||r.origin.cohortKey===cohort)&&(!from||r.date>=from)&&(!to||r.date<=to)&&(!result||(r.result??'pending')===result)).map(r=>{
+  const rows=data.rows.filter(r=>(strategy==='all'||(strategy==='M2'?r.origin.strategy?.name==='M2':strategy.startsWith('M2/')?r.origin.strategy?.strategyVersion===strategy:r.origin.strategy?.name!=='M2'))&&(selected==='all'||key(r)===selected)&&(cohort==='all'||r.origin.cohortKey===cohort)&&(!from||r.date>=from)&&(!to||r.date<=to)&&(!result||(r.result??'pending')===result)&&(!search||[r.quote.player,r.quote.event.home,r.quote.event.away,r.id].join(' ').toLowerCase().includes(search))&&(!odds||(odds==='1.75-2'?r.quote.decimalOdds>=1.75&&r.quote.decimalOdds<2:odds==='2+'?r.quote.decimalOdds>=2:r.quote.decimalOdds<1.75))).map(r=>{
     if(r.result!==null){cumulative+=r.profitAUD!;settled++;}return{...r,cumulativeProfitAUD:cumulative,cumulativeROI:settled?cumulative/(settled*5):null};
   });
   const seen=new Set<string>(),first=rows.filter(r=>{if(seen.has(r.family))return false;seen.add(r.family);return true;});
   const versionSummary=versions.filter(v=>v.key!=='all').map(v=>({...v,...summarize(data.rows.filter(r=>key(r)===v.key))}));
-  return{...data,strategyComparison:data.strategyComparison??[],rows,versions,cohorts,versionSummary,selected,strategy,cohort,from,to,result,summary:summarize(rows),firstFamilies:summarize(first),duplicateFamilies:rows.length-first.length,
+  return{...data,strategyComparison:data.strategyComparison??[],rows,versions,cohorts,versionSummary,selected,strategy,cohort,from,to,result,search,odds,sort,summary:summarize(rows),firstFamilies:summarize(first),duplicateFamilies:rows.length-first.length,
     selectedLabel:versions.find(v=>v.key===selected)?.label??'Unavailable model version',
     byProp:['points','rebounds','assists','threes'].map(prop=>({prop,...summarize(rows.filter(r=>r.quote.prop===prop))})),
     byCohort:cohorts.map(c=>({...c,...summarize(rows.filter(r=>r.origin.cohortKey===c.key))})).filter(c=>c.total),

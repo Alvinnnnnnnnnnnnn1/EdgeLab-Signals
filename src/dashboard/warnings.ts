@@ -1,0 +1,2 @@
+import type{readM1Master}from'./m1-master';
+export function acquisitionIssues(games:ReturnType<typeof readM1Master>['games'],at:string){return games.flatMap(g=>{const failed=g.windows.filter(w=>w.state!=='superseded'&&(w.state.startsWith('missed')||w.state==='missing'&&!g.planningPending));if(!failed.length)return[];const historical=Date.parse(g.event.startsAt)<Date.parse(at),later=g.windows.some(w=>w.state==='complete'&&failed.some(f=>f.dueAt&&w.dueAt&&w.dueAt>f.dueAt));return[{g,failed,status:historical?'Historical':later?'Recovering':'Action Required'}];});}

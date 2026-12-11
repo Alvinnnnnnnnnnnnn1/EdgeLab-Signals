@@ -7,14 +7,14 @@ export type View=ReturnType<typeof performanceView>;
 export const money=(v:number|null)=>v===null?'—':`${v<0?'−':''}A$${new Intl.NumberFormat('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(v))}`;
 export const tone=(v:number|null)=>v===null||v===0?'neutral':v>0?'positive':'negative';
 function href(path:string,q:DashboardQuery,change:Record<string,string>={}) {
-  const p=new URLSearchParams();for(const k of ['strategy','version','cohort','from','to','result']){const value=change[k]??parameter(q[k]);if(value&&value!=='all')p.set(k,value);}
+  const p=new URLSearchParams();for(const k of ['strategy','version','cohort','from','to','result','search','odds','sort']){const value=change[k]??parameter(q[k]);if(value&&value!=='all')p.set(k,value);}
   return path+(p.size?'?'+p.toString():'');
 }
 export function VersionTabs({data:d,path,query}:{data:View;path:string;query:DashboardQuery}) {
   return <section className="version-picker" aria-label="Performance model filters">
     <div className="section-title"><h2>Model version</h2><span>Attributed from each original issued record</span></div>
     <nav className="version-tabs" aria-label="Model versions">{d.versions.map(v=><Link href={href(path,query,{version:v.key})} key={v.key} aria-current={v.key===d.selected?'page':undefined}><span>{v.label}</span><b>{v.count}</b></Link>)}</nav>
-    <p className="muted provenance-note">Selection-projection versions take precedence only with matching frozen lineage and probability. Otherwise, the recorded forecast version or legacy artifact version is used. Missing or conflicting provenance stays Unknown. Deployment and policy revisions are separate.</p>
+    <p className="muted provenance-note">M2 public versions derive from the original issued strategy lineage; the underlying engine is preserved separately. For earlier models, selection-projection versions take precedence only with matching frozen lineage and probability. Otherwise, the recorded forecast version or legacy artifact version is used. Missing or conflicting provenance stays Unknown. Deployment and policy revisions are separate.</p>
   </section>;
 }
 export function PerformanceCards({data:d}:{data:View}) {
@@ -33,7 +33,7 @@ export function Filters({data:d,path}:{data:View;path:string}) {
     <label><span>From</span><input type="date" name="from" defaultValue={d.from}/></label>
     <label><span>To</span><input type="date" name="to" defaultValue={d.to}/></label>
     <label><span>Result</span><select name="result" defaultValue={d.result}><option value="">All results</option>{['won','lost','pending','push','void'].map(r=><option key={r} value={r}>{r[0].toUpperCase()+r.slice(1)}</option>)}</select></label>
-    <button type="submit">Apply filters</button><Link href={path} className="reset-link">Reset</Link>
+    <label><span>Search</span><input name="search" defaultValue={d.search} placeholder="Player, fixture or ID"/></label><label><span>Odds band</span><select name="odds" defaultValue={d.odds}><option value="">All recorded odds</option><option value="under">Below 1.75 · historical</option><option value="1.75-2">1.75–1.99</option><option value="2+">2.00+</option></select></label><label><span>Sort</span><select name="sort" defaultValue={d.sort}><option value="">Newest</option><option value="oldest">Oldest</option><option value="odds">Highest odds</option></select></label><button type="submit">Apply filters</button><Link href={path} className="reset-link">Reset</Link>
   </form>;
 }
 export function ScopeNote({data:d}:{data:View}) {
