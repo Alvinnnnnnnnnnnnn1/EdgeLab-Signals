@@ -7,7 +7,7 @@ export type View=ReturnType<typeof performanceView>;
 export const money=(v:number|null)=>v===null?'—':`${v<0?'−':''}A$${new Intl.NumberFormat('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(v))}`;
 export const tone=(v:number|null)=>v===null||v===0?'neutral':v>0?'positive':'negative';
 function href(path:string,q:DashboardQuery,change:Record<string,string>={}) {
-  const p=new URLSearchParams();for(const k of ['version','cohort','from','to','result']){const value=change[k]??parameter(q[k]);if(value&&value!=='all')p.set(k,value);}
+  const p=new URLSearchParams();for(const k of ['strategy','version','cohort','from','to','result']){const value=change[k]??parameter(q[k]);if(value&&value!=='all')p.set(k,value);}
   return path+(p.size?'?'+p.toString():'');
 }
 export function VersionTabs({data:d,path,query}:{data:View;path:string;query:DashboardQuery}) {
@@ -19,7 +19,7 @@ export function VersionTabs({data:d,path,query}:{data:View;path:string;query:Das
 }
 export function PerformanceCards({data:d}:{data:View}) {
   const s=d.summary;
-  return <><div className="metrics performance-metrics" data-view={d.selected}>
+  return <><div className="metrics performance-metrics" data-view={d.selected} data-strategy={d.strategy}>
     <Metric label="Delivered CORE selections" value={s.total} sub={`${s.push} push · ${s.void} void`}/>
     <Metric label="Won / Lost / Pending" value={`${s.won} / ${s.lost} / ${s.pending}`} sub="Pending results stay outside realised ROI"/>
     <div className={`metric ${tone(s.profitAUD)}`}><span>Hypothetical cumulative P/L</span><strong>{money(s.profitAUD)}</strong><small>A$5 per Telegram-delivered CORE selection</small></div>
@@ -28,7 +28,7 @@ export function PerformanceCards({data:d}:{data:View}) {
 }
 export function Filters({data:d,path}:{data:View;path:string}) {
   return <form action={path} method="get" className="filters performance-filters">
-    <input type="hidden" name="version" value={d.selected}/>
+    <input type="hidden" name="version" value={d.selected}/><label><span>Selection strategy</span><select name="strategy" defaultValue={d.strategy}><option value="all">All historical strategies</option><option value="M1">M1 Historical</option><option value="M2">EdgeLab M2</option></select></label>
     <label><span>Recorded cohort</span><select name="cohort" defaultValue={d.cohort}><option value="all">All recorded cohorts</option>{d.cohorts.map(c=><option key={c.key} value={c.key}>{c.label} ({c.count})</option>)}</select></label>
     <label><span>From</span><input type="date" name="from" defaultValue={d.from}/></label>
     <label><span>To</span><input type="date" name="to" defaultValue={d.to}/></label>
@@ -61,3 +61,5 @@ export function CohortComparison({data:d}:{data:View}) {
   </section>;
 }
 export function PerformanceLoading(){return <div className="analytics-loading" role="status" aria-live="polite"><p>Loading recorded performance…</p><div className="metrics">{[1,2,3,4].map(i=><div className="metric skeleton" key={i}><span/><strong/><small/></div>)}</div></div>;}
+
+export function StrategyComparison({data:d}:{data:View}){return<section className="panel padded" id="strategy-comparison"><h2>M1 and M2 strategy comparison</h2><p>Issued CORE and confirmed Telegram delivery are separate counts. P/L, ROI and calibration below use delivered recommendations only. Historical records are not rescored under the M2 floor.</p><div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Issued / delivered</th><th>Settled · W / L / pending</th><th>Hypothetical A$5 P/L / ROI</th><th>Mean probability / odds</th><th>Brier / log loss</th><th>Genuine acquisition completion</th><th>DATA HOLD / numerical / full evaluation</th></tr></thead><tbody>{d.strategyComparison.map(r=><tr key={r.name}><td>{r.label}<small>{r.scope}</small></td><td>{r.issued} / {r.delivered}</td><td>{r.settled} · {r.won} / {r.lost} / {r.pending}</td><td>{money(r.profitAUD)} / {percent(r.roi)}</td><td>{percent(r.predicted)} / {r.averageOdds?.toFixed(2)??'Not observed'}</td><td>{r.brier?.toFixed(3)??'Not settled'} / {r.logLoss?.toFixed(3)??'Not settled'}</td><td>{r.genuineCompletedWindows} / {r.dueWindows} due · {percent(r.acquisitionCompletionRate)}</td><td>{r.dataHolds??'Unknown'} / {r.numericallyEvaluated??'Unknown'} / {r.fullyEvaluated??'Unknown'}</td></tr>)}</tbody></table></div><p className="note muted">No M2 profitability claim is available before genuinely settled prospective outcomes. Missing historical evaluation metrics remain unknown. Forecast uncertainty and injury/role restrictions are unchanged.</p></section>;}

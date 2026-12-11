@@ -1,3 +1,4 @@
+import type{StrategyLineage}from'../strategy/m2';
 import {selectionDeliveries,betLogEligible,type HistoryScope,type DeliveryEvidence} from '../suggestions/delivery-eligibility';
 import {existsSync} from 'node:fs';
 import {Store,type Outcome} from '../core/store';
@@ -9,7 +10,7 @@ import {settlementReadiness} from '../suggestions/settlement-readiness';
 export interface Origin {
   version:string|null; forecastVersion:string|null; projectionVersion:string|null;
   basis:string; model:string|null; artifactHash:string|null; experimentId:string|null;
-  selectionPolicy:string|null; cohortKey:string; cohortLabel:string;
+  strategy?:StrategyLineage|null;selectionPolicy:string|null; cohortKey:string; cohortLabel:string;
 }
 export interface PerformanceRow {
   id:string;at:string;date:string;family:string;quote:Quote;forecastId:string|null;
@@ -18,7 +19,7 @@ export interface PerformanceRow {
   cumulativeProfitAUD:number;cumulativeROI:number|null;
   settlementState:string;settlementReason:string|null;gradeId:string|null;delivery?:DeliveryEvidence;
 }
-type Evidence={forecast?:any;alternatePolicy?:any;recommendationExperiment?:any;quote:Quote;at:string;forecastId?:string;win?:number;push?:number;simulated?:boolean;cohort?:{kind?:string}};
+type Evidence={strategy?:StrategyLineage;forecast?:any;alternatePolicy?:any;recommendationExperiment?:any;quote:Quote;at:string;forecastId?:string;win?:number;push?:number;simulated?:boolean;cohort?:{kind?:string}};
 const version=(v:unknown)=>typeof v==='string'&&v.trim()&&!['unknown','legacy','null'].includes(v.trim().toLowerCase())?v.trim():null;
 const clock=(v:unknown)=>typeof v==='string'?Date.parse(v):NaN;
 
@@ -46,14 +47,14 @@ export function originOf(s:Evidence):Origin {
     Number.isFinite(clock(f.at))&&clock(f.at)<=clock(s.at)&&clock(s.at)<clock(s.quote.event.startsAt)&&
     clock(s.quote.quotedAt)<=clock(s.at)&&clock(s.quote.retrievedAt)<=clock(s.at);
   const timing=test?'Test / simulated':retrospective?'Retrospective':pregame?'Recorded pregame issues':'Timing / cohort unknown';
-  const acquisition=(s as any).acquisition;const cohortLabel=(acquisition?'Acquisition '+acquisition.version+' · '+acquisition.cohortId.slice(0,12)+' · ':'')+timing+(experimentId?` · experiment ${experimentId.slice(0,12)}`:' · no experiment ID')+(selectionPolicy?` · ${selectionPolicy}`:'');
+  const acquisition=(s as any).acquisition;const cohortLabel=(s.strategy?s.strategy.name+' · '+s.strategy.strategyVersion+' · '+s.strategy.cohortId+' · ':'')+(acquisition?'Acquisition '+acquisition.version+' · '+acquisition.cohortId.slice(0,12)+' · ':'')+timing+(experimentId?` · experiment ${experimentId.slice(0,12)}`:' · no experiment ID')+(selectionPolicy?` · ${selectionPolicy}`:'');
   return{version:selected,forecastVersion,projectionVersion,basis,model:typeof f.model==='string'?f.model:null,
-    artifactHash:typeof f.artifactHash==='string'?f.artifactHash:null,experimentId,selectionPolicy,
-    cohortKey:hash([timing,experimentId,selectionPolicy,...(acquisition?[acquisition.cohortId]:[])]),cohortLabel};
+    strategy:s.strategy??null,artifactHash:typeof f.artifactHash==='string'?f.artifactHash:null,experimentId,selectionPolicy,
+    cohortKey:hash([timing,experimentId,selectionPolicy,...(acquisition?[acquisition.cohortId]:[]),...(s.strategy?[s.strategy.cohortId]:[])]),cohortLabel};
 }
 
 const table=(s:Store,name:string)=>!!s.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'AND name=?").get(name);
-const fields=`json_object('quote',json_extract(body,'$.quote'),'terms',json_extract(body,'$.terms'),
+const fields=`json_object('strategy',json_extract(body,'$.strategy'),'quote',json_extract(body,'$.quote'),'terms',json_extract(body,'$.terms'),
  'win',json_extract(body,'$.win'),'push',json_extract(body,'$.push'),'forecastId',json_extract(body,'$.forecastId'),
  'simulated',json_extract(body,'$.simulated'),'cohort',json_extract(body,'$.cohort'),
  'recommendationExperiment',json_extract(body,'$.recommendationExperiment'),
@@ -115,25 +116,25 @@ export function summarize(rows:PerformanceRow[]) {
   const mean=(rs:PerformanceRow[],f:(r:PerformanceRow)=>number)=>rs.length?rs.reduce((n,r)=>n+f(r),0)/rs.length:null;
   return{total:rows.length,won,lost,push:count('push'),void:count('void'),pending:rows.length-settled.length,settled:settled.length,
     profitAUD,turnoverAUD:settled.length*5,roi:settled.length?profitAUD/(settled.length*5):null,hitRate:won+lost?won/(won+lost):null,
-    calibrationN:scored.length,predicted:mean(scored,r=>r.conditionalProbability!),calibrationObserved:mean(scored,r=>Number(r.result==='won')),brier:mean(scored,r=>(r.conditionalProbability!-Number(r.result==='won'))**2),
+    averageOdds:mean(rows,r=>r.quote.decimalOdds),logLoss:mean(scored,r=>{const p=Math.max(1e-9,Math.min(1-1e-9,r.conditionalProbability!));return-(r.result==='won'?Math.log(p):Math.log(1-p));}),calibrationN:scored.length,predicted:mean(scored,r=>r.conditionalProbability!),calibrationObserved:mean(scored,r=>Number(r.result==='won')),brier:mean(scored,r=>(r.conditionalProbability!-Number(r.result==='won'))**2),
     calibration:Array.from({length:10},(_,i)=>{const g=scored.filter(r=>r.conditionalProbability!>=i/10&&(i===9?r.conditionalProbability!<=1:r.conditionalProbability!<(i+1)/10));
       return{from:i/10,to:(i+1)/10,n:g.length,predicted:mean(g,r=>r.conditionalProbability!),observed:mean(g,r=>Number(r.result==='won'))};})};
 }
 export type DashboardQuery=Record<string,string|string[]|undefined>;
 export const parameter=(v:string|string[]|undefined)=>typeof v==='string'?v:'';
-export function performanceView(data:ReturnType<typeof readPerformance>,query:DashboardQuery={}) {
-  const selected=parameter(query.version)||'all',cohort=parameter(query.cohort)||'all';
+export function performanceView(data:ReturnType<typeof readPerformance>&{strategyComparison?:ReturnType<typeof strategyComparison>},query:DashboardQuery={}) {
+  const strategy=parameter(query.strategy)||'all',selected=parameter(query.version)||'all',cohort=parameter(query.cohort)||'all';
   const from=/^\d{4}-\d{2}-\d{2}$/.test(parameter(query.from))?parameter(query.from):'',to=/^\d{4}-\d{2}-\d{2}$/.test(parameter(query.to))?parameter(query.to):'';
   const result=parameter(query.result),key=(r:PerformanceRow)=>r.origin.version===null?'unknown':`version:${r.origin.version}`;
   const versions=[{key:'all',label:'All',count:data.rows.length},...[...new Set(data.rows.flatMap(r=>r.origin.version?[r.origin.version]:[]))].sort().map(v=>({key:`version:${v}`,label:v,count:data.rows.filter(r=>r.origin.version===v).length})),{key:'unknown',label:'Legacy / Unknown',count:data.rows.filter(r=>r.origin.version===null).length}];
   const cohorts=[...new Set(data.rows.map(r=>r.origin.cohortKey))].map(k=>({key:k,label:data.rows.find(r=>r.origin.cohortKey===k)!.origin.cohortLabel,count:data.rows.filter(r=>r.origin.cohortKey===k).length}));
   let cumulative=0,settled=0;
-  const rows=data.rows.filter(r=>(selected==='all'||key(r)===selected)&&(cohort==='all'||r.origin.cohortKey===cohort)&&(!from||r.date>=from)&&(!to||r.date<=to)&&(!result||(r.result??'pending')===result)).map(r=>{
+  const rows=data.rows.filter(r=>(strategy==='all'||(strategy==='M2'?r.origin.strategy?.name==='M2':r.origin.strategy?.name!=='M2'))&&(selected==='all'||key(r)===selected)&&(cohort==='all'||r.origin.cohortKey===cohort)&&(!from||r.date>=from)&&(!to||r.date<=to)&&(!result||(r.result??'pending')===result)).map(r=>{
     if(r.result!==null){cumulative+=r.profitAUD!;settled++;}return{...r,cumulativeProfitAUD:cumulative,cumulativeROI:settled?cumulative/(settled*5):null};
   });
   const seen=new Set<string>(),first=rows.filter(r=>{if(seen.has(r.family))return false;seen.add(r.family);return true;});
   const versionSummary=versions.filter(v=>v.key!=='all').map(v=>({...v,...summarize(data.rows.filter(r=>key(r)===v.key))}));
-  return{...data,rows,versions,cohorts,versionSummary,selected,cohort,from,to,result,summary:summarize(rows),firstFamilies:summarize(first),duplicateFamilies:rows.length-first.length,
+  return{...data,strategyComparison:data.strategyComparison??[],rows,versions,cohorts,versionSummary,selected,strategy,cohort,from,to,result,summary:summarize(rows),firstFamilies:summarize(first),duplicateFamilies:rows.length-first.length,
     selectedLabel:versions.find(v=>v.key===selected)?.label??'Unavailable model version',
     byProp:['points','rebounds','assists','threes'].map(prop=>({prop,...summarize(rows.filter(r=>r.quote.prop===prop))})),
     byCohort:cohorts.map(c=>({...c,...summarize(rows.filter(r=>r.origin.cohortKey===c.key))})).filter(c=>c.total),
@@ -142,5 +143,12 @@ export function performanceView(data:ReturnType<typeof readPerformance>,query:Da
 }
 export function performanceSnapshot(query:DashboardQuery={},scope:HistoryScope='delivered') {
   const c=loadConfig(),path=process.env.EDGELAB_DB??c.database,s=existsSync(path)?new Store(path,true):new Store(':memory:');
-  try{s.db.exec('BEGIN');return performanceView(readPerformance(s,undefined,scope),query);}finally{if(s.db.isTransaction)s.db.exec('ROLLBACK');s.close();}
+  try{s.db.exec('BEGIN');const data=readPerformance(s,undefined,scope);return performanceView({...data,strategyComparison:strategyComparison(s,scope==='research'?data:readPerformance(s,undefined,'research'),scope==='delivered'?data:readPerformance(s))},query);}finally{if(s.db.isTransaction)s.db.exec('ROLLBACK');s.close();}
+}
+
+/** Recorded issued and delivered populations stay distinct. No model replay,
+ * outcome rewriting, probability adjustment, or pre-M2 relabelling occurs. */
+export function strategyComparison(s:Store,all:ReturnType<typeof readPerformance>,delivered:ReturnType<typeof readPerformance>){
+ const at=new Date().toISOString(),jobs=table(s,'recurring_market_jobs')?s.db.prepare("SELECT state,due_at,deadline,json_extract(body,'$.strategyName')strategy,json_extract(body,'$.researchOnly')research,json_extract(body,'$.lastPrice.hash')receipt,json_extract(body,'$.selection.dataHeld')held,json_extract(body,'$.selection.coverage.modelEvaluatedOpportunities')evaluated,json_extract(body,'$.selection.coverage.fullyEvaluatedOpportunities')fully FROM recurring_market_jobs WHERE state!='superseded'").all():[];
+ return(['M1','M2']as const).map(name=>{const matches=(r:PerformanceRow)=>name==='M2'?r.origin.strategy?.name==='M2':r.origin.strategy?.name!=='M2',issued=all.rows.filter(matches),rows=delivered.rows.filter(matches),windows=jobs.filter(j=>!j.research&&(name==='M2'?j.strategy==='M2':j.strategy!=='M2')),due=windows.filter(j=>Date.parse(String(j.due_at))<=Date.parse(at)),observed=windows.filter(j=>!!j.receipt),sum=(k:string)=>!observed.length||observed.some(j=>typeof j[k]!=='number')?null:observed.reduce((n,j)=>n+Number(j[k]),0),complete=due.filter(j=>j.state==='complete'&&j.receipt).length;return{name,label:name==='M2'?'EdgeLab M2':'M1 Historical',issued:issued.length,delivered:rows.length,...summarize(rows),registeredWindows:windows.length,dueWindows:due.length,genuineCompletedWindows:complete,acquisitionCompletionRate:due.length?complete/due.length:null,dataHolds:sum('held'),numericallyEvaluated:sum('evaluated'),fullyEvaluated:sum('fully'),scope:name==='M2'?'Explicit immutable M2 strategy metadata only':'Earlier records retain original model/policy provenance; missing historical strategy names remain unassigned'};});
 }

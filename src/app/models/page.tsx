@@ -1,3 +1,3 @@
 import{m1MasterSnapshot}from'../../dashboard/m1-master';import{M1MasterPanel}from'../m1-master-panel';import{Heading}from'../ui';
 export const dynamic='force-dynamic';export const runtime='nodejs';
-export default function Models(){return<div className="analytics"><Heading title="M1 intelligence" eyebrow="EDGELAB SIGNALS" description="M1 → Fixtures → Acquisition coverage → CORE alerts → Results → System health" tag="Read-only"/><M1MasterPanel data={m1MasterSnapshot()}/></div>;}
+export default function Models(){const data=m1MasterSnapshot(),m2=data?.activeStrategy?.name==='M2';return<div className="analytics"><Heading title={m2?'M2 Intelligence':'M1 intelligence'} eyebrow="EDGELAB SIGNALS" description={m2?'EdgeLab M2 — Production · T−120 / T−60 / T−30 / T−15 · Minimum CORE odds1.50':'M1 → Fixtures → Acquisition coverage → CORE alerts → Results → System health'} tag="Read-only"/><M1MasterPanel data={data}/></div>;}

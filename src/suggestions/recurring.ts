@@ -1,3 +1,4 @@
+import{recoverZeroCreditStatus}from'./request-recovery';
 import{transitionMarketJob,expireMarketJobs,acquisitionFailure}from'./acquisition-evidence';
 import {protectedMarketWork} from './background-budget';
 import {preAcquisitionRefresh,ForecastRefreshHandoff} from './forecast-handoff';
@@ -76,7 +77,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
   let selected:Job|undefined;
   const updateJob=(job:Job,state:string,body:Body,error:string|null=null)=>transitionMarketJob(store,job,state,body,error,clock());
   try{
-    const policy=readRecurringPolicy(policyPath,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());if(!seedAU(store,activeV16,at))seedRecurringJobs(store,at,options.earlyFixtureId);seedInjuryRefresh(store,at);seedStaleInjuryRetry(store,at);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);
+    const policy=readRecurringPolicy(policyPath,clock()),recovered=recoverZeroCreditStatus(store,policy,lease,clock()),activeV16=readV16Grant(v16GrantPath(),policy,clock());if(recovered.length)result.requestRecovery=recovered;if(!seedAU(store,activeV16,at))seedRecurringJobs(store,at,options.earlyFixtureId);seedInjuryRefresh(store,at);seedStaleInjuryRetry(store,at);seedConditionalV16(store,activeV16,at,policy.accountMaxAgeSeconds,policy.account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);
     expireMarketJobs(store,at);
     for(const job of store.db.prepare("SELECT * FROM recurring_market_jobs WHERE state='requesting'").all() as unknown as Job[]){
       if(multiClaimed(store,job.id)){store.db.prepare("UPDATE recurring_market_jobs SET state='observed' WHERE id=? AND state='requesting'").run(job.id);continue;}
@@ -151,7 +152,7 @@ export async function recurringCycle(store:Store,config:Config,policyPath:string
       body.discovery=page.receipt;body.oddsId=matches[0].id;updateJob(selected,'queued',body);
       if(!page.cached)return Object.assign(result,{state:'fixture_discovered'});
     }
-    let requestMarkets=Object.values(marketKeys)as string[],requestBooks=['sportsbet'];if(v16Grant&&eventInV16Scope(v16Grant,body.event)){const primary=Number(store.db.prepare("SELECT count(*)n FROM recurring_market_jobs WHERE stage='T-20' AND state IN('queued','deferred')AND due_at LIKE ? AND deadline>? AND id!=?").get(at.slice(0,10)+'%',at,selected.id)!.n),plan=requestPlan({budget:budget.dailyRemaining,primaryCreditsPerStage:policy.account?8:4,primaryStages:primary,stage:selected.stage as any,bookmakers:v16Grant.bookmakers.length,keys:v16Grant.marketKeys,secondsToTip:(ms(body.event.startsAt)-ms(clock()))/1000,eligibilityChanged:selected.stage==='T-5',significantCandidate:selected.stage==='T-5'});if(!plan.funded)throw Error(plan.reason);requestMarkets=plan.marketKeys;requestBooks=v16Grant.bookmakers;body.v16={grantId:v16Grant.id,marketKeys:requestMarkets,bookmakers:requestBooks};}
+    let requestMarkets=Object.values(marketKeys)as string[],requestBooks=['sportsbet'];if(v16Grant&&eventInV16Scope(v16Grant,body.event)){const primary=Number(store.db.prepare("SELECT count(*)n FROM recurring_market_jobs WHERE stage IN('T-20','T-15') AND state IN('queued','deferred')AND due_at LIKE ? AND deadline>? AND id!=?").get(at.slice(0,10)+'%',at,selected.id)!.n),plan=requestPlan({budget:budget.dailyRemaining,primaryCreditsPerStage:policy.account?8:4,primaryStages:primary,stage:selected.stage as any,bookmakers:v16Grant.bookmakers.length,keys:v16Grant.marketKeys,secondsToTip:(ms(body.event.startsAt)-ms(clock()))/1000,eligibilityChanged:selected.stage==='T-5',significantCandidate:selected.stage==='T-5'});if(!plan.funded)throw Error(plan.reason);requestMarkets=plan.marketKeys;requestBooks=v16Grant.bookmakers;body.v16={grantId:v16Grant.id,marketKeys:requestMarkets,bookmakers:requestBooks};}
     // Exactly one current price observation serves discovery, selection and send
     // revalidation. Do not pay for an immediate identical second refresh.
     body.reservationFloor=Number((store.db.prepare("SELECT coalesce(max(rowid),0) AS n FROM quota WHERE provider='odds'").get() as {n:number}).n);body.requestStartedAt=clock();updateJob(selected,'requesting',body);
