@@ -1,8 +1,8 @@
 # EdgeLab M2
 
-M2/2.0.0 retains projection-first-rate-minutes/1.0.1 and the existing frozen
-forecast dependencies. Its only selection-policy changes are four bookmaker
-windows (T−120, T−60, T−30, T−15) and CORE decimal odds ≥1.50. All other price,
+M2/2.0.1 retains projection-first-rate-minutes/1.0.1 and the existing frozen
+forecast dependencies. Its current minimum CORE odds are1.75inclusive; four bookmaker
+windows remain T−120, T−60, T−30 and T−15. The sole revision from2.0.0 is the price floor. All other price,
 source, settlement, injury, role, uncertainty, EV, ranking, freshness and exposure
 checks remain authoritative. PAPER research and 23:00–07:00 Melbourne quiet
 hours remain unchanged.
@@ -26,3 +26,9 @@ explicit resume. Dashboard deployment is independent on loopback port3000.
 Require awake observation and actual release/ownership verification. Natural
 acquisition validation remains pending until genuine scheduled jobs execute;
 o offline replay proves prospective coverage or profitability.
+
+The authoritative minimum and strategy spec live in src/strategy/policy.ts.
+Conflicting environment overrides fail activation. Policy-only upgrades append
+fixture qualification assignments while preserving acquisition job IDs, bodies,
+due times and deadlines. Old outbox messages cannot acquire the new policy label;
+sub-floor or superseded-policy pending messages are held with a precise reason.

@@ -28,7 +28,7 @@ export function PerformanceCards({data:d}:{data:View}) {
 }
 export function Filters({data:d,path}:{data:View;path:string}) {
   return <form action={path} method="get" className="filters performance-filters">
-    <input type="hidden" name="version" value={d.selected}/><label><span>Selection strategy</span><select name="strategy" defaultValue={d.strategy}><option value="all">All historical strategies</option><option value="M1">M1 Historical</option><option value="M2">EdgeLab M2</option></select></label>
+    <input type="hidden" name="version" value={d.selected}/><label><span>Selection strategy</span><select name="strategy" defaultValue={d.strategy}><option value="all">All historical strategies</option><option value="M1">M1 Historical</option><option value="M2">All M2 policies</option><option value="M2/2.0.0">M2 v2.0.0 Historical</option><option value="M2/2.0.1">M2 v2.0.1</option></select></label>
     <label><span>Recorded cohort</span><select name="cohort" defaultValue={d.cohort}><option value="all">All recorded cohorts</option>{d.cohorts.map(c=><option key={c.key} value={c.key}>{c.label} ({c.count})</option>)}</select></label>
     <label><span>From</span><input type="date" name="from" defaultValue={d.from}/></label>
     <label><span>To</span><input type="date" name="to" defaultValue={d.to}/></label>

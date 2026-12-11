@@ -1,3 +1,4 @@
+import{MIN_CORE_ODDS}from'../strategy/policy';
 import{modeAllows}from'../injury-paper/experiment';
 import{alternatePolicyEnabled,alternateNumerics,qualificationRank}from'../alternate-policy/policy';
 import{capturedSingleAlternate}from'../v16/markets';
@@ -31,7 +32,7 @@ export function numericMetrics(q:Quote,f:ExperimentalForecast){
 export function numericGates(q:Quote,f:ExperimentalForecast,at:string){
  const v=numericMetrics(q,f),gates:Gate[]=[],add=(code:string,category:Category,pass:boolean,observed:unknown,required:unknown)=>gates.push({code,category,pass,observed,required});
  add('HISTORY_GAMES','MODEL_MINUTES_UNCERTAINTY',f.n>=10,f.n,'>=10');add('CURRENT_SEASON_GAMES','MODEL_MINUTES_UNCERTAINTY',f.currentSeasonGames>=5,f.currentSeasonGames,'>=5');add('RECENT_HISTORY','DATA_IDENTITY_FRESHNESS',ms(at)-ms(f.lastGameAt)<=30*86400000,f.lastGameAt,'within30days');add('MINUTES_MEAN','MODEL_MINUTES_UNCERTAINTY',f.expectedMinutes>=18,f.expectedMinutes,'>=18');add('MINUTES_SD','MODEL_MINUTES_UNCERTAINTY',f.minutesSD<=6,f.minutesSD,'<=6');add('TEAM_CHANGE','MODEL_MINUTES_UNCERTAINTY',!f.teamChanged,f.teamChanged,false);
- add('ODDS_BAND','PROBABILITY_PRICE',q.decimalOdds>=1.5&&q.decimalOdds<=2.4,q.decimalOdds,'1.5..2.4');add('PROBABILITY_BAND','PROBABILITY_PRICE',v.probability.win>=.55&&v.probability.win<=.85,v.probability.win,'0.55..0.85');add('MODEL_DISAGREEMENT','MODEL_DISAGREEMENT',v.disagreement<=.12,v.disagreement,'<=0.12');add('ESTIMATED_EV','ESTIMATED_EV',v.estimatedEV>=.04,v.estimatedEV,'>=0.04');add('CONSERVATIVE_EV','SENSITIVITY_EV',v.conservativeEV>0,v.conservativeEV,'>0');return{metrics:v,gates};
+ add('ODDS_BAND','PROBABILITY_PRICE',q.decimalOdds>=MIN_CORE_ODDS&&q.decimalOdds<=2.4,q.decimalOdds,MIN_CORE_ODDS+'..2.4');add('PROBABILITY_BAND','PROBABILITY_PRICE',v.probability.win>=.55&&v.probability.win<=.85,v.probability.win,'0.55..0.85');add('MODEL_DISAGREEMENT','MODEL_DISAGREEMENT',v.disagreement<=.12,v.disagreement,'<=0.12');add('ESTIMATED_EV','ESTIMATED_EV',v.estimatedEV>=.04,v.estimatedEV,'>=0.04');add('CONSERVATIVE_EV','SENSITIVITY_EV',v.conservativeEV>0,v.conservativeEV,'>0');return{metrics:v,gates};
 }
 type NumericMetrics=ReturnType<typeof numericMetrics>|ReturnType<typeof alternateNumerics>['metrics'];
 export interface OpportunityEvaluation {alternateQualification?:ReturnType<typeof alternateNumerics>['report'];id:string;at:string;opportunityId:string;familyId:string;quote:Quote;quoteHash:string;forecastId:string|null;forecastHash:string|null;metrics:NumericMetrics|null;gates:Gate[];authorityError:string|null;classification:'DATA_HOLD'|'WATCH'|'QUALIFIED'|'SUPPRESSED';sourceKind:'LIVE_STAGE'|'HISTORICAL_RESEARCH';issuedId?:string|null;}
