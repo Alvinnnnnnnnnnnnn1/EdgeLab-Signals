@@ -137,6 +137,7 @@ export function performanceView(data:ReturnType<typeof readPerformance>&{strateg
   const versionSummary=versions.filter(v=>v.key!=='all').map(v=>({...v,...summarize(data.rows.filter(r=>key(r)===v.key))}));
   return{...data,strategyComparison:data.strategyComparison??[],rows,versions,cohorts,versionSummary,selected,strategy,cohort,from,to,result,search,odds,sort,summary:summarize(rows),firstFamilies:summarize(first),duplicateFamilies:rows.length-first.length,
     selectedLabel:versions.find(v=>v.key===selected)?.label??'Unavailable model version',
+    byOdds:[{label:'Below 1.75 · historical',min:1,max:1.75},{label:'1.75–1.99',min:1.75,max:2},{label:'2.00+',min:2,max:Infinity}].map(b=>({label:b.label,...summarize(rows.filter(r=>r.quote.decimalOdds>=b.min&&r.quote.decimalOdds<b.max))})),
     byProp:['points','rebounds','assists','threes'].map(prop=>({prop,...summarize(rows.filter(r=>r.quote.prop===prop))})),
     byCohort:cohorts.map(c=>({...c,...summarize(rows.filter(r=>r.origin.cohortKey===c.key))})).filter(c=>c.total),
     trend:[...new Set(rows.map(r=>r.date))].sort().map(date=>({date,...summarize(rows.filter(r=>r.date===date))})),
