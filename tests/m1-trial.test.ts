@@ -22,6 +22,18 @@ import { currentPlayerEvidence,archivePricedCandidates,rankAndIssue,suggestions,
 import { backup } from 'node:sqlite';
 import { EfficientStore } from '../src/research/reliability/store';
 
+test('unchanged stale roster holds do not multiply across forecaster restarts; changed evidence remains visible',()=>{
+ const d=setup();try{
+  const key=String(d.store.db.prepare("SELECT key FROM meta WHERE key LIKE 'live:roster:%' LIMIT 1").get()!.key),player=d.store.get<any>(key);
+  const stale={...player,observedAt:new Date(Date.parse(d.at)-25*3600000).toISOString()};d.store.set(key,stale);
+  const count=()=>Number(d.j.db.prepare('SELECT count(*) n FROM engineering_holds').get()!.n);
+  const first=d.forecaster.cycle(d.store,10000,8);assert.equal(first.inserted,0);assert.ok(first.holds?.every(x=>x.reason==='Fresh exact active roster proof required'));assert.equal(count(),4);
+  for(let i=0;i<5;i++){d.setAt(new Date(Date.parse(d.at)+1000).toISOString());new TrialForecaster(d.protocol,d.model,d.hybrid,d.j,d.clock).cycle(d.store,10000,8);}
+  assert.equal(count(),4);
+  d.store.set(key,{...stale,observedAt:new Date(Date.parse(stale.observedAt)-1000).toISOString()});new TrialForecaster(d.protocol,d.model,d.hybrid,d.j,d.clock).cycle(d.store,10000,8);assert.equal(count(),8);
+  d.store.set(key,{...player,observedAt:d.at});assert.equal(new TrialForecaster(d.protocol,d.model,d.hybrid,d.j,d.clock).cycle(d.store,10000,8).inserted,4);assert.equal(count(),8);
+ }finally{d.closeAll();}
+});
 function setup(leadMinutes=60){
   const d=fixture(undefined,leadMinutes),dir=mkdtempSync(resolve('.local/m1-trial-test-')),path=dir+'/engineering-shadow.sqlite',j=new EngineeringJournal(path,true,d.clock);
   const prior={rate:.5,priorMinutes:120,excess:.1,minuteSlope:0,attemptRate:.2,makeRate:.35};

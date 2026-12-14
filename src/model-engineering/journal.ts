@@ -134,7 +134,7 @@ export class EngineeringJournal {
     const body = { at, predictionId, market, forecastBodyHash: p.bodyHash }, id = hash([predictionId, over, under]);
     this.db.prepare('INSERT OR IGNORE INTO engineering_markets VALUES (?,?,?,?)').run(id, predictionId, at, JSON.stringify(body)); return id;
   }
-  hold(target: unknown, reason: string) { this.active(); const body = { at: this.clock(), target, reason, dispatchAllowed: false }; this.db.prepare('INSERT OR IGNORE INTO engineering_holds VALUES (?,?,?)').run(hash(body), body.at, JSON.stringify(body)); }
+  hold(target: unknown, reason: string, evidence?: unknown) { this.active(); const body = { at: this.clock(), target, reason, ...(evidence === undefined ? {} : { evidence }), dispatchAllowed: false }; const id = evidence === undefined ? hash(body) : hash(["engineering-hold-evidence/1", target, reason, evidence]); this.db.prepare('INSERT OR IGNORE INTO engineering_holds VALUES (?,?,?)').run(id, body.at, JSON.stringify(body)); }
   grade(source: Store, limit = 200) {
     this.active(); const at = this.clock(), results: unknown[] = [];
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw Error('BOUNDED_GRADE_BATCH_REQUIRED');
@@ -149,10 +149,10 @@ export class EngineeringJournal {
       if (ms(p.state.event.startsAt) >= ms(at)) continue;
       const raw = source.db.prepare('SELECT id,body FROM logs WHERE event_id=? AND player_id=? AND observed_at<=? ORDER BY observed_at DESC,rowid DESC LIMIT 1').get(p.state.event.id, p.state.playerId, at);
       const check = (state: 'HELD' | 'GRADED', reason: string | null) => { const body = { at, predictionId: id, state, reason, finalRef: raw ? { id: raw.id, bodyHash: hash(String(raw.body)) } : null }; this.db.prepare('INSERT OR IGNORE INTO engineering_checks VALUES (?,?,?,?)').run(hash([id, body.finalRef, state, reason]), id, at, JSON.stringify(body)); };
-      if (!raw) { this.hold({ id }, 'MISSING_FINAL'); check('HELD', 'MISSING_FINAL'); continue; }
+      if (!raw) { this.hold({ id }, 'MISSING_FINAL', { finalRef: null }); check('HELD', 'MISSING_FINAL'); continue; }
       const l = JSON.parse(String(raw.body)) as GameLog;
-      if (!l.final || l.source.simulated || hash(l.event) !== hash(p.state.event) || l.teamId !== p.state.teamId || [l.source, ...(l.supportingSources ?? [])].some(s => ms(s.retrievedAt) > ms(at) || !source.hasReceipt(s))) { this.hold({ id }, 'EXACT_GENUINE_FINAL_REQUIRED'); check('HELD', 'EXACT_GENUINE_FINAL_REQUIRED'); continue; }
-      if (l.participated !== true || l.minutes === null || l.minutes <= 0 || l.stats[p.prop as Prop] === null) { const reason = l.participated === false ? 'DNP_NO_CONDITIONAL_SCORE_BOOK_TERMS_REQUIRED' : 'UNKNOWN_PARTICIPATION_OR_STAT'; this.hold({ id }, reason); check('HELD', reason); continue; }
+      if (!l.final || l.source.simulated || hash(l.event) !== hash(p.state.event) || l.teamId !== p.state.teamId || [l.source, ...(l.supportingSources ?? [])].some(s => ms(s.retrievedAt) > ms(at) || !source.hasReceipt(s))) { this.hold({ id }, 'EXACT_GENUINE_FINAL_REQUIRED', { finalRef: { id: raw.id, bodyHash: hash(String(raw.body)) } }); check('HELD', 'EXACT_GENUINE_FINAL_REQUIRED'); continue; }
+      if (l.participated !== true || l.minutes === null || l.minutes <= 0 || l.stats[p.prop as Prop] === null) { const reason = l.participated === false ? 'DNP_NO_CONDITIONAL_SCORE_BOOK_TERMS_REQUIRED' : 'UNKNOWN_PARTICIPATION_OR_STAT'; this.hold({ id }, reason, { finalRef: { id: raw.id, bodyHash: hash(String(raw.body)) } }); check('HELD', reason); continue; }
       const actual = l.stats[p.prop as Prop]!, market = p.market ? (() => { const q = p.market.original.over, o = probabilities(p.distribution, q.line, 'over'), push = actual === q.line; return { line: q.line, push, model: o.push < 1 ? o.win / (1 - o.push) : null, market: p.market.over, brier: push ? null : (o.win / (1 - o.push) - Number(actual > q.line)) ** 2, marketBrier: push ? null : (p.market.over - Number(actual > q.line)) ** 2 }; })() : null;
       const grade = { at, predictionId: id, finalRef: { id: raw.id, bodyHash: hash(String(raw.body)) }, actual, minutes: l.minutes, date: l.event.startsAt.slice(0, 10), fixture: l.event.id,
         scores: Object.fromEntries(Object.entries({ M1: p.distribution, originalControl: p.originalControl.distribution, ...(p.frozenProduction ? { frozenProduction: p.frozenProduction.distribution } : {}), ...p.controls }).map(([k, d]) => [k, scoreOne(d as number[], actual, thresholds.NBA[p.prop as Prop])])), market };
