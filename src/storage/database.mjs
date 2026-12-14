@@ -130,27 +130,35 @@ function write(db, statement, sql, args) {
   const raw = args[bi], value = JSON.parse(raw);
   if (!value || Array.isArray(value) || JSON.stringify(value) !== raw || Buffer.byteLength(raw) > LIMIT) return statement.run(...args);
   const save = 'edgelab_compact_' + (++s.serial);
+  // A standalone SAVEPOINT starts a deferred transaction. Reading the identity
+  // or object store there before obtaining the writer lock permits a concurrent
+  // lease renewal to invalidate that read snapshot (SQLITE_BUSY_SNAPSHOT).
+  // Acquire exactly the native single-write reservation before those reads.
+  // Existing fenced/batched transactions retain their own ownership and mode.
+  const outer = db.isTransaction;
+  if (!outer) s.exec('BEGIN IMMEDIATE');
   s.exec('SAVEPOINT ' + save);
+  const finish = result => { s.exec('RELEASE ' + save); if (!outer) s.exec('COMMIT'); return result; };
   try {
     // Known repeated identities retain native constraint/IGNORE behaviour.
     if (point(s, 'SELECT id FROM "' + m[2] + '" WHERE id=?', args[ii])) {
-      const result = statement.run(...args); s.exec('RELEASE ' + save); return result;
+      return finish(statement.run(...args));
     }
     const counts = { refs: 0, objects: 0, objectBytes: 0 }, encoded = walk(db, value, counts, false);
-    if (!counts.refs) { const result = statement.run(...args); s.exec('RELEASE ' + save); return result; }
+    if (!counts.refs) return finish(statement.run(...args));
     encoded[ROOT] = { version: 2, sha256: sha(raw), logicalBytes: Buffer.byteLength(raw) };
     const stored = JSON.stringify(encoded), bound = args.slice(); bound[bi] = stored;
     const result = statement.run(...bound);
-    if (!result.changes) { s.exec('ROLLBACK TO ' + save); s.exec('RELEASE ' + save); clear(s); return result; }
+    if (!result.changes) { s.exec('ROLLBACK TO ' + save); clear(s); return finish(result); }
     const day = new Date().toISOString().slice(0, 10);
     s.prepare(`INSERT INTO edgelab_storage_daily VALUES(?,?,?,?,?,?) ON CONFLICT(day) DO UPDATE SET
       records=records+excluded.records,logical_bytes=logical_bytes+excluded.logical_bytes,
       inline_bytes=inline_bytes+excluded.inline_bytes,object_bytes=object_bytes+excluded.object_bytes,
       new_objects=new_objects+excluded.new_objects`).run(day, 1, Buffer.byteLength(raw), Buffer.byteLength(stored), counts.objectBytes, counts.objects);
-    s.exec('RELEASE ' + save);
-    return result;
+    return finish(result);
   } catch (e) {
     if (db.isTransaction) { try { s.exec('ROLLBACK TO ' + save); s.exec('RELEASE ' + save); } catch {} }
+    if (!outer && db.isTransaction) { try { s.exec('ROLLBACK'); } catch {} }
     clear(s); throw e;
   }
 }
