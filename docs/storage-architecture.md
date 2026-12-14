@@ -154,3 +154,29 @@ independent verification, any original retirement and backup destination changes
 must follow the guarded procedure. Moving within the internal APFS container
 will not create independent capacity or free shared extents. No purchase,
 formatting, evidence retirement or production reactivation has been performed.
+
+### Measured caveats and incumbent release bases
+
+The authentic 128-evaluation benchmark showed 65.6% smaller database extent,
+49.6% fewer WAL bytes with the existing **32-record** transaction groups, but
+23.8% **more** WAL in one-row autocommit mode. Forecast database extent fell
+80.8%, with roughly 79–80% less WAL. Automatic checkpoints were disabled only
+inside isolated benchmark databases so WAL frames could be measured without
+file recycling. Preserve the production bounded-write groups; do not replace
+them with per-row commits. Compression/reconstruction adds CPU: this is a space
+repair, not proof of improved throughput. Full representative lease/latency
+validation remains an activation gate.
+
+Compatible readers have also been prepared/tested separately on the actual M1
+repair base 691b6bf (retaining b2ace04 operational fixes), source base 2158887 and
+dashboard/gateway base 2ecdf0e6. Do not deploy an older market tree as the M1 or
+secure gateway release. Candidate commits and exact checks are recorded privately
+in the continuation checkpoint. No production reader has been switched.
+
+The owner confirmed no external drive is available. No external transfer is
+scheduled. The internal capture guard still requires about 41.88 GiB free;
+roughly 39 GiB additional internal space is needed at the latest measurement
+merely to reach that existing guard. Recalculate all-family recovery/restore
+workspace separately before activation. Without an adequate destination or
+verified internal capacity, stop. Do not trade away unique evidence, sole
+backups, integrity proofs or ownership to manufacture headroom.
