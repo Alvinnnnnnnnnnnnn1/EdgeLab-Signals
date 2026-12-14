@@ -1,4 +1,4 @@
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {resolve} from 'node:path';
 import {hash,ms,type Prop} from '../core/domain';
 import {Store} from '../core/store';

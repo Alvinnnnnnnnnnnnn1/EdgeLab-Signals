@@ -1,4 +1,4 @@
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {mkdirSync,chmodSync,readFileSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';

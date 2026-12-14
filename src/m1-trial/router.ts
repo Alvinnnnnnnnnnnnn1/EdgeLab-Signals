@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from '../storage/database.mjs';
 import { resolve } from 'node:path';
 import { realpathSync as realpath } from 'node:fs';
 import { hash, ms } from '../core/domain';

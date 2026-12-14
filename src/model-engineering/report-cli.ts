@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from '../storage/database.mjs';
 import { resolve } from 'node:path';
 import { engineeringReport } from './report';
 const path = process.argv[2];

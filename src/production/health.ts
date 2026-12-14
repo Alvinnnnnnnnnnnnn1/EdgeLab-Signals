@@ -1,5 +1,5 @@
 import {existsSync,readFileSync} from 'node:fs';
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {ms,nowISO} from '../core/domain';
 import type {ComparisonPlan} from './journal';
 export function comparisonHealth(path:string,at=nowISO()){
