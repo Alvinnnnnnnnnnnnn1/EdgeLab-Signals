@@ -158,7 +158,7 @@ formatting, evidence retirement or production reactivation has been performed.
 ### Measured caveats and incumbent release bases
 
 The authentic 128-evaluation benchmark showed 65.6% smaller database extent,
-49.6% fewer WAL bytes with the existing **32-record** transaction groups, but
+50.4% fewer WAL bytes with the existing **32-record** transaction groups, but
 23.8% **more** WAL in one-row autocommit mode. Forecast database extent fell
 80.8%, with roughly 79–80% less WAL. Automatic checkpoints were disabled only
 inside isolated benchmark databases so WAL frames could be measured without
