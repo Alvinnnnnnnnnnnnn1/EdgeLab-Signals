@@ -1,3 +1,4 @@
+import{STORAGE_BUDGET,startupCapacityBytes}from'./capacity';
 import {statSync,statfsSync,existsSync,realpathSync} from 'node:fs';
 import {resolve,relative,isAbsolute} from 'node:path';
 import type {Store} from '../core/store';
@@ -21,11 +22,10 @@ export function readStorageHealth(s:Store,root:string,at=new Date().toISOString(
  const fs=statfsSync(root),physicalFreeBytes=fs.bavail*fs.bsize;
  const counters=storageMetrics(s.db),daily=counters.days[0]??null;
  const seven=counters.days.slice(0,7).reduce((n,d)=>n+Number(d.inline_bytes)+Number(d.object_bytes),0);
- const largest=Math.max(0,...files.map(f=>f.mainBytes));
- const currentCaptureHeadroom=largest+GiB;
+ const currentCaptureHeadroom=startupCapacityBytes();
  return{at,physicalFreeBytes,files,totalMainBytes:files.reduce((n,f)=>n+f.mainBytes,0),totalWalBytes:files.reduce((n,f)=>n+f.walBytes,0),
-  recoveryHeadroomEstimateBytes:currentCaptureHeadroom,operatingFloorBytes:10*GiB,
-  state:physicalFreeBytes<10*GiB?'critical':physicalFreeBytes<currentCaptureHeadroom?'recovery capacity limited':'capacity available; recovery proof still required',
+  recoveryHeadroomEstimateBytes:currentCaptureHeadroom,operatingFloorBytes:STORAGE_BUDGET.admissionFloor,recoveryMode:'owner-authorised additive activation; no full-database copy',
+  state:physicalFreeBytes<10*GiB?'critical':physicalFreeBytes<STORAGE_BUDGET.admissionFloor?'storage admission held':physicalFreeBytes<currentCaptureHeadroom?'startup capacity limited':'operating capacity available; integrity and activation proof still required',
   counters:{...counters,scope:'source database compact writes only; other connections/legacy writes excluded',latestRecordedDay:daily?.day??null,sevenRecordedDaysStoredBytes:seven,
    logicalBytesAvoided:counters.days.reduce((n,d)=>n+Number(d.logical_bytes)-Number(d.inline_bytes)-Number(d.object_bytes),0)},
   budget:{targetDerivedBytesPerDay:.5*GiB,maximumHotDerivedBytes:7*GiB,hotDays:14,status:'validation target; no automatic evidence deletion'},

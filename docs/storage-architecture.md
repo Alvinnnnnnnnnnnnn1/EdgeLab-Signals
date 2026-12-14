@@ -1,3 +1,19 @@
+# Owner-authorised no-copy activation — controlling update,14December2026
+
+This section supersedes the historical copy/retention proposals below. The owner prohibits automatic production database backups/clones/snapshots and has removed obsolete generations. Do not recreate them.
+
+The supported proposed rollout is additive only: stop actual incompatible readers normally; verify current databases fully; seal compatible software; activate small object/schema tables transactionally; never migrate/delete/rewrite old evidence. A schema failure rolls back its SQLite transaction. A subsequent software rollback disables future compaction and retains compatible readers plus all original and object records; never restore an older DB or start an unaware reader. This proves software/transaction rollback, not recovery from a failed physical disk. No independent media-loss recovery is claimed.
+
+Capacity startup budget27.5625GiB =10GiB untouched reserve +8GiB WAL reserve(2GiB per authoritative family) +1GiB build +0.5GiB compatible code/rollback +64MiB disposable test scratch +8GiB bounded new extents. No full-copy reservation, historical migration or VACUUM. Runtime admission holds NEW work below20GiB free, any WAL above2GiB or positive extent growth above8GiB from the pinned activation baseline. Existing work drains normally; ownership renewal continues; holds do not crash/restart workers. Policy/observation uncertainty fails closed. Deployment must install EDGELAB_STORAGE_POLICY in all three worker environments; no policy is silently manufactured at startup. These are bounded operating limits, not a claimed daily growth rate.
+
+Validation: full retained2427-evaluation stage lossless reopen/retry/rollback, synthetic concurrent lease renewal, existing probability/qualification/ledger/Telegram equivalence tests. Full production SQLite integrity and guarded cold start remain mandatory; tests do not certify live deployment. Per-db component proofs are saved individually. Temporary test output has a64MiB ceiling and is removed in finally. Only one tested current dashboard build is retained; new releases contain code/build assets, never databases or private config.
+
+Legacy private copy/replay operators fail closed. The old independent verifier may clone only<=16MiB test fixtures under an OS temporary edgelab-test-recovery-* directory; authoritative files cannot use that exception. There is no production-copy enabling environment variable. New substantial copies require a separately reviewed owner-approved procedure with exact size, need and deletion plan. No scheduled backup job is permitted.
+
+---
+
+# Historical design notes (superseded where conflicting)
+
 # Lossless storage format 2 — activation and recovery contract
 
 Status: implementation and bounded validation, **writes disabled by default**.

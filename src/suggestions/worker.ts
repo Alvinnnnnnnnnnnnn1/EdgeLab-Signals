@@ -1,3 +1,4 @@
+import{productionStorageAdmission}from'../storage/capacity';
 import{nextIncumbentPreparation}from'./incumbent-preparation';
 import {protectedMarketWork,nextMarketDelay} from './background-budget';
 import{marketProgressKeeper,marketProgressStore,marketProgressState}from'./worker-progress';
@@ -41,6 +42,7 @@ export async function recurringWorker(store:Store,readConfig:()=>Config,policyPa
   try{while(!signal.aborted){const at=nowISO(),config=readConfig(),previous=store.get<{at:string}>('recurring:worker');
     if(previous&&ms(at)-ms(previous.at)>180000)store.set('recurring:gap',{from:previous.at,to:at,reason:'Sleep, stopped process or outage; missed market deadlines expire'});
     renewMarketOwner(store,lease,at);store.set('recurring:worker',{at,state:'running'});
+    const storage=productionStorageAdmission();if(!storage.safe){store.set('recurring:storage-hold',{at,reasons:storage.reasons});store.set('recurring:worker',{at,state:'storage_capacity_hold',pid:process.pid});await new Promise<void>(resolve=>{const t=setTimeout(done,15000);function done(){clearTimeout(t);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});if(signal.aborted)done();});continue;}
     if(diagnostics&&childKind!=='research'&&protectedMarketWork(store,at))diagnostics.kill('SIGTERM');
     let researchRequired=false,delay=60000,drainReady=false;
     try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';drainReady=['complete','fixture_changed','deadline_expired'].includes(String(result.state));delay=marketTickDelay(result.state,readRecurringPolicy(policyPath,nowISO()).account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);log({at:nowISO(),state:result.state,reason:result.reason,networkRequests:result.networkRequests});}catch(e){log({at:nowISO(),...diagnosticFailure(null,null,(e as Error).message),state:'cycle_error'});}renewMarketOwner(store,lease);

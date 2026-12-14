@@ -1,3 +1,4 @@
+import{deploymentRecoveryVerified}from'../production/recovery-proof';
 import {readFileSync,statSync} from 'node:fs';
 import {hash,ms} from '../core/domain';
 import type {Store} from '../core/store';
@@ -15,7 +16,7 @@ export function activatePaidAccount(s:Store,p:RecurringPolicy,policyPath:string,
   const prior=s.db.prepare('SELECT body FROM odds_paid_accounts WHERE id=?').get(p.account.id);
   const binding={id:p.account.id,policyId:p.id,policyBinding:hash(p),fingerprint:p.apiKeyFingerprint,expiresAt:p.expiresAt,planCredits:p.planCredits};
   if(prior){if(hash(JSON.parse(String(prior.body)).binding)!==hash(binding))throw Error('PAID_ACCOUNT_BINDING_CHANGED');}
-  else if(review.accountId!==p.account.id||review.policyBinding!==hash(p)||!review.freshBackupIntegrityVerified||!review.protectionGatePassed||ms(at)-ms(review.reviewedAt)>600000||ms(review.reviewedAt)>ms(at))throw Error('PAID_ACCOUNT_DEPLOYMENT_REVIEW_REQUIRED');
+  else if(review.accountId!==p.account.id||review.policyBinding!==hash(p)||!deploymentRecoveryVerified(review,at)||!review.protectionGatePassed||ms(at)-ms(review.reviewedAt)>600000||ms(review.reviewedAt)>ms(at))throw Error('PAID_ACCOUNT_DEPLOYMENT_REVIEW_REQUIRED');
   s.transaction(()=>{if(!s.leaseValid('recurring-market-worker',owner,at))throw Error('PAID_ACCOUNT_OWNER_LOST');s.db.prepare('INSERT OR IGNORE INTO odds_paid_accounts VALUES(?,?,?)').run(p.account!.id,at,JSON.stringify({at,binding,reviewHash:hash(review),predecessorPolicy:s.get('recurring:active-policy')}));s.set('recurring:active-policy',{id:p.id,binding:hash(p),path:policyPath,at,approvalReference:p.approvalReference});});
   return binding;
 }
