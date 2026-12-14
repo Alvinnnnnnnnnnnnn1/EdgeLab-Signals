@@ -28,6 +28,13 @@ def digest(path,rate):
    if delay>0:time.sleep(delay)
  return h.hexdigest()
 def clone(a,b):
+ import tempfile
+ aa=pathlib.Path(a).resolve();bb=pathlib.Path(b).resolve();tmp=pathlib.Path(tempfile.gettempdir()).resolve()
+ # Only bounded, disposable unit-test fixtures may use this legacy primitive.
+ # No environment variable enables copies of authoritative/recovery databases.
+ try:rel=aa.relative_to(tmp)
+ except ValueError:raise RuntimeError('OWNER_STORAGE_POLICY_BACKUP_DISABLED')
+ if not rel.parts or not rel.parts[0].startswith(('edgelab-test-recovery-','TEST_ONLY_recovery_'))or aa.parent!=bb.parent or aa.stat().st_size>16*1024**2:raise RuntimeError('OWNER_STORAGE_POLICY_BACKUP_DISABLED')
  if sys.platform=='darwin':
   lib=ctypes.CDLL('/usr/lib/libSystem.B.dylib',use_errno=True)
   if lib.clonefile(os.fsencode(a),os.fsencode(b),0):raise OSError(ctypes.get_errno(),'PRIVATE_RESTORE_CLONE_FAILED')

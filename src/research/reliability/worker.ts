@@ -1,3 +1,4 @@
+import{productionStorageAdmission}from'../../storage/capacity';
 import{sourceVersion}from'./version';
 import{appendFileSync,mkdirSync,statSync,existsSync,renameSync}from'node:fs';
 import{Store}from'../../core/store';import{type Config}from'../../core/config';import{ms,nowISO}from'../../core/domain';
@@ -28,7 +29,7 @@ export async function reliableWorker(store:Store,readConfig:()=>Config,signal:Ab
    const at=clock(),config=readConfig();if(config.operatingMode==='disabled')break;
    const before=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='balldontlie'").get()as{n:number}).n),tickStart=ms(at);let processed=0;
    while(!signal.aborted&&!lost&&processed<12&&ms(clock())-tickStart<45000){
-    const slot=store.acquire('reliable-source-task',clock(),LEASE_SECONDS);if(!slot)break;sourceSlot={name:'reliable-source-task',token:slot};sourceSince=ms(clock());
+    if(!productionStorageAdmission().safe)break;const slot=store.acquire('reliable-source-task',clock(),LEASE_SECONDS);if(!slot)break;sourceSlot={name:'reliable-source-task',token:slot};sourceSince=ms(clock());
     const used=Number((store.db.prepare("SELECT count(*) AS n FROM quota WHERE provider='balldontlie'").get()as{n:number}).n)-before;
     source=spawn({kind:'source',database:config.database,owners:[owner,sourceSlot],at:clock(),maxRequests:Math.max(0,config.research.maxRequestsPerCycle-used),configFile:options.configFile});beat();
     const done=await source.done;processed++;for(const lease of source.leases)release(lease);source=null;release(sourceSlot);sourceSlot=null;
@@ -39,6 +40,7 @@ export async function reliableWorker(store:Store,readConfig:()=>Config,signal:Ab
     if(!result.cycle?.outcomes?.length||result.cycle.state==='disabled')break;
    }
    if(lost||signal.aborted)break;
+   const storage=productionStorageAdmission();if(!storage.safe){store.set('reliable:storage-hold',{at:clock(),reasons:storage.reasons});beat();await new Promise<void>(resolve=>{const timer=setTimeout(done,15000);function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});if(signal.aborted)done();});continue;}
    // Unchanged inputs reuse the persisted result; no historical scans occur.
    const cache=store.get<{version:string}>('reliable:analytics-cache'),version=options.metadataVersion?await options.metadataVersion(store):await metadataVersion(),pending=store.db.prepare("SELECT id FROM research_jobs WHERE error='ANALYTICS_DELEGATED' LIMIT 1").get();
    if(version===null)journal({at:clock(),type:'analytics_metadata_deferred',reason:'BOUNDED_METADATA_READ_UNAVAILABLE'});
