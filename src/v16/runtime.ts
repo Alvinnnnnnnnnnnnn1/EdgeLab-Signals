@@ -7,7 +7,7 @@ import{currentPlayerEvidence}from'../suggestions/engine';
 import{upcomingFixtures}from'../suggestions/forecasts';
 import{roleDiagnostics}from'./context';
 import{resolveArchivedForecast}from'../opportunities/journal';
-import{DatabaseSync}from'node:sqlite';import{readFileSync}from'node:fs';import{hash,type Quote}from'../core/domain';import type{Store}from'../core/store';import{probabilities}from'../core/models';import{V16Journal,v16Path}from'./journal';import{retainedProviderMarkets,marketCoverage,researchCategories,thresholdSemantics}from'./markets';import{marginalSimulation}from'./simulation';import{performanceReport}from'./performance';import{OpportunityJournal,opportunityPath}from'../opportunities/journal';
+import{DatabaseSync}from'../storage/database.mjs';import{readFileSync}from'node:fs';import{hash,type Quote}from'../core/domain';import type{Store}from'../core/store';import{probabilities}from'../core/models';import{V16Journal,v16Path}from'./journal';import{retainedProviderMarkets,marketCoverage,researchCategories,thresholdSemantics}from'./markets';import{marginalSimulation}from'./simulation';import{performanceReport}from'./performance';import{OpportunityJournal,opportunityPath}from'../opportunities/journal';
 let active:V16Journal|null=null;export function closeV16(){active?.close();active=null;closePaperStudy();}
 export const originalControl=matchedOriginalControl;
 export function v16Cycle(s:Store,owner:{name:'recurring-market-worker'|'experimental-cycle';token:string},clock=()=>new Date().toISOString(),options:{budgetMs?:number;limit?:number;prepared?:V16Journal;retainedPreload?:boolean;skipResearch?:boolean}={}){

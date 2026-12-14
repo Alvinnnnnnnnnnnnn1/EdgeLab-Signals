@@ -1,4 +1,4 @@
-import{existsSync,readFileSync}from'node:fs';import{resolve}from'node:path';import{DatabaseSync}from'node:sqlite';import{loadConfig}from'../core/config';import{EfficientStore}from'../research/reliability/store';import{issuedPerformance}from'../suggestions/issued-performance';import{forensicAudit}from'./audit';import{props}from'../core/domain';
+import{existsSync,readFileSync}from'node:fs';import{resolve}from'node:path';import{DatabaseSync}from'../storage/database.mjs';import{loadConfig}from'../core/config';import{EfficientStore}from'../research/reliability/store';import{issuedPerformance}from'../suggestions/issued-performance';import{forensicAudit}from'./audit';import{props}from'../core/domain';
 /** Read-only presentation of immutable model/issue evidence. Cached model
  * scores carry their own clocks and cannot be mistaken for current coverage. */
 export function modelDiagnostics(s:EfficientStore,at=new Date().toISOString()){

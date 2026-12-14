@@ -1,11 +1,13 @@
 import {existsSync,readFileSync,realpathSync} from 'node:fs';
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {resolve,relative,isAbsolute} from 'node:path';
 import {Store} from '../core/store';
 import {loadConfig} from '../core/config';
 import {hash} from '../core/domain';
 import {completeness} from '../providers/import';
 import type {RecurringPolicy} from '../suggestions/recurring-policy';
+
+import {readStorageHealth} from '../storage/health';
 
 const n=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 export function freshness(value:unknown,at:string,maxSeconds:number) {
@@ -55,7 +57,8 @@ export function readOperations(s:Store,at=new Date().toISOString(),root=process.
   const experiment=s.get<any>('recommendation:experiment'),lastMarket=s.get<any>('suggestions:last-market');
   const next=s.db.prepare("SELECT 1 FROM sqlite_master WHERE name='recurring_market_jobs'").get()?s.db.prepare("SELECT stage,due_at,deadline FROM recurring_market_jobs WHERE state IN('queued','deferred','observed')AND julianday(deadline)>julianday(?) ORDER BY julianday(due_at) LIMIT 1").get(at):null;
   const config=loadConfig();
-  return{at,warnings,account:{...time,used:matched?used:null,remaining:matched?remaining:null,monthMatches:!!time.at&&new Date(time.at).toISOString().slice(0,7)===month,
+  let storage:ReturnType<typeof readStorageHealth>|{state:string};try{storage=readStorageHealth(s,root,at);}catch{storage={state:'unavailable'};}
+  return{at,warnings,storage,account:{...time,used:matched?used:null,remaining:matched?remaining:null,monthMatches:!!time.at&&new Date(time.at).toISOString().slice(0,7)===month,
       planCredits:policy?.planCredits??null,signalsMonthlyCredits:policy?.signalsMonthlyCredits??null,reserve:policy?.reserve??null,
       dailyCreditCap:policy?.account?.dailyCreditCap??null,dailyAllocation:n(window?.credits),dailyRequestLimit:policy?.dailyRequests??null,monthlyRequestLimit:policy?.monthlyRequests??null,
       policyExpiresAt:policy?.expiresAt??null,policyState:!policy?'unavailable':Date.parse(policy.expiresAt)<=Date.parse(at)?'expired':'recorded active policy',monthly,today,utcDay:day,utcMonth:month},

@@ -1,5 +1,5 @@
 import{fenceMarketJournal}from'../suggestions/journal-ownership';
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {mkdirSync,chmodSync,existsSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {hash,type Quote} from '../core/domain';
