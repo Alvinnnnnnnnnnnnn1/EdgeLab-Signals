@@ -51,6 +51,8 @@ test('grading appends corrections, does not turn unknown participation or absent
     const source = d.retain({ label: 'TEST-ONLY final', points: 25 }, 'https://test.invalid/final', at, 'TEST-ONLY');
     const final = { ...d.logs[0], event: d.event, source, observedAt: at, stats: { ...d.logs[0].stats, points: null }, participated: null };
     d.store.ingest([final], at); d.journal.grade(d.store); assert.equal(d.journal.db.prepare('SELECT count(*) n FROM engineering_grades').get()!.n, 0);
+    for (let i = 1; i <= 20; i++) { d.setAt(new Date(Date.parse(at) + i * 1000).toISOString()); d.journal.grade(d.store); }
+    assert.equal(d.journal.db.prepare('SELECT count(*) n FROM engineering_holds').get()!.n, 1, 'unchanged invalid final must not append another hold on polling');
     const later = new Date(Date.parse(at) + 60000).toISOString(); d.setAt(later); const fixed = { ...final, observedAt: later, participated: true, stats: { ...final.stats, points: 25 }, source: d.retain({ label: 'TEST-ONLY correction', points: 25 }, 'https://test.invalid/final', later, 'TEST-ONLY') };
     d.store.ingest([fixed], later); d.journal.grade(d.store); d.journal.grade(d.store);
     assert.equal(d.journal.db.prepare('SELECT count(*) n FROM engineering_grades').get()!.n, 1); assert.equal(JSON.parse(String(d.journal.db.prepare('SELECT body FROM engineering_grades').get()!.body)).actual, 25);
@@ -58,7 +60,8 @@ test('grading appends corrections, does not turn unknown participation or absent
     assert.equal(engineeringReport(d.journal.db).groups.length, 1);
     const invalidAt = new Date(Date.parse(later) + 60000).toISOString(); d.setAt(invalidAt);
     d.store.ingest([{ ...fixed, observedAt: invalidAt, stats: { ...fixed.stats, points: null }, source: d.retain({ label: 'TEST-ONLY unavailable correction' }, 'https://test.invalid/final', invalidAt, 'TEST-ONLY') }], invalidAt);
-    d.journal.grade(d.store); const report = engineeringReport(d.journal.db); assert.equal(report.groups.length, 0); assert.equal(report.pending, 1);
+    d.journal.grade(d.store); d.journal.grade(d.store); const report = engineeringReport(d.journal.db); assert.equal(report.groups.length, 0); assert.equal(report.pending, 1);
+    assert.equal(d.journal.db.prepare('SELECT count(*) n FROM engineering_holds').get()!.n, 2, 'new invalid final revision must retain its own hold');
     assert.equal(d.journal.db.prepare('SELECT count(*) n FROM engineering_grades').get()!.n, 1);
   } finally { d.closeAll(); }
 });
