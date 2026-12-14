@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs';
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../storage/database.mjs';
 import {hash,quoteFresh} from '../core/domain';
 import type {Store} from '../core/store';
 /** A read-only operational hint, never a forecast or qualification override.

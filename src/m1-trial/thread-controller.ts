@@ -1,5 +1,5 @@
 import{Worker}from'node:worker_threads';
-import{DatabaseSync}from'node:sqlite';
+import{DatabaseSync}from'../storage/database.mjs';
 import type{TrialServicePlan}from'./service';
 /** Same-process renewal only; never acquire, replace or resurrect ownership.
  * Actual forecast progress remains separate from coordinator liveness. */
