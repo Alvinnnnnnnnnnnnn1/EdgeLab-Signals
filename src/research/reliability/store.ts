@@ -1,4 +1,4 @@
-import {DatabaseSync} from 'node:sqlite';
+import {DatabaseSync} from '../../storage/database.mjs';
 import {Store} from '../../core/store';
 import {hash,ms,nowISO,gameLogSchema,assertReceipt,type Receipt,type GameLog} from '../../core/domain';
 

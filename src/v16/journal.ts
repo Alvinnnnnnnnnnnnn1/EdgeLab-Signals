@@ -1,5 +1,5 @@
 import{fenceMarketJournal}from'../suggestions/journal-ownership';
-import{DatabaseSync}from'node:sqlite';import{mkdirSync,chmodSync,existsSync}from'node:fs';import{resolve,dirname}from'node:path';import{hash}from'../core/domain';
+import{DatabaseSync}from'../storage/database.mjs';import{mkdirSync,chmodSync,existsSync}from'node:fs';import{resolve,dirname}from'node:path';import{hash}from'../core/domain';
 export const v16Path=()=>process.env.EDGELAB_V16_JOURNAL??null;
 export class V16Journal{readonly db:DatabaseSync;constructor(readonly path:string,readOnly=false){if(!resolve(path).includes('/.local/')||!path.endsWith('.sqlite'))throw Error('PRIVATE_V16_JOURNAL_REQUIRED');if(!readOnly)mkdirSync(dirname(path),{recursive:true,mode:0o700});this.db=new DatabaseSync(path,{readOnly});this.db.exec('PRAGMA busy_timeout=100');if(!readOnly){this.db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS v16_decisions(id TEXT PRIMARY KEY,issued_id TEXT NOT NULL UNIQUE,at TEXT NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL);
