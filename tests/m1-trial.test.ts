@@ -183,6 +183,22 @@ test('restarting catch-up skips already-current live wrappers but refreshes afte
 
 test('deadline preparation prioritises earliest fixture while alternating batches advance later fixtures',async()=>{const d=setup(110);try{const {bdlEvent}=await import('../src/providers/balldontlie');const raw={...d.rawGame,id:101,datetime:new Date(Date.parse(d.event.startsAt)+600000).toISOString()},event=bdlEvent(raw),source=d.retain({data:[raw],meta:{}},'https://api.balldontlie.io/nba/v1/games');d.store.set('live:fixture:101',{event,source,status:'scheduled'});for(let i=0;i<24;i++)d.forecaster.cycle(d.store,10000,1);const rows=d.j.db.prepare('SELECT event_id,count(*)n FROM engineering_predictions GROUP BY event_id').all();assert.equal(rows.length,2);assert.ok(rows.every(r=>r.n===4));const first=d.j.db.prepare('SELECT event_id FROM engineering_predictions ORDER BY rowid LIMIT 1').get()!;assert.equal(first.event_id,d.event.id);}finally{d.closeAll();}});
 
+test('a completed early fixture cannot claim slate completion or impose idle delays on ten later fixtures',async()=>{
+ const d=setup(110);try{
+  d.forecaster.cycle(d.store,10000,8);
+  const frozen=String(d.j.db.prepare('SELECT body FROM engineering_predictions ORDER BY rowid LIMIT 1').get()!.body);
+  const {bdlEvent}=await import('../src/providers/balldontlie');
+  for(let i=1;i<=10;i++){const raw={...d.rawGame,id:100+i,datetime:new Date(Date.parse(d.event.startsAt)+i*600000).toISOString()},event=bdlEvent(raw),source=d.retain({data:[raw],meta:{}},'https://api.balldontlie.io/nba/v1/games');d.store.set('live:fixture:'+raw.id,{event,source,status:'scheduled'});}
+  let delayMs=0,finished=false;
+  for(let i=0;i<100;i++){const r=d.forecaster.cycle(d.store,10000,1);delayMs+=trialCycleDelay(r);const n=Number(d.j.db.prepare('SELECT count(*)n FROM engineering_predictions').get()!.n);if(r.state==='COMPLETE')assert.equal(n,44,'a focused pass cannot publish whole-slate completion');if(n===44&&r.state==='COMPLETE'){finished=true;break;}}
+  assert.ok(finished,'bounded independent cursors must finish the eleven-fixture sweep');
+  assert.ok(delayMs<180000,'known catch-up must not repeatedly take15second idle sleeps');
+  assert.equal(String(d.j.db.prepare('SELECT body FROM engineering_predictions ORDER BY rowid LIMIT 1').get()!.body),frozen);
+  assert.equal(trialCycleDelay({state:'YIELDED',examined:0,fairTraversalPending:true}),1000);
+  assert.equal(trialCycleDelay({state:'YIELDED',examined:0,fairTraversalPending:false}),15000);
+ }finally{d.closeAll();}
+});
+
 test('captured current-priced M1 targets get alternating catch-up batches without starving normal slate work',async()=>{
  const {OpportunityJournal}=await import('../src/opportunities/journal'),{opportunityId,familyId}=await import('../src/opportunities/engine'),{liveForecastPriorities}=await import('../src/opportunities/priority');const d=setup(),prior=process.env.EDGELAB_OPPORTUNITY_JOURNAL,path=d.dir+'/TEST-ONLY-opportunities.sqlite',j=new OpportunityJournal(path);process.env.EDGELAB_OPPORTUNITY_JOURNAL=path;
  try{const q=d.quotes.find(q=>q.prop==='points')!,body={at:d.at,opportunityId:opportunityId(q),familyId:familyId(q),quote:q,quoteHash:hash(q),forecastId:null,forecastHash:null,metrics:null,gates:[],authorityError:'NO_CURRENT_FORECAST',classification:'DATA_HOLD' as const,sourceKind:'LIVE_STAGE' as const};j.append([{...body,id:hash(body)}]);assert.equal(liveForecastPriorities(d.store,d.at).size,1);assert.equal(d.forecaster.cycle(d.store,10000,1).inserted,1);const first=JSON.parse(String(d.j.db.prepare('SELECT body FROM engineering_predictions ORDER BY rowid LIMIT 1').get()!.body));assert.equal(first.prop,'points');assert.equal(d.forecaster.cycle(d.store,10000,1).inserted,1);const second=JSON.parse(String(d.j.db.prepare('SELECT body FROM engineering_predictions ORDER BY rowid DESC LIMIT 1').get()!.body));assert.notEqual(second.prop,'points');assert.equal(liveForecastPriorities(d.store,new Date(Date.parse(d.at)+181000).toISOString()).size,0);

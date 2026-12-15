@@ -25,7 +25,7 @@ import { fenceTrialJournal } from './fence';
 export interface TrialServicePlan{protocol:TrialProtocol;modelPath:string;hybridPath:string;sourcePath:string;journalPath:string;protectionPath:string;protectionHash:string;operationalRepair?:{release:string;codeHash:string};}
 /** Drain cached backlog in bounded bursts; give source/acquisition owners a
  * quiet retry interval and return to the normal idle cadence when caught up. */
-export function trialCycleDelay(result:any){return result?.state==='YIELDED_TO_SOURCE_OR_MARKETS'?5000:result?.state==='YIELDED'&&result.examined>0?1000:15000;}
+export function trialCycleDelay(result:any){return result?.state==='YIELDED_TO_SOURCE_OR_MARKETS'?5000:result?.state==='YIELDED'&&(result.examined>0||result.fairTraversalPending===true)?1000:15000;}
 /** Contention is a wait, never a reason to overwrite another owner's lease. */
 export async function awaitTrialOwner(owner:()=>void,stopped:()=>boolean,wait=()=>new Promise<void>(r=>setTimeout(r,5000))){
  while(!stopped()){try{owner();return true;}catch(e){if((e as Error).message!=='M1_TRIAL_ALREADY_OWNED')throw e;await wait();}}
