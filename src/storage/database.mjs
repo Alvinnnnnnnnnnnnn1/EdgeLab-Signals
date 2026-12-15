@@ -18,7 +18,7 @@ const tables = new Set([
   'engineering_predictions', 'engineering_holds', 'engineering_checks',
   'engineering_grades', 'm1_trial_ready', 'm1_trial_reviews'
 ]);
-const sharedObjects = new Set(['projection', 'historyDiagnostic', 'mappingProof', 'forecast', 'inputs', 'context', 'raw', 'sourceEvidence', 'control', 'sameInputControl', 'originalControl', 'frozenProduction']);
+const sharedObjects = new Set(['intelligence', 'projection', 'historyDiagnostic', 'mappingProof', 'forecast', 'inputs', 'context', 'raw', 'sourceEvidence', 'control', 'sameInputControl', 'originalControl', 'frozenProduction']);
 // Exact existing index expressions: all remain inline, never a shared subtree.
 const indexedPaths = new Set(['$.quote.expiresAt', '$.event.startsAt', '$.cohortId']);
 function state(db) {
