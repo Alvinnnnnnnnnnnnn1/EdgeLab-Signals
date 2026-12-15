@@ -1,5 +1,13 @@
 import type {ExperimentalForecast} from './forecasts';
-import {quoteFresh,type Quote} from '../core/domain';
+import {hash,quoteFresh,type Quote} from '../core/domain';
+export const forecastSetSignature=(forecasts:readonly Pick<ExperimentalForecast,'id'>[])=>hash(forecasts.map(f=>f.id).sort());
+/** Missing history is a hold, not work which a retry can invent. */
+export function materialRefreshTargets(routing:{decisions?:{route?:string;reason?:string;eventId?:string;playerId?:string;prop?:string}[]}|null){return new Set((routing?.decisions??[]).filter(d=>d.route==='m1-hold'&&d.reason==='M1_MATERIAL_CONTEXT_CHANGED_REFRESH_REQUIRED').map(d=>[d.eventId,d.playerId,d.prop].join('|')));}
+export function retainedRefreshStatus(prior:{sourceHash:string;forecastSignature:string;until:string}|undefined,sourceHash:string,forecasts:readonly Pick<ExperimentalForecast,'id'>[],at:string){
+ if(!prior||prior.sourceHash!==sourceHash)return'REEVALUATE';
+ if(!Number.isFinite(Date.parse(prior.until))||Date.parse(at)>=Date.parse(prior.until)-5000)return'EXPIRED';
+ return prior.forecastSignature===forecastSetSignature(forecasts)?'UNCHANGED_WAIT':'REEVALUATE';
+}
 export class ForecastRefreshHandoff extends Error {constructor(){super('M1_MATERIAL_CONTEXT_REFRESH_HANDOFF');}}
 /** Give the existing raw M1 worker a bounded turn BEFORE buying prices. This
  * never waits for injury/role qualification, fabricates a forecast or moves a
