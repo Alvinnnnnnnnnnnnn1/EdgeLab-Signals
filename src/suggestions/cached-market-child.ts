@@ -19,11 +19,13 @@ try{
  s.setTaskDeadline(new Date(Date.now()+(mode==='incumbent'?30000:8000)).toISOString());setMarketJournalOwner(()=>s.fence.assert());
  if(!protectedMarketWork(s,new Date().toISOString())){
   if(v16Path()&&policyPath){const j=new V16Journal(v16Path()!);try{j.set('planner',v16Schedule(s,readRecurringPolicy(policyPath,new Date().toISOString()),new Date().toISOString()));}finally{j.close();}}
+  // A pending legacy template must not starve the registered successor study.
+  // This same network-disabled child reserves at most250ms before either path.
+  if(v16Path()&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
   const target=mode==='incumbent'?nextIncumbentPreparation(s,new Date().toISOString()):null;
   if(target){s.set('incumbent:preparation-cursor',Number(s.get('incumbent:preparation-cursor')??0)+1);prepareIncumbentTemplate(s,target,new Date().toISOString(),()=>new Date().toISOString());}else{
   refreshOpportunityResearch(s,{name:'recurring-market-worker',token},undefined,1,250);
   if(!protectedMarketWork(s,new Date().toISOString()))v16Cycle(s,{name:'recurring-market-worker',token},undefined,{limit:1,budgetMs:500});
-  if(v16Path()&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
   }
  }
 }finally{setMarketJournalOwner(()=>{throw Error('CACHED_MARKET_CHILD_CLOSED');});closeOpportunityJournal();closeV16();s.fence.restore();s.close();}
