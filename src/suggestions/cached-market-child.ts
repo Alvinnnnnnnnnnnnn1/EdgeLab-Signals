@@ -1,3 +1,4 @@
+import{runModelShadow}from'../strategy/shadow';
 import{nextIncumbentPreparation,prepareIncumbentTemplate}from'./incumbent-preparation';
 import {V16Journal,v16Path} from '../v16/journal';
 import {v16Schedule} from '../v16/planner';
@@ -22,6 +23,7 @@ try{
   if(target){s.set('incumbent:preparation-cursor',Number(s.get('incumbent:preparation-cursor')??0)+1);prepareIncumbentTemplate(s,target,new Date().toISOString(),()=>new Date().toISOString());}else{
   refreshOpportunityResearch(s,{name:'recurring-market-worker',token},undefined,1,250);
   if(!protectedMarketWork(s,new Date().toISOString()))v16Cycle(s,{name:'recurring-market-worker',token},undefined,{limit:1,budgetMs:500});
+  if(v16Path()&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
   }
  }
 }finally{setMarketJournalOwner(()=>{throw Error('CACHED_MARKET_CHILD_CLOSED');});closeOpportunityJournal();closeV16();s.fence.restore();s.close();}

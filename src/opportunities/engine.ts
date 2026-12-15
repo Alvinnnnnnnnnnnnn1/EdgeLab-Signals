@@ -1,3 +1,5 @@
+import{economicSelection}from'../strategy/unified';
+import{recommendationMode}from'../injury-paper/experiment';
 import{MIN_CORE_ODDS}from'../strategy/policy';
 import{modeAllows}from'../injury-paper/experiment';
 import{alternatePolicyEnabled,alternateNumerics,qualificationRank}from'../alternate-policy/policy';
@@ -18,8 +20,8 @@ export const familyId=(q:Quote)=>hash([q.event.id,q.playerId,q.prop]);
 /** Identity excludes snapshots, forecast revisions and price changes. Both
  * sides and every authentic line remain distinct. Conflicting same-clock
  * prices are held; a later retrieval never extends an original price clock. */
-export function canonicalQuotes(input:Quote[]){
- const groups=new Map<string,Quote[]>();for(const q of input){const k=opportunityId(q);groups.set(k,[...(groups.get(k)??[]),q]);}
+export function canonicalQuotes(input:Quote[],unified=false){
+ const groups=new Map<string,Quote[]>();for(const q of input){const k=unified?hash([economicSelection(q),q.decimalOdds,q.quotedAt]):opportunityId(q);groups.set(k,[...(groups.get(k)??[]),q]);}
  const quotes:Quote[]=[],conflicts:Quote[]=[],duplicates:{opportunityId:string;retained:string;observations:string[]}[]=[];
  for(const[k,rows]of groups){const sorted=rows.slice().sort((a,b)=>ms(b.quotedAt)-ms(a.quotedAt)||ms(b.retrievedAt)-ms(a.retrievedAt)||hash(a).localeCompare(hash(b))),latest=sorted[0],same=sorted.filter(q=>q.quotedAt===latest.quotedAt);
   if(new Set(same.map(q=>q.decimalOdds)).size>1){conflicts.push(...same);continue;}quotes.push(latest);if(rows.length>1)duplicates.push({opportunityId:k,retained:hash(latest),observations:rows.map(hash)});
@@ -39,7 +41,7 @@ export interface OpportunityEvaluation {alternateQualification?:ReturnType<typeo
 /** Diagnosis never supplies authority: the unchanged assessSuggestion and
  * currentPlayerEvidence remain the final eligibility functions. */
 export function evaluateOpportunities(s:Store,c:Config,raw:Quote[],terms:Terms[],at:string,provided?:ExperimentalForecast[],verifiedBooks=false,allowOneSidedAlternates=false){
- const canonical=canonicalQuotes(raw),forecasts=provided??marketForecasts(s,at,[...new Set(raw.map(q=>q.event.id))]),rows:OpportunityEvaluation[]=[],eligible:QualifiedSuggestion[]=[],proofs=new Map<string,string|null>(),checkEvidence=playerEvidenceChecks(s);
+ const canonical=canonicalQuotes(raw,recommendationMode(s)==='UNIFIED_PAPER'),forecasts=provided??marketForecasts(s,at,[...new Set(raw.map(q=>q.event.id))]),rows:OpportunityEvaluation[]=[],eligible:QualifiedSuggestion[]=[],proofs=new Map<string,string|null>(),checkEvidence=playerEvidenceChecks(s);
  // Index exact identities once; preserve array order and ambiguous matches.
  const forecastIndex=new Map<string,ExperimentalForecast[]>(),pairIndex=new Map<string,Quote[]>();
  const forecastKey=(event:Quote['event'],playerId:string,prop:string)=>hash([event,playerId,prop]);
@@ -50,7 +52,7 @@ export function evaluateOpportunities(s:Store,c:Config,raw:Quote[],terms:Terms[]
   const gates:Gate[]=[],add=(code:string,pass:boolean|null,observed:unknown,required:unknown,category:Category='DATA_IDENTITY_FRESHNESS')=>gates.push({code,category,pass,observed,required}),matches=forecastIndex.get(forecastKey(q.event,q.playerId,q.prop))??[],f=matches.length===1?matches[0]:null,pairs=(pairIndex.get(pairKey(q))??[]).filter(p=>p.side!==q.side),t=terms.filter(t=>t.id===q.termsId);let metrics:NumericMetrics|null=null,authorityError:string|null=null;
   let alternateQualification:ReturnType<typeof alternateNumerics>['report']|undefined;const single=verifiedBooks&&allowOneSidedAlternates&&capturedSingleAlternate(s,q)&&pairs.length===0;add('QUOTE_SCHEMA',quoteSchema.safeParse(q).success,hash(q),'valid exact quote');add('CONFLICTING_SAME_CLOCK_PRICE',!canonical.conflicts.includes(q),q.quotedAt,'one unambiguous price');add('CURRENT_FORECAST',!!f,matches.length,1);add(single?'AUTHENTIC_SINGLE_OFFER':'OPPOSITE_SIDE',pairs.length===1||single,pairs.length,single?'official alternate key; no inferred opposite price':1);add('SETTLEMENT_TERMS',t.length===1&&termsSchema.safeParse(t[0]).success,t.length,1);add('ORIGINAL_QUOTE_CLOCK',quoteFresh(q,at,180,120),{quotedAt:q.quotedAt,expiresAt:q.expiresAt},'original180second TTL;120second pretip cutoff');
   for(const[name,source]of Object.entries({PRICE:q.source,EVENT_MAPPING:q.mappingProof?.event?.source,PLAYER_MAPPING:q.mappingProof?.player?.source,TERMS:t[0]?.source})){let pass=false;try{if(source){retained(s,source,at);pass=true;}}catch{}add('RETAINED_'+name,pass,source?.hash??null,'genuine immutable as-of receipt');}
-  if(f){add('FORECAST_IDENTITY',f.teamId===q.teamId&&f.prop===q.prop&&f.policy===SUGGESTION_POLICY&&f.validated===false&&f.inputHash===hash(f.inputs)&&ms(f.at)<=ms(at)&&ms(f.at)<ms(f.event.startsAt)-120000,{id:f.id,at:f.at},'exact immutable pretip forecast');try{if(q.marketKey&&alternatePolicyEnabled(s)){const n=alternateNumerics(s,q,f,at,pairs.length===1?pairs[0]:null);alternateQualification=n.report;metrics=n.metrics;gates.push(...n.report.gates);}else{const n=numericGates(q,f,at);metrics=n.metrics;gates.push(...n.gates);}}catch(e){add('DISTRIBUTION',false,(e as Error).message,'valid full PMF');}
+  if(f){add('FORECAST_IDENTITY',f.teamId===q.teamId&&f.prop===q.prop&&f.policy===SUGGESTION_POLICY&&f.validated===false&&f.inputHash===hash(f.inputs)&&ms(f.at)<=ms(at)&&ms(f.at)<ms(f.event.startsAt)-120000,{id:f.id,at:f.at},'exact immutable pretip forecast');try{if((q.marketKey||recommendationMode(s)==='UNIFIED_PAPER')&&alternatePolicyEnabled(s)){const n=alternateNumerics(s,q,f,at,pairs.length===1?pairs[0]:null);alternateQualification=n.report;metrics=n.metrics;gates.push(...n.report.gates);}else{const n=numericGates(q,f,at);metrics=n.metrics;gates.push(...n.gates);}}catch(e){add('DISTRIBUTION',false,(e as Error).message,'valid full PMF');}
    if(!proofs.has(f.id)){try{checkEvidence(f,at);proofs.set(f.id,null);}catch(e){proofs.set(f.id,(e as Error).message);}}add('CURRENT_CONTEXT_AVAILABILITY',!proofs.get(f.id),proofs.get(f.id)??'verified','current fixture,roster,injury,forecast context');
    if(single&&metrics)add('RAW_IMPLIED_ADVANTAGE',metrics.conditionalWin>1/q.decimalOdds,{model:metrics.conditionalWin,rawImplied:1/q.decimalOdds,noVig:null},'model>actual quoted break-even; no-vig unavailable','ESTIMATED_EV');if(pairs.length===1&&metrics){try{const fair=q.side==='over'?comparableSides(q,pairs[0]).over:comparableSides(pairs[0],q).under;add(alternateQualification?'PAIRED_PRICE_BENCHMARK':'NO_VIG_ADVANTAGE',alternateQualification?true:metrics.conditionalWin>fair,{model:metrics.conditionalWin,market:fair,advantage:metrics.conditionalWin-fair},alternateQualification?'diagnostic benchmark; positive actual-price EV remains required':'model>paired market','ESTIMATED_EV');}catch(e){add('COMPARABLE_MARKET',false,(e as Error).message,'same-line same-terms opposite side');}}
   }

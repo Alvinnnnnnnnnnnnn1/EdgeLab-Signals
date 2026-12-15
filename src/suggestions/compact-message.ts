@@ -3,7 +3,7 @@ import{hash}from'../core/domain';import{type Suggestion}from'./engine';
 const clean=(s:string)=>s.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim();
 const statistic={points:'Points',rebounds:'Rebounds',assists:'Assists',threes:'Three-Pointers'};
 const html=(s:string)=>clean(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-const corePaper=(s:Suggestion)=>s.recommendationExperiment?.mode==='ALT_ONLY_PAPER'&&s.recommendationExperiment.paperOnly===true&&s.alternatePolicy?.paperOnly===true&&s.alternatePolicy.pass===true&&s.alternatePolicy.classification==='CORE_ALT';
+const corePaper=(s:Suggestion)=>['ALT_ONLY_PAPER','UNIFIED_PAPER'].includes(s.recommendationExperiment?.mode??'')&&s.recommendationExperiment?.paperOnly===true&&s.alternatePolicy?.paperOnly===true&&s.alternatePolicy.pass===true&&['CORE_ALT','CORE_UNIFIED'].includes(s.alternatePolicy.classification);
 function paperSignal(s:Suggestion){
  const q=s.quote,p=s.alternatePolicy?.projection,matched=p&&typeof s.forecastId==='string'&&typeof s.forecast?.inputHash==='string'&&typeof p.historyHash==='string'&&p.forecastId===s.forecastId&&p.forecastInputHash===s.forecast.inputHash&&p.historyHash===s.alternatePolicy?.history?.hash;
  let why='Passed the existing CORE price, median-support and positive central/conservative EV checks.';

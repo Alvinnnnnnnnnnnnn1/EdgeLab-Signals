@@ -7,7 +7,7 @@ import type {ExperimentalForecast} from '../../suggestions/forecasts';
 
 export const RELIABILITY_VERSION='research-worker/1.4.5';
 const inputs=['logs','prospective_forecasts','shadow_forecasts','experimental_forecasts','experimental_candidates','research_models','source_receipts','receipts']as const;
-export function evaluationVersion(store:Store){return hash([RELIABILITY_VERSION,...inputs.map(t=>store.db.prepare(`SELECT count(*) AS n,coalesce(max(rowid),0) AS last FROM ${t}`).get())]);}
+export function evaluationVersion(store:Store){return hash([RELIABILITY_VERSION,...inputs.map(t=>store.db.prepare(`SELECT (SELECT count(*) FROM ${t}) AS n,(SELECT coalesce(max(rowid),0) FROM ${t}) AS last`).get())]);}
 export interface AnalyticsResult {version:string;at:string;verified:ReturnType<typeof scoreProspectiveFast>;shadow:ReturnType<typeof scoreProspectiveFast>;experimental:ReturnType<typeof scoreExperimentalForecasts>;mutations:{kind:'meta';key:string;value:unknown}[];grades:{id:string;at:string;classification:string;body:string}[];metrics:EfficientStore['metrics'];}
 /** Sort small identities, then parse one immutable forecast at a time. Sorting
  * or materialising all original JSON bodies exceeds the bounded child's heap. */

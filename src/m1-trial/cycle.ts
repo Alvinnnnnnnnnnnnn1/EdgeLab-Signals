@@ -40,12 +40,15 @@ export function generationFeatures(rows:ReturnType<typeof retainedRows>,at:strin
   // boundary, not the real generation/receipt clock or scheduled rest feature.
   return ((target,prop)=>get(target,prop,new Date(ms(target.event.startsAt)+86400000).toISOString())) as ReturnType<typeof preparedFeatures>;
 }
+export function scheduledPreparationEvents(s:Store,at:string){return new Set(s.db.prepare("SELECT event_id FROM recurring_market_jobs WHERE state IN('queued','deferred','observed','requesting') AND deadline>? AND due_at<=?").all(at,new Date(ms(at)+30*60000).toISOString()).map(r=>String(r.event_id)));}
+export interface TrialCycleResult{state:string;inserted:number;examined?:number;holds?:any[];preparationMs?:number;fairTraversalPending?:boolean;networkRequests:number;}
 export class TrialForecaster {
-  private priorityTurn=true;private priorityCursor='';
+  private priorityTurn=true;private priorityCursor='';private urgentCursors=new Map<string,string>();private urgentFixtureTurn=0;
+  private fairSeen=new Set<string>();private fairEpoch='';private fairPending=true;
   private epoch=''; private rows:ReturnType<typeof retainedRows>=[]; private get:ReturnType<typeof preparedFeatures>|null=null;
   private attempted=new Map<string,string>();private cursor='';private urgentTurn=true;private fixtureHolds=new Map<string,string>();
   constructor(private protocol:TrialProtocol,private model:M1Artifact,private hybrid:any,private journal:EngineeringJournal,private clock=()=>new Date().toISOString()){}
-  cycle(s:Store,budgetMs=2000,maxRecords=4){
+  cycle(s:Store,budgetMs=2000,maxRecords=4):TrialCycleResult{
     const began=performance.now(),at=this.clock();if(!trialWorkReady(s,at))return{state:'YIELDED_TO_SOURCE_OR_MARKETS',inserted:0,networkRequests:0};
     if(budgetMs<100||budgetMs>10000||maxRecords<1||maxRecords>8)throw Error('BOUNDED_TRIAL_BATCH_REQUIRED');
     let inserted=0,examined=0;const holds:any[]=[];
@@ -53,28 +56,33 @@ export class TrialForecaster {
       const epoch=hash(s.db.prepare('SELECT rowid,id FROM logs ORDER BY rowid DESC LIMIT 1').get());
       if(!this.get||epoch!==this.epoch){this.rows=retainedRows(s,at);this.get=generationFeatures(this.rows,at);this.epoch=epoch;this.attempted.clear();}
       const rowRefs=new Map(this.rows.map(r=>[r.log,r.ref]));
-      const models=s.db.prepare('SELECT body FROM research_models ORDER BY at,id').all().map(r=>JSON.parse(String(r.body))),inferenceStart=performance.now(),contexts=new Map<string,ReturnType<typeof trialContext>>();
-      let fixtures=upcomingFixtures(s,at);const imminent=fixtures.filter(f=>ms(f.event.startsAt)-ms(at)<=120*60000);
-      // Give the earliest stage thirty minutes of preparation before T-90,
-      // while every alternate bounded batch still advances the whole slate.
-      if(imminent.length&&this.urgentTurn)fixtures=imminent.slice(0,1);
+      const models=s.db.prepare('SELECT body FROM research_models ORDER BY at,id').all().map(r=>JSON.parse(String(r.body))),contexts=new Map<string,ReturnType<typeof trialContext>>();
+      let fixtures=upcomingFixtures(s,at);const preparing=scheduledPreparationEvents(s,at);
+      const imminent=fixtures.filter(f=>preparing.has(f.event.id)||ms(f.event.startsAt)-ms(at)<=120*60000);
+      // Focused preparation must never overwrite the whole-slate cursor.
+      // Rotate deadline-ordered fixtures; a ready early fixture cannot monopolise catch-up.
+      const urgentScope=fixtures.length>1&&!!imminent.length&&this.urgentTurn,urgentId=urgentScope?imminent[this.urgentFixtureTurn++%imminent.length].event.id:'';
       this.urgentTurn=!this.urgentTurn;
       // A fixture-level source failure blocks every target in that fixture.
       // Check once and retain one hold per unchanged evidence fingerprint;
       // repeated idle ticks must not manufacture millions of identical holds.
       fixtures=fixtures.filter(fixture=>{try{fixtureProof(s,fixture.event,fixture.source,this.clock());this.fixtureHolds.delete(fixture.event.id);return true;}catch(e){const reason=(e as Error).message,stamp=hash([fixture.event,fixture.source,reason]),target={eventId:fixture.event.id,scope:'ENTIRE_FIXTURE',sourceHash:fixture.source.hash};holds.push({...target,reason});if(this.fixtureHolds.get(fixture.event.id)!==stamp){this.journal.hold(target,reason);this.fixtureHolds.set(fixture.event.id,stamp);}return false;}});
       const allTargets=fixtures.flatMap(fixture=>s.db.prepare("SELECT value FROM meta WHERE key LIKE 'live:roster:%' AND json_extract(value,'$.teamId') IN (?,?) ORDER BY key").all(fixture.event.homeId,fixture.event.awayId).flatMap(r=>{const player=JSON.parse(String(r.value));return props.map(prop=>({fixture,player,prop,key:hash([fixture.event,player.playerId,prop])}));}));
-      const requests=liveForecastPriorities(s,at),priced=allTargets.filter(t=>requests.has(t.key)),usePriority=this.priorityTurn&&priced.length>0;this.priorityTurn=!this.priorityTurn;const targets=usePriority?priced:allTargets,activeCursor=usePriority?this.priorityCursor:this.cursor;
+      const fairEpoch=hash([this.epoch,allTargets.map(t=>t.key)]);if(fairEpoch!==this.fairEpoch){this.fairEpoch=fairEpoch;this.fairSeen.clear();this.fairPending=true;}
+      const requests=liveForecastPriorities(s,at),priced=allTargets.filter(t=>requests.has(t.key)),usePriority=this.priorityTurn&&priced.length>0;this.priorityTurn=!this.priorityTurn;const targets=usePriority?priced:urgentScope?allTargets.filter(t=>t.fixture.event.id===urgentId):allTargets,partial=usePriority||urgentScope,activeCursor=usePriority?this.priorityCursor:urgentScope?this.urgentCursors.get(urgentId)??'':this.cursor;
+      for(const id of this.urgentCursors.keys())if(!fixtures.some(f=>f.event.id===id))this.urgentCursors.delete(id);
+      const finish=(state:'YIELDED'|'COMPLETE')=>{const complete=!partial&&this.fairSeen.size>=allTargets.length;if(complete){this.fairSeen.clear();this.fairPending=false;}return{state:complete?'COMPLETE':state==='COMPLETE'&&partial?'YIELDED':state,inserted,examined,holds,fairTraversalPending:this.fairPending,preparationMs:inferenceStart-began,networkRequests:0};};
       const priorIndex=targets.findIndex(t=>t.key===activeCursor),startIndex=priorIndex<0?0:(priorIndex+1)%targets.length;
-      const checkedFixtures=new Set<string>();
+      // Preparation cannot consume the entire target-processing allowance.
+      const inferenceStart=performance.now(),checkedFixtures=new Set<string>();
       for(let offset=0;offset<targets.length;offset++){
           const {fixture,player,prop,key}=targets[(startIndex+offset)%targets.length],now=this.clock();
-          if(performance.now()-inferenceStart>=budgetMs||examined>=maxRecords)return{state:'YIELDED',inserted,examined,holds,preparationMs:inferenceStart-began,networkRequests:0};
-          if(usePriority)this.priorityCursor=key;else this.cursor=key;
+          if(performance.now()-inferenceStart>=budgetMs||examined>=maxRecords)return finish('YIELDED');
+          if(usePriority)this.priorityCursor=key;else if(urgentScope)this.urgentCursors.set(urgentId,key);else{this.cursor=key;this.fairSeen.add(key);}
           try{
             if(!checkedFixtures.has(fixture.event.id)){fixtureProof(s,fixture.event,fixture.source,now);checkedFixtures.add(fixture.event.id);}
             const contextKey=hash([fixture.event,player.playerId]);let context=contexts.get(contextKey);if(!context){rosterProof(s,player,now);context=trialContext(s,fixture.event,player.playerId,player.teamId,now);contexts.set(contextKey,context);}const stamp=context.hash;
-            if(this.attempted.get(key)===stamp)continue;this.attempted.set(key,stamp);
+            if(this.attempted.get(key)===stamp)continue;this.attempted.set(key,stamp);this.fairPending=true;if(partial)this.fairSeen.delete(key);
             // Restart catch-up must not recompute unchanged immutable wrappers.
             // Current source semantics (including history) must match exactly.
             if(prop!=='threes'){
@@ -101,9 +109,9 @@ export class TrialForecaster {
             const minutesSD=Math.sqrt(m1.minutesPMF.reduce((sum,w,m)=>sum+w*(m-m1.minutesMean)**2,0));
             const forecast:ExperimentalForecast={id:hash([this.protocol.id,prediction.id,'production']),at:prediction.registeredAt,event:fixture.event,playerId:player.playerId,player:player.player,teamId:player.teamId,prop,policy:SUGGESTION_POLICY,model:'M1 partially pooled minutes x production (owner experimental trial)',modelVersion:this.model.algorithm,routingVersion:TRIAL_VERSION,artifactHash:hash(artifact),distribution:m1.pmf,baseline:simple.pmf,challenger:calibrateCDF(selected.pmf,a.calibration),stress:[Math.max(1,m1.minutesMean-minutesSD),Math.min(75,m1.minutesMean+minutesSD)].map(minuteCenter=>predictM1(f,this.model,{minuteCenter})!.pmf),n:f.history.length,currentSeasonGames:f.history.filter(r=>r.log.event.season===fixture.event.season).length,lastGameAt:f.history.at(-1)!.log.event.startsAt,expectedMinutes:m1.minutesMean,minutesSD,teamChanged:f.recentTeamChanged,participationProbability:null,conditionalOnParticipating:true,validated:false,inputs,inputHash:hash(inputs)};
             ready(this.journal,this.protocol,prediction,forecast);
-          }catch(e){const reason=(e as Error).message;if(/BUSY|locked|BACKDATED|REGISTRATION_CROSSED/.test(reason))this.attempted.delete(key);holds.push({eventId:fixture.event.id,playerId:player.playerId,prop,reason});this.journal.hold({eventId:fixture.event.id,playerId:player.playerId,prop},reason,reason==='Fresh exact active roster proof required'?{kind:'roster-proof/1',event:fixture.event,player}:undefined);}
+          }catch(e){const reason=(e as Error).message;if(/BUSY|locked|BACKDATED|REGISTRATION_CROSSED/.test(reason)){this.attempted.delete(key);this.fairSeen.delete(key);}holds.push({eventId:fixture.event.id,playerId:player.playerId,prop,reason});this.journal.hold({eventId:fixture.event.id,playerId:player.playerId,prop},reason,reason==='Fresh exact active roster proof required'?{kind:'roster-proof/1',event:fixture.event,player}:undefined);}
       }
-      return{state:'COMPLETE',inserted,examined,holds,networkRequests:0};
+      return finish('COMPLETE');
     }finally{s.db.exec('ROLLBACK');}
   }
 }

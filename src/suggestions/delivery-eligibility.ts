@@ -23,6 +23,6 @@ export function confirmedDelivery(e:DeliveryEvidence|undefined){return e?.state=
  * production recommendation class. Explicit WATCH/HOLD/research classes never
  * become CORE just because a batch was accepted. */
 export function coreSelection(s:{alternatePolicy?:{classification?:string};simulated?:boolean;quote:{source:{simulated:boolean}}}){
-  return !s.simulated&&!s.quote.source.simulated&&(!s.alternatePolicy||['CORE','CORE_ALT'].includes(s.alternatePolicy.classification??''));
+  return !s.simulated&&!s.quote.source.simulated&&(!s.alternatePolicy||['CORE','CORE_ALT','CORE_UNIFIED'].includes(s.alternatePolicy.classification??''));
 }
 export function betLogEligible(s:Parameters<typeof coreSelection>[0],e:DeliveryEvidence|undefined){return coreSelection(s)&&confirmedDelivery(e);}

@@ -8,11 +8,14 @@ export function cachedTrialReviewCurrent(s:Store,j:EngineeringJournal,m:TrialMar
  [s.db,`SELECT 1 FROM logs WHERE event_id IN (${marks}) AND observed_at>? LIMIT 1`,[...ids,after]],
  [j.db,`SELECT 1 FROM engineering_grades g JOIN engineering_predictions p ON p.id=g.prediction_id WHERE p.event_id IN (${marks}) AND g.at>? LIMIT 1`,[...ids,after]],
  [j.db,`SELECT 1 FROM engineering_checks g JOIN engineering_predictions p ON p.id=g.prediction_id WHERE p.event_id IN (${marks}) AND g.at>? LIMIT 1`,[...ids,after]],
- [s.db,`SELECT 1 FROM experimental_suggestions WHERE json_extract(body,'$.quote.event.id') IN (${marks}) AND at>? LIMIT 1`,[...ids,after]],
- [s.db,`SELECT 1 FROM experimental_candidates WHERE json_extract(body,'$.quote.event.id') IN (${marks}) AND at>? LIMIT 1`,[...ids,after]],
+ [s.db,`SELECT 1 FROM experimental_suggestions WHERE CASE WHEN at>? THEN json_extract(body,'$.quote.event.id') IN (${marks}) ELSE 0 END LIMIT 1`,[after,...ids]],
+ [s.db,`SELECT 1 FROM experimental_candidates WHERE CASE WHEN at>? THEN json_extract(body,'$.quote.event.id') IN (${marks}) ELSE 0 END LIMIT 1`,[after,...ids]],
  [s.db,`SELECT 1 FROM experimental_grades g JOIN experimental_suggestions p ON p.id=g.signal_id WHERE json_extract(p.body,'$.quote.event.id') IN (${marks}) AND g.at>? LIMIT 1`,[...ids,after]],
  [s.db,"SELECT 1 FROM quota WHERE provider='odds' AND at>? LIMIT 1",[after]],
  [s.db,"SELECT 1 FROM confirmed_placement_receipts WHERE at>? LIMIT 1",[after]]];
+ // Any changed input invalidates the cache. Check cheap indexed clocks
+ // before parsing historical JSON payloads; the boolean result is identical.
+ queries.sort((a,b)=>Number(!/FROM quota |FROM confirmed_placement_receipts /.test(a[1]))-Number(!/FROM quota |FROM confirmed_placement_receipts /.test(b[1]))||Number(/JOIN/.test(a[1]))-Number(/JOIN/.test(b[1])));
  for(const[db,sql,args]of queries)if(db.prepare(sql).get(...args as any[]))return false;return{at:after,id:String(latest.id)};
 }
 export function reviewMayRun(s:Store,result:any,at:string){if(result?.state!=='COMPLETE')return false;return!s.db.prepare("SELECT id FROM recurring_market_jobs WHERE state IN ('queued','deferred','observed','requesting') AND deadline>? AND due_at<=? LIMIT 1").get(at,new Date(Date.parse(at)+30*60000).toISOString());}

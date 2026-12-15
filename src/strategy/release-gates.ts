@@ -1,0 +1,16 @@
+import{hash,ms}from'../core/domain';import{rng}from'../research/distributions';
+export interface PairedScore{targetId:string;eventId:string;startsAt:string;issuedAt:string;settledAt:string;candidateCRPS:number;controlCRPS:number;candidateBrier:number;controlBrier:number;candidateLogLoss:number;controlLogLoss:number;}
+/** Predeclared, conservative gate. A passing diagnostic never activates a
+ * model: an explicit reviewed deployment and all source/ownership gates remain
+ * necessary. Correlated thresholds cannot multiply the player-game sample. */
+export function candidateReleaseGate(rows:readonly PairedScore[],protocol:{id:string;registeredAt:string;trainedThrough:string|null;prespecified?:true;prospective:boolean},independentCalibration:boolean){
+ const blocks:string[]=[],unique=new Map<string,PairedScore>();
+ if(!protocol.prospective||!Number.isFinite(ms(protocol.registeredAt))||(protocol.trainedThrough===null?protocol.prespecified!==true:!Number.isFinite(ms(protocol.trainedThrough))||ms(protocol.trainedThrough)>=ms(protocol.registeredAt)))blocks.push('REGISTERED_UNTOUCHED_PROSPECTIVE_PROTOCOL_REQUIRED');
+ for(const r of rows){if(![r.startsAt,r.issuedAt,r.settledAt].every(t=>Number.isFinite(ms(t)))||ms(r.issuedAt)<ms(protocol.registeredAt)||ms(r.issuedAt)>=ms(r.startsAt)||ms(r.settledAt)<=ms(r.startsAt)||![r.candidateCRPS,r.controlCRPS,r.candidateBrier,r.controlBrier,r.candidateLogLoss,r.controlLogLoss].every(v=>Number.isFinite(v)&&v>=0)){blocks.push('INVALID_OR_NONPROSPECTIVE_SCORE');continue;}if(unique.has(r.targetId)&&hash(unique.get(r.targetId))!==hash(r))blocks.push('AMBIGUOUS_TARGET_REVISION_REQUIRES_REVIEW');else unique.set(r.targetId,r);}
+ const rs=[...unique.values()],groups=new Map<string,PairedScore[]>();for(const r of rs)groups.set(r.eventId,[...(groups.get(r.eventId)??[]),r]);
+ if(rs.length<200)blocks.push('FEWER_THAN_200_PLAYER_GAMES');if(groups.size<10)blocks.push('FEWER_THAN_10_FIXTURE_CLUSTERS');if(new Set(rs.map(r=>r.startsAt.slice(0,10))).size<5)blocks.push('FEWER_THAN_FIVE_DATES');if(!independentCalibration)blocks.push('INDEPENDENT_CALIBRATION_REQUIRED');
+ const mean=(f:(r:PairedScore)=>number)=>rs.length?rs.reduce((n,r)=>n+f(r),0)/rs.length:null,groupsArray=[...groups.values()],samples:number[]=[],random=rng(20261215);
+ if(groupsArray.length>=10)for(let i=0;i<1000;i++){let sum=0,n=0;for(let k=0;k<groupsArray.length;k++){const g=groupsArray[Math.floor(random()*groupsArray.length)];n+=g.length;sum+=g.reduce((s,r)=>s+r.candidateCRPS-r.controlCRPS,0);}samples.push(sum/n);}samples.sort((a,b)=>a-b);const interval95=samples.length?[samples[25],samples[974]]:null;
+ if(!interval95||interval95[1]>=0)blocks.push('NO_INDEPENDENT_CLUSTERED_CRPS_IMPROVEMENT');const brierDifference=mean(r=>r.candidateBrier-r.controlBrier),logLossDifference=mean(r=>r.candidateLogLoss-r.controlLogLoss);if(brierDifference===null||brierDifference>0||logLossDifference===null||logLossDifference>0)blocks.push('CALIBRATION_OR_LOG_LOSS_REGRESSION');
+ return{pass:!blocks.length,blocks:[...new Set(blocks)],playerGames:rs.length,fixtures:groups.size,pairedCRPSDifference:mean(r=>r.candidateCRPS-r.controlCRPS),clusteredCRPSInterval95:interval95,brierDifference,logLossDifference,protocolId:protocol.id,automaticPromotion:false,profitabilityCertified:false};
+}

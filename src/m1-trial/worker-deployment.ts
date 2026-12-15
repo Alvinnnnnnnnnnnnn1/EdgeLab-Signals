@@ -1,6 +1,12 @@
 import {realpathSync,statSync} from 'node:fs';
 import type {DatabaseSync} from 'node:sqlite';
 import type {EfficientStore} from '../research/reliability/store';
+/** Deadline-sensitive cached forecasting must not inherit macOS background I/O
+ * throttling. This changes service scheduling only, never source/model clocks. */
+export const m1LaunchPolicy=Object.freeze({ProcessType:'Standard',LowPriorityIO:false} as const);
+export function assertM1LaunchPolicy(policy:{ProcessType?:unknown;LowPriorityIO?:unknown}){
+ if(policy.ProcessType!==m1LaunchPolicy.ProcessType||policy.LowPriorityIO!==m1LaunchPolicy.LowPriorityIO)throw Error('M1_BACKGROUND_THROTTLING_FORBIDDEN');
+}
 /** Worker-only admission. This never stops/replaces a source or market owner.
  * The source is physically read-only; runtime trialIdle still yields every
  * forecasting/grading cycle to source/acquisition work. Changed snapshots are
