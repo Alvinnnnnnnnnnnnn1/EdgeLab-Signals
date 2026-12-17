@@ -26,7 +26,7 @@ export class OpportunityJournal {
 }
 let active:OpportunityJournal|null=null;
 const forecastCache=new Map<string,ExperimentalForecast|null>();
-export function opportunityPath(){return process.env.EDGELAB_OPPORTUNITY_JOURNAL??null;}
+export function opportunityPath(){return process.env.EDGELAB_RESEARCH_JOURNAL??process.env.EDGELAB_OPPORTUNITY_JOURNAL??null;}
 function journal(){const p=opportunityPath();if(!p)return null;if(!active)active=new OpportunityJournal(p);if(active.path!==p)throw Error('OPPORTUNITY_JOURNAL_PIN_CHANGED');return active;}
 function assertOwner(s:Store,owner:OpportunityOwner,clock:()=>string){if(!s.leaseValid(owner.name,owner.token,clock()))throw Error('OPPORTUNITY_SOURCE_OWNERSHIP_LOST');}
 let compactJournal:ResearchJournal|null=null;
@@ -34,7 +34,7 @@ function compactSink(){const p=opportunityPath();if(!p)return null;if(!compactJo
 /** Full standalone WATCH observations are retired. Quote clocks/probabilities/
  * failure codes are retained once in the bounded internal research sink. */
 export function persistOpportunityObservations(_s:Store,_quotes:Quote[],_at:string,_owner:OpportunityOwner|undefined,_clock:()=>string){}
-export function persistOpportunityRows(s:Store,rows:OpportunityEvaluation[],owner:OpportunityOwner|undefined,clock:()=>string){if(!opportunityPath()||!owner)return;assertOwner(s,owner,clock);try{const j=compactSink()!;for(const row of rows){assertOwner(s,owner,clock);const q=row.quote,id=hash([q.source.hash,q.event.id,q.playerId,q.prop,q.line,q.side,q.bookmaker,q.decimalOdds,q.marketKey,row.forecastId,row.classification,row.gates.filter(g=>g.pass!==true).map(g=>g.code),row.issuedId??null]);j.append(compactResearch('evaluations',{id,rowid:0,body:JSON.stringify({...row,id})}));}}catch(e){assertOwner(s,owner,clock);s.set('research:deferred',{at:clock(),reason:(e as Error).message,coreUnaffected:true});}assertOwner(s,owner,clock);}
+export function persistOpportunityRows(s:Store,rows:OpportunityEvaluation[],owner:OpportunityOwner|undefined,clock:()=>string){if(!opportunityPath()||!owner)return;assertOwner(s,owner,clock);try{const j=compactSink()!;for(const row of rows){assertOwner(s,owner,clock);const strategy=s.get<any>('strategy:active'),q=row.quote,id=hash([strategy?.cohortId??null,q.source.hash,q.event.id,q.playerId,q.prop,q.line,q.side,q.bookmaker,q.decimalOdds,q.marketKey,row.forecastId,row.classification,row.gates.filter(g=>g.pass!==true).map(g=>g.code),row.issuedId??null]);j.append(compactResearch('evaluations',{id,rowid:0,body:JSON.stringify({...row,id,cohortId:strategy?.cohortId??null})}));}}catch(e){assertOwner(s,owner,clock);s.set('research:deferred',{at:clock(),reason:(e as Error).message,coreUnaffected:true});}assertOwner(s,owner,clock);}
 export function persistNormalizationExclusions(s:Store,sourceHash:string,exclusions:{identity:string;reason:string}[],owner:OpportunityOwner,clock:()=>string){if(!opportunityPath())return;assertOwner(s,owner,clock);try{const j=compactSink()!;for(const x of exclusions){assertOwner(s,owner,clock);const at=clock();j.append(compactResearch('normalization_exclusions',{id:hash([sourceHash,x]),rowid:0,at,body:JSON.stringify({...x,sourceHash,at})}));}}catch(e){assertOwner(s,owner,clock);s.set('research:deferred',{at:clock(),reason:(e as Error).message,coreUnaffected:true});}}
 export function resolveArchivedForecast(s:Store,c:any):ExperimentalForecast|null{
  if(!c.forecastId)return null;if(forecastCache.has(c.forecastId))return forecastCache.get(c.forecastId)!;let f:ExperimentalForecast|null=null;
