@@ -75,7 +75,7 @@ export function rankAndIssue(store:Store,config:Config,quotes:Quote[],terms:Term
   ensureSuggestionFamilies(store);
   persistOpportunityObservations(store,quotes,at,owner,clock);
   const plan=evaluateOpportunities(store,config,quotes,terms,at);
-  archivePricedCandidates(store,plan.canonical.quotes,at,plan.forecasts);
+  /* Candidate probabilities/reasons now use bounded compact research records. */
   persistOpportunityRows(store,plan.rows,owner,clock);
   const issued=issueQualifiedSuggestions(store,config,plan.eligible,at,clock);
   for(const row of plan.rows){const match=issued.ids.map(id=>store.db.prepare('SELECT body FROM experimental_suggestions WHERE id=?').get(id)).find(r=>r&&hash(JSON.parse(String(r.body)).quote)===row.quoteHash);if(match)row.issuedId=JSON.parse(String(match.body)).id;else if(row.classification==='QUALIFIED'){const exposure=issued.exposureSuppressed.find(x=>x.family===row.familyId),reason=exposure?.reason??(!quoteFresh(row.quote,clock(),180,120)?'ORIGINAL_QUOTE_EXPIRED_DURING_EVALUATION':notificationWindow(clock(),row.quote.expiresAt).state!=='ready'?'DELIVERY_WINDOW_NOT_READY':'NOT_ISSUED_BY_UNCHANGED_FAMILY_OR_EXPOSURE_POLICY');row.classification='SUPPRESSED';row.gates.push({code:'ISSUANCE_DISPOSITION',category:'DUPLICATE_CORRELATION_EXPOSURE',pass:false,observed:reason,required:'actual source recommendation transaction'});}}

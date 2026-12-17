@@ -1,3 +1,4 @@
+import{researchRetirementVerified}from'../storage/retirement-proof';
 import {readFileSync,statSync} from 'node:fs';
 import {resolve,relative,isAbsolute} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -27,7 +28,8 @@ export function deploymentRecoveryVerified(review:any,at:string,root=process.cwd
  try{
   const bound=(ref:{path:string;sha256:string})=>{const path=resolve(root,ref.path),rel=relative(resolve(root),path),st=statSync(path);if(!rel.startsWith('.local/')||isAbsolute(rel)||rel.startsWith('..')||st.uid!==process.getuid?.()||st.mode&0o022||st.size>4*1024**2)throw Error('PRIVATE_RECOVERY_REFERENCE_REQUIRED');const raw=readFileSync(path);if(digest(raw)!==ref.sha256)throw Error('RECOVERY_REFERENCE_DRIFT');return JSON.parse(raw.toString());};
   const p=bound(review.noCopyRecovery),age=Date.parse(at)-Date.parse(p.at);
-  if(p.version!=='owner-authorised-additive-no-copy/1'||!Number.isFinite(age)||age<0||age>600000||p.commit!==review.commit||p.codeHash!==review.codeHash||p.operation!=='ADDITIVE_FORMAT_ONLY'||p.historicalMigration!==false||p.databaseReplacement!==false||p.newBackup!==false||p.mediaLossRecoveryClaimed!==false||p.rollback!=='DISABLE_WRITES_KEEP_COMPATIBLE_READERS')return false;
+  if(p.version!=='owner-authorised-additive-no-copy/1'||!Number.isFinite(age)||age<0||age>600000||p.commit!==review.commit||p.codeHash!==review.codeHash||!(['ADDITIVE_FORMAT_ONLY','VERIFIED_NON_ISSUING_WATCH_RETIREMENT'].includes(p.operation))||(p.operation==='ADDITIVE_FORMAT_ONLY'?p.historicalMigration!==false:p.historicalMigration!==true||!p.retirement)||p.databaseReplacement!==false||p.newBackup!==false||p.mediaLossRecoveryClaimed!==false||p.rollback!=='DISABLE_WRITES_KEEP_COMPATIBLE_READERS')return false;
+  if(p.operation==='VERIFIED_NON_ISSUING_WATCH_RETIREMENT'&&!researchRetirementVerified(root,bound(p.retirement)))return false;
   const owner=bound(p.owner);if(owner.version!=='explicit-owner-no-full-copy/1'||owner.fullDatabaseCopiesAuthorised!==false||owner.additiveStorageRecoveryAuthorised!==true)return false;
   if(p.capacity.requiredBytes!==startupCapacityBytes()||p.capacity.freeBytes<p.capacity.requiredBytes||p.capacity.baselineFiles!==4)return false;
   const all=bound(p.integrity),required=['.local/signals.sqlite','.local/high-volume-20261128/opportunities.sqlite','.local/v16-20261129/performance.sqlite','.local/trial-20261124/production-v4/engineering-shadow.sqlite'];

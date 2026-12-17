@@ -218,3 +218,26 @@ export function storageMetrics(db) {
   if (!s.schema) return { version: 1, compactWrites: false, days: [] };
   return { version: 2, compactWrites: enabled(s), days: s.prepare('SELECT * FROM edgelab_storage_daily ORDER BY day DESC LIMIT 8').all() };
 }
+/** Explicit stopped-writer maintenance only. Re-encode existing legacy rows
+ * losslessly in place, preserving IDs, indexed scalar paths and decoded bytes.
+ * Trigger changes, new objects and row changes are ONE atomic transaction. */
+export function compactLegacyBatch(db, table, afterRowid, authorize, limit = 64) {
+  if (typeof authorize !== 'function' || !tables.has(table) || !Number.isSafeInteger(afterRowid) || afterRowid < 0 || !Number.isInteger(limit) || limit < 1 || limit > 64) throw Error('EXACT_BOUNDED_COMPACTION_AUTHORITY_REQUIRED');
+  authorize();const s=state(db);if(db.isTransaction||!enabled(s))throw Error('EXCLUSIVE_COMPACT_TRANSACTION_REQUIRED');
+  const info=s.prepare('PRAGMA table_info("'+table+'")').all();if(!info.some(x=>x.name==='body')||!info.some(x=>x.name==='id'))throw Error('CANONICAL_BODY_TABLE_REQUIRED');
+  const ids=s.prepare('SELECT rowid,id FROM "'+table+'" WHERE rowid>? ORDER BY rowid LIMIT ?').all(afterRowid,limit),triggers=s.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'AND tbl_name=?").all(table);
+  if(triggers.some(t=>!/^immutable_[a-zA-Z0-9_]+$/.test(t.name)||!/BEFORE\s+(UPDATE|DELETE)/i.test(t.sql)))throw Error('UNREVIEWED_TRIGGER_SEMANTICS');
+  let cursor=afterRowid,rewritten=0,already=0,noncanonical=0,logicalBytes=0,inlineBytes=0;const before=createHash('sha256'),after=createHash('sha256');
+  s.exec('BEGIN IMMEDIATE');try{
+    for(const t of triggers)s.exec('DROP TRIGGER "'+t.name+'"');
+    for(const r of ids){authorize();const raw=point(s,'SELECT body FROM "'+table+'" WHERE rowid=?AND id=?',r.rowid,r.id)?.body;if(typeof raw!=='string')throw Error('LEGACY_ROW_IDENTITY_CHANGED');cursor=Number(r.rowid);
+      if(raw.includes('"'+ROOT+'"')){decode(db,raw);already++;continue;}
+      const value=JSON.parse(raw);if(!value||Array.isArray(value)||JSON.stringify(value)!==raw||Buffer.byteLength(raw)>LIMIT){noncanonical++;continue;}
+      const counts={refs:0,objects:0,objectBytes:0},encoded=walk(db,value,counts,false);if(!counts.refs){already++;continue;}
+      encoded[ROOT]={version:2,sha256:sha(raw),logicalBytes:Buffer.byteLength(raw)};const stored=JSON.stringify(encoded);if(decode(db,stored)!==raw)throw Error('LEGACY_COMPACTION_NOT_BYTE_EQUIVALENT');
+      if(s.prepare('UPDATE "'+table+'" SET body=?WHERE rowid=?AND id=?').run(stored,r.rowid,r.id).changes!==1)throw Error('LEGACY_ROW_WRITE_LOST');
+      const reopened=point(s,'SELECT body FROM "'+table+'" WHERE rowid=?',r.rowid).body;before.update(String(r.id)+'\0'+sha(raw)+'\n');after.update(String(r.id)+'\0'+sha(decode(db,reopened))+'\n');rewritten++;logicalBytes+=Buffer.byteLength(raw);inlineBytes+=Buffer.byteLength(stored);
+    }
+    for(const t of triggers)s.exec(t.sql);const original=before.digest('hex'),reopened=after.digest('hex');if(original!==reopened)throw Error('REOPENED_COMPACTION_HASH_DRIFT');authorize();s.exec('COMMIT');clear(s);return{cursor,examined:ids.length,rewritten,already,noncanonical,logicalBytes,inlineBytes,originalSHA256:original,reopenedSHA256:reopened};
+  }catch(e){if(db.isTransaction)s.exec('ROLLBACK');clear(s);throw e;}
+}

@@ -62,14 +62,14 @@ test('a genuinely CPU-blocked diagnostic child leaves coordinator timers respons
  }finally{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');}
 });
 
-test('cached child resumes one detached research unit under genuine test ownership without issuing, delivering or reserving credits',async()=>{
+test('cached child runs bounded retention instead of copying retired WATCH research under genuine test ownership without issuing, delivering or reserving credits',async()=>{
  const {mkdtempSync,rmSync}=await import('node:fs'),{join,resolve}=await import('node:path'),{backup,DatabaseSync}=await import('node:sqlite'),{spawn}=await import('node:child_process'),{archivePricedCandidates}=await import('../src/suggestions/engine');
  const d=fixture(),dir=mkdtempSync(resolve('.local/acquisition-child-TEST-ONLY-')),source=join(dir,'source.sqlite'),opportunity=join(dir,'opportunities.sqlite');
  try{
   archivePricedCandidates(d.store,d.quotes,d.at,d.fs);const count=Number(d.store.db.prepare('SELECT count(*) n FROM experimental_candidates').get()!.n);assert.ok(count>1);const token=d.store.acquire('recurring-market-worker',new Date().toISOString(),150)!;await backup(d.store.db,source);
   const env:NodeJS.ProcessEnv={NODE_ENV:'test',PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:process.env.TMPDIR,EDGELAB_OPPORTUNITY_JOURNAL:opportunity,EDGELAB_V16_JOURNAL:''};
   const run=async()=>{const child=spawn(process.execPath,['--import','tsx',resolve('src/suggestions/cached-market-child.ts'),source,token],{env,stdio:['ignore','ignore','pipe']});let error='';child.stderr!.on('data',b=>error+=b);await new Promise<void>((res,rej)=>{const timeout=setTimeout(()=>{child.kill('SIGTERM');rej(Error('TEST child timeout'));},12000);child.once('error',rej);child.once('exit',code=>{clearTimeout(timeout);code===0?res():rej(Error('TEST child failed: '+error));});});};
-  await run();let j=new DatabaseSync(opportunity,{readOnly:true});assert.equal(JSON.parse(String(j.prepare("SELECT value FROM runtime WHERE key='researchCursor'").get()!.value)),1);j.close();await run();j=new DatabaseSync(opportunity,{readOnly:true});assert.equal(JSON.parse(String(j.prepare("SELECT value FROM runtime WHERE key='researchCursor'").get()!.value)),2);assert.ok(j.prepare('SELECT kind FROM evaluations').all().every(r=>r.kind==='HISTORICAL_RESEARCH'));j.close();
+  await run();await run();const j=new DatabaseSync(opportunity,{readOnly:true});assert.equal(j.prepare('SELECT count(*)n FROM research_records').get()!.n,0,'Retired WATCH rows must not be repeatedly copied into a second journal');assert.equal(j.prepare("SELECT count(*)n FROM sqlite_schema WHERE name='evaluations'").get()!.n,0);j.close();
   const db=new DatabaseSync(source,{readOnly:true});assert.equal(db.prepare('SELECT count(*) n FROM experimental_suggestions').get()!.n,0);assert.equal(db.prepare('SELECT count(*) n FROM experimental_outbox').get()!.n,0);assert.equal(db.prepare('SELECT count(*) n FROM quota').get()!.n,0);assert.equal(db.prepare('SELECT count(*) n FROM experimental_candidates').get()!.n,count);db.close();
  }finally{d.close();rmSync(dir,{recursive:true,force:true});}
 });
