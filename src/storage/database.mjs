@@ -227,6 +227,12 @@ export function compactLegacyBatch(db, table, afterRowid, authorize, limit = 64)
   const info=s.prepare('PRAGMA table_info("'+table+'")').all();if(!info.some(x=>x.name==='body')||!info.some(x=>x.name==='id'))throw Error('CANONICAL_BODY_TABLE_REQUIRED');
   const ids=s.prepare('SELECT rowid,id FROM "'+table+'" WHERE rowid>? ORDER BY rowid LIMIT ?').all(afterRowid,limit),triggers=s.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'AND tbl_name=?").all(table);
   if(triggers.some(t=>!/^immutable_[a-zA-Z0-9_]+$/.test(t.name)||!/BEFORE\s+(UPDATE|DELETE)/i.test(t.sql)))throw Error('UNREVIEWED_TRIGGER_SEMANTICS');
+  // Flat holds and already compact records need no writer lock or DDL.
+  // This is the exact same eligibility predicate as walk(), not sampling.
+  const shareable=(v,share=false,key='')=>{if(!v||typeof v!=='object')return false;if(Object.hasOwn(v,ROOT)||Object.hasOwn(v,REF))throw Error('STORAGE_RESERVED_KEY');if(share&&(Array.isArray(v)||sharedObjects.has(key))&&Buffer.byteLength(JSON.stringify(v))>=512)return true;return Array.isArray(v)?v.some(x=>shareable(x,true)):Object.entries(v).some(([k,x])=>shareable(x,true,k));};
+  let needsWrite=false,dryAlready=0,dryNoncanonical=0;
+  for(const r of ids){authorize();const raw=point(s,'SELECT body FROM "'+table+'" WHERE rowid=?AND id=?',r.rowid,r.id)?.body;if(typeof raw!=='string')throw Error('LEGACY_ROW_IDENTITY_CHANGED');if(raw.includes('"'+ROOT+'"')){decode(db,raw);dryAlready++;continue;}const v=JSON.parse(raw);if(!v||Array.isArray(v)||JSON.stringify(v)!==raw||Buffer.byteLength(raw)>LIMIT){dryNoncanonical++;continue;}if(shareable(v)){needsWrite=true;break;}dryAlready++;}
+  if(!needsWrite)return{cursor:ids.length?Number(ids.at(-1).rowid):afterRowid,examined:ids.length,rewritten:0,already:dryAlready,noncanonical:dryNoncanonical,logicalBytes:0,inlineBytes:0,originalSHA256:sha(''),reopenedSHA256:sha('')};
   let cursor=afterRowid,rewritten=0,already=0,noncanonical=0,logicalBytes=0,inlineBytes=0;const before=createHash('sha256'),after=createHash('sha256');
   s.exec('BEGIN IMMEDIATE');try{
     for(const t of triggers)s.exec('DROP TRIGGER "'+t.name+'"');
