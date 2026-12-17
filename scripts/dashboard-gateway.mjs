@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {createPublicKey,verify} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-const pages=new Set(['/','/models','/ledger','/performance','/status','/research-history']);
+const pages=new Set(['/','/models','/ledger','/performance','/status','/research-history','/shadow-models']);
 export function configuration(x){
  if(!x||!/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(x.hostname??'')||!/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(x.teamName??'')||!/^[A-Za-z0-9_-]{16,128}$/.test(x.audience??''))throw Error('Invalid pinned Cloudflare application');
  if(!Array.isArray(x.emails)||!x.emails.length||x.emails.length>10||x.emails.some(e=>typeof e!=='string'||!/^\S+@[^@\s]+\.[^@\s]+$/.test(e)||e!==e.toLowerCase()))throw Error('Exact lowercase owner emails required');

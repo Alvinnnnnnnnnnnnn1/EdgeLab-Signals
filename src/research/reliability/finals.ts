@@ -1,3 +1,4 @@
+import{pendingShadowEvents,settleAvailableShadows}from'../../shadow-models/settlement';
 import {z} from 'zod';
 import {Store} from '../../core/store';
 import {ms,hash,type Event,type Receipt} from '../../core/domain';
@@ -15,11 +16,11 @@ export function registeredEvents(store:Store){
    const record=body.get(r.first_row!)as{event:string}|undefined;if(record?.event)result.set(String(r.event_id),JSON.parse(record.event));
   }
  }
- for(const r of store.db.prepare("SELECT json_extract(body,'$.quote.event') AS event FROM experimental_suggestions").all()as{event:string}[])if(r.event){const e=JSON.parse(r.event)as Event;result.set(e.id,e);}return[...result.values()];
+ for(const r of store.db.prepare("SELECT json_extract(body,'$.quote.event') AS event FROM experimental_suggestions").all()as{event:string}[])if(r.event){const e=JSON.parse(r.event)as Event;result.set(e.id,e);}for(const event of pendingShadowEvents())result.set(event.id,event);return[...result.values()];
 }
-export function finalSchedule(store:Store,at:string){const pending=new Set((store.db.prepare('SELECT json_extract(body,\'$.quote.event.id\') AS event FROM experimental_suggestions WHERE id NOT IN (SELECT signal_id FROM experimental_grades)').all()as{event:string}[]).map(r=>r.event));return registeredEvents(store).filter(e=>e.league==='NBA').map(event=>{
+export function finalSchedule(store:Store,at:string){const pending=new Set((store.db.prepare('SELECT json_extract(body,\'$.quote.event.id\') AS event FROM experimental_suggestions WHERE id NOT IN (SELECT signal_id FROM experimental_grades)').all()as{event:string}[]).map(r=>r.event));for(const event of pendingShadowEvents())pending.add(event.id);return registeredEvents(store).filter(e=>e.league==='NBA').map(event=>{
  const key=`reliable:final:${event.id}`,saved=store.get<Progress>(key),nextAt=saved?.nextAt??new Date(ms(event.startsAt)+FINAL_POLLING.firstAfterMinutes*60000).toISOString();return{event,key,progress:saved,nextAt};
-}).filter(t=>ms(at)-ms(t.event.startsAt)<=4*86400000||!t.progress?.lastCompleteAt||t.progress.phase==='stats'||pending.has(t.event.id)).sort((a,b)=>Number(pending.has(b.event.id))-Number(pending.has(a.event.id))||ms(a.nextAt)-ms(b.nextAt)||a.event.id.localeCompare(b.event.id));}
+}).filter(t=>ms(at)-ms(t.event.startsAt)<=4*86400000||!t.progress?.lastCompleteAt||t.progress.phase==='stats'||pending.has(t.event.id)).sort((a,b)=>Number(pending.has(b.event.id))-Number(pending.has(a.event.id))||Number(b.progress?.phase==='stats')-Number(a.progress?.phase==='stats')||ms(a.nextAt)-ms(b.nextAt)||a.event.id.localeCompare(b.event.id));}
 export function ensureFinalJob(store:Store,at:string){const next=finalSchedule(store,at)[0];if(!next)return;const existing=store.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get()as{next_at:string}|undefined;if(!existing)store.db.prepare("INSERT INTO research_jobs(id,kind,next_at,state,body) VALUES ('finals','finals',?,'queued','{}')").run(next.nextAt);else if(ms(existing.next_at)>ms(next.nextAt))store.db.prepare("UPDATE research_jobs SET next_at=?,state='queued',error='REGISTERED_RESULTS_REQUIRE_RECONCILIATION' WHERE id='finals'").run(next.nextAt);}
 export async function finalStep(store:Store,http:JsonHTTP,at:string){
  const all=finalSchedule(store,at),target=all.find(t=>ms(t.nextAt)<=ms(at));if(!target)return{nextAt:all[0]?.nextAt??new Date(ms(at)+6*3600000).toISOString(),reason:'NO_REGISTERED_FINAL_DUE'};
@@ -38,7 +39,7 @@ export async function finalStep(store:Store,http:JsonHTTP,at:string){
   if(cursor&&(cursor===p.cursor||p.seen?.includes(cursor)))throw new Error('FINAL_STATS_CURSOR_CYCLE');
   // Immutable inserts precede cursor movement. A lost process replays cached
   // original bytes and exact row IDs; it cannot double a final or a grade.
-  const observedAt=[at,page.receipt.retrievedAt].sort().at(-1)!;const inserted=store.ingest(normalized.logs,observedAt);
+  const observedAt=[at,page.receipt.retrievedAt].sort().at(-1)!;const inserted=store.ingest(normalized.logs,observedAt);try{settleAvailableShadows(store,at);}catch(e){store.set('shadow:settlement-hold',{at,reason:(e as Error).message});}
   if(cursor)store.set(key,{...p,cursor,seen:[...(p.seen??[]),cursor],nextAt:at,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});
   else store.set(key,{phase:'fixture',finalStatusObservedAt:p.finalStatusObservedAt??p.source.retrievedAt,finalEvidenceObservedAt:page.receipt.retrievedAt,nextAt:new Date(ms(at)+(normalized.exclusions.length?6:24)*3600000).toISOString(),lastCompleteAt:at,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});
   store.set('reliable:last-final-collection',{at,finalStatusObservedAt:p.finalStatusObservedAt??p.source.retrievedAt,providerCompletedAt:null,finalEvidenceObservedAt:page.receipt.retrievedAt,eventId:event.id,inserted,exclusions:normalized.exclusions.length,complete:!cursor,sourceHash:page.receipt.hash});

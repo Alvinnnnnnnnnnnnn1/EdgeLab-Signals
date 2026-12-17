@@ -1,2 +1,2 @@
-import {redirect} from 'next/navigation';
-export default function Opportunities(){redirect('/ledger');}
+import{notFound}from'next/navigation';
+export default function RetiredOpportunities(){notFound();}

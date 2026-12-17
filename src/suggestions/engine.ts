@@ -1,3 +1,4 @@
+import{settleAvailableShadows}from'../shadow-models/settlement';
 import{updateProspectiveEvaluation}from'../strategy/prospective';
 import{isPaperMode}from'../injury-paper/experiment';
 import{MIN_CORE_ODDS}from'../strategy/policy';
@@ -143,7 +144,7 @@ export function settleSuggestions(store:Store,at:string){let settled=0;const hel
       if(old&&old.result===result.result&&old.value===result.value)continue;if(old&&ms(result.evidence.observedAt)<=ms(old.evidence.observedAt))throw new Error('Older/ambiguous correction held');
       settled+=Number(store.db.prepare('INSERT OR IGNORE INTO experimental_grades VALUES (?,?,?,?)').run(result.id,s.id,at,JSON.stringify({...result,...(old?{corrects:old.id}:{}),hypotheticalProfitAUD:result.units*5})).changes);
     }catch(e){held.push({id:s.id,reason:(e as Error).message});}
-  }const evaluation=updateProspectiveEvaluation(store,at);return{settled,held,pendingFinalEvidence,evaluation:evaluation?{at:evaluation.at,cohorts:evaluation.cohorts.length}:null};
+  }const evaluation=updateProspectiveEvaluation(store,at);try{settleAvailableShadows(store,at);}catch(e){store.set('shadow:settlement-hold',{at,reason:(e as Error).message});}return{settled,held,pendingFinalEvidence,evaluation:evaluation?{at:evaluation.at,cohorts:evaluation.cohorts.length}:null};
 }
 export function scoreExperimentalForecasts(store:Store,at:string,forecasts:Iterable<ExperimentalForecast>=experimentalForecasts(store)){const logs=eventLogReader(store),groups=new Map<Prop,{chosen:ScoredPrediction[];baseline:ScoredPrediction[];challenger:ScoredPrediction[];minutes:{predicted:number;actual:number}[]}>();
   for(const f of forecasts){if(f.inputHash!==hash(f.inputs)||ms(f.at)>=ms(f.event.startsAt)-120000)continue;const final=logs(f.event.id).filter(l=>!l.source.simulated&&hash(l.event)===hash(f.event)&&l.playerId===f.playerId&&l.teamId===f.teamId&&l.final&&l.participated===true&&l.stats[f.prop]!==null&&ms(l.observedAt)>ms(f.event.startsAt)&&ms(l.observedAt)<=ms(at)).sort((a,b)=>ms(b.observedAt)-ms(a.observedAt))[0];if(!final)continue;

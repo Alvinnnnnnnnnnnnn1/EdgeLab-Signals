@@ -1,3 +1,4 @@
+import{maintainStorage,optionalResearchAllowed}from'../storage/maintenance';
 import{runModelShadow}from'../strategy/shadow';
 import{nextIncumbentPreparation,prepareIncumbentTemplate}from'./incumbent-preparation';
 import {V16Journal,v16Path} from '../v16/journal';
@@ -17,11 +18,11 @@ const s=new FencedStore(path,[{name:'recurring-market-worker',token}]);
 s.reserve=()=>{throw Error('CACHED_MARKET_ACQUISITION_FORBIDDEN');};
 try{
  s.setTaskDeadline(new Date(Date.now()+(mode==='incumbent'?30000:8000)).toISOString());setMarketJournalOwner(()=>s.fence.assert());
- if(!protectedMarketWork(s,new Date().toISOString())){
+ if(!protectedMarketWork(s,new Date().toISOString())){maintainStorage(s,new Date().toISOString());
   if(v16Path()&&policyPath){const j=new V16Journal(v16Path()!);try{j.set('planner',v16Schedule(s,readRecurringPolicy(policyPath,new Date().toISOString()),new Date().toISOString()));}finally{j.close();}}
   // A pending legacy template must not starve the registered successor study.
   // This same network-disabled child reserves at most250ms before either path.
-  if(v16Path()&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
+  if(v16Path()&&optionalResearchAllowed(s,new Date().toISOString())&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
   const target=mode==='incumbent'?nextIncumbentPreparation(s,new Date().toISOString()):null;
   if(target){s.set('incumbent:preparation-cursor',Number(s.get('incumbent:preparation-cursor')??0)+1);prepareIncumbentTemplate(s,target,new Date().toISOString(),()=>new Date().toISOString());}else{
   refreshOpportunityResearch(s,{name:'recurring-market-worker',token},undefined,1,250);
