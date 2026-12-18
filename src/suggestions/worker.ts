@@ -1,3 +1,4 @@
+import{updateReliability}from'../strategy/reliability';
 import{productionStorageAdmission}from'../storage/capacity';
 import{nextIncumbentPreparation}from'./incumbent-preparation';
 import {protectedMarketWork,nextMarketDelay} from './background-budget';
@@ -46,6 +47,7 @@ export async function recurringWorker(store:Store,readConfig:()=>Config,policyPa
     if(diagnostics&&childKind!=='research'&&childKind!=='shadow'&&protectedMarketWork(store,at))diagnostics.kill('SIGTERM');
     let researchRequired=false,delay=60000,drainReady=false;
     try{const result=await recurringCycle(store,config,policyPath);researchRequired=result.state==='full_slate_research_required';drainReady=['complete','fixture_changed','deadline_expired'].includes(String(result.state));delay=marketTickDelay(result.state,readRecurringPolicy(policyPath,nowISO()).account?.minIntervalSeconds??config.providers.odds.minIntervalSeconds);log({at:nowISO(),state:result.state,reason:result.reason,networkRequests:result.networkRequests});}catch(e){log({at:nowISO(),...diagnosticFailure(null,null,(e as Error).message),state:'cycle_error'});}renewMarketOwner(store,lease);
+    if(!protectedMarketWork(store,nowISO())){try{updateReliability(store,nowISO());}catch(e){store.set('strategy:calibration-monitor-hold',{at:nowISO(),reason:(e as Error).message});}}
     // CPU-heavy diagnostics run in a separate, bounded process after delivery.
     // They cannot occupy this scheduler's event loop or acquisition lease.
     const imminent=protectedMarketWork(store,nowISO());

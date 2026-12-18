@@ -21,10 +21,10 @@ export function account(positions:readonly Position[],revisions:readonly Revisio
 }
 /** Call only after independent current-price, full CORE and exposure validation.
  * This reducer cannot authorise acquisition, qualify a quote or send messages. */
-export function registrationReason(strategy:Strategy,positions:readonly Position[],revisions:readonly Revision[],p:Position,at:string){
+export function registrationReason(strategy:Strategy,positions:readonly Position[],revisions:readonly Revision[],p:Position,at:string,variable=false){
  if(ms(p.at)!==ms(at)||ms(at)>=ms(p.startsAt)-120000)return 'NOT_CURRENT_PREGAME';
  if(!p.decisionId||!p.forecastId||!p.receiptHash||!p.id||!p.fixture||!p.playerId||!Number.isFinite(p.probability)||p.probability<0||p.probability>1||!Number.isFinite(p.line)||p.line<0||!Number.isFinite(p.odds)||p.odds<1.75||!['over','under'].includes(p.side))return 'INVALID_PROVENANCE_OR_PRICE';
- if(p.stakeCents!==SHADOW_POLICY.stakeCents)return 'FROZEN_FLAT_FIVE_ALLOCATION_REQUIRED';
+ if(variable?(!Number.isSafeInteger(p.stakeCents)||p.stakeCents<1||p.stakeCents>SHADOW_POLICY.maximumStakeCents):p.stakeCents!==SHADOW_POLICY.stakeCents)return variable?'ZERO_OR_INVALID_BOUNDED_ALLOCATION':'FROZEN_FLAT_FIVE_ALLOCATION_REQUIRED';
  if(positions.some(x=>x.id===p.id||x.fixture===p.fixture&&x.playerId===p.playerId))return 'DUPLICATE_OR_CONFLICTING_PLAYER_FIXTURE';
  if(strategy==='B'&&positions.filter(x=>localDay(x.at)===localDay(at)).length>=10)return 'DAILY_CAP';
  if(account(positions,revisions).availableCents<p.stakeCents)return 'INSUFFICIENT_VIRTUAL_BALANCE';return null;
