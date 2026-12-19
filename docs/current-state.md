@@ -16,13 +16,21 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
 | Prices | The Odds API, NBA standard and alternate OVER/UNDER for PTS/REB/AST/3PM, up to ten bookmakers, inside a finite monthly Signals credit ceiling. See `v148-four-bookmaker.md`, `v16-alternate-research.md`. |
 | Production policy | M2 v2.1.0 UNIFIED_PAPER (`m2-unified.md`): injury-v3 projection, positive central/lower-quartile EV, minimum price 1.75, permanent one-per-family deduplication. |
 | Forecast model | The frozen M1 statistical artifact remains the production baseline. The M1 trial worker is deliberately pinned to frozen code. |
-| Challengers | V1.5 three-point/minutes models, prequential rate/minutes, evidence-pooled and role-joint mixtures all run in shadow only. None has passed its release gate; there is no automatic promotion. The 19 December calibration check selected identity (no change). |
+| Challengers | Prequential rate/minutes, evidence-pooled and role-joint mixtures run in shadow only. The V1.5 three-point/minutes shadow was retired on 9–10 December; its 44,797 prospective forecasts are kept in `.local/historical-evidence/retired-models.sqlite` and are scored in the Phase 2 document. None has passed its release gate; there is no automatic promotion. The 19 December calibration check selected identity (no change). |
 | Delivery | Telegram, with Melbourne quiet hours from 23:00 to 07:00. Delivery confirmations are separate from issue records. |
 | Grading | Every issued recommendation is graded from official finals. Corrections append revisions. 25/50/100/200-result checkpoints are immutable. The Bet Log counts delivered recommendations only; all-issued evaluation is separate. |
 | Shadow strategies | Shadow A and B run independent paper cohorts (`storage-lifecycle-shadow.md`). |
 | Storage | Authoritative SQLite databases with compact lossless storage, disk-space guards. Owner rule of 14 December: no automatic full-database copies, clones or snapshots (AGENTS.md). |
 | Dashboard | Loopback Next.js dashboard, read-only. Remote viewing through the Google-only ngrok gateway (`dashboard-ngrok.md`). |
 | Services (macOS launchd) | Separate market, research/source, M1 trial, comparison and dashboard-gateway services. Each can be stopped independently. |
+
+## Owner decisions on record
+
+- **19 December 2026: market prices in selection only.** Market prices may be used in the selection stage, and only to shrink each estimated edge towards the de-vigged market price in proportion to its estimation noise (experiment E6). Forecast models must stay market-free: no price, line or market-derived probability may be a forecast input, feature, prior or calibration target. Forecast-accuracy evaluation must use the unshrunk forecast. The design is in `docs/forecasting-review/phase2-evaluation-methodology.md`.
+
+## Forecasting review
+
+Phase 1 (measurement and diagnosis) is in `docs/forecasting-review/phase1-report.md`. Phase 2 (evaluation methodology, design only) is in `docs/forecasting-review/phase2-evaluation-methodology.md`. Production forecasts and selection are unchanged until a candidate passes the Phase 2 gates and the owner approves.
 
 ## Open decisions for the owner
 
