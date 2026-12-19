@@ -1,4 +1,5 @@
 import{DatabaseSync}from'node:sqlite';import{gzipSync,gunzipSync}from'node:zlib';import{hash,ms}from'../core/domain';
+export const researchRecordId=(record:any)=>hash([record.table,record.id,record.classification,record.issuedId]);
 /** Optional diagnostic storage only. CORE evidence stays in its original ledger.
  * Fresh files support incremental vacuum. Never opens a legacy WATCH database. */
 export class ResearchJournal{
@@ -8,7 +9,7 @@ export class ResearchJournal{
  CREATE INDEX IF NOT EXISTS research_expiry ON research_records(permanent,expires_at);
  CREATE TABLE IF NOT EXISTS research_counts(day TEXT,category TEXT,records INTEGER NOT NULL,PRIMARY KEY(day,category)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS research_state(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;`);if(this.db.prepare('PRAGMA auto_vacuum').get()!.auto_vacuum!==2)throw Error('INCREMENTAL_RESEARCH_STORAGE_REQUIRED');this.db=wrap(this.db);}
- append(record:any){const body=JSON.stringify(record),id=hash([record.table,record.id,record.classification,record.issuedId]),category=record.classification??record.table,day=record.at?.slice(0,10)??'unknown';
+ append(record:any){const body=JSON.stringify(record),id=researchRecordId(record),category=record.classification??record.table,day=record.at?.slice(0,10)??'unknown';
  this.db.exec('BEGIN IMMEDIATE');try{if(this.db.prepare('SELECT 1 FROM research_records WHERE id=?').get(id)){this.db.exec('COMMIT');return false;}this.db.prepare('INSERT INTO research_counts VALUES(?,?,1) ON CONFLICT(day,category) DO UPDATE SET records=records+1').run(day,category);const size=this.db.prepare('PRAGMA page_count').get()!.page_count as number,free=this.db.prepare('PRAGMA freelist_count').get()!.freelist_count as number;
  if((size-free)*4096>256*1024**2&&!record.issuedId){this.db.prepare("INSERT INTO research_counts VALUES(?,'DETAIL_CAP_REACHED',1) ON CONFLICT(day,category) DO UPDATE SET records=records+1").run(day);this.db.exec('COMMIT');return false;}
  const base=record.quote?.startsAt??record.at;if(!base)throw Error('RESEARCH_CLOCK_REQUIRED');const expiry=new Date(ms(base)+7*86400000).toISOString();this.db.prepare('INSERT INTO research_records VALUES(?,?,?,?,?)').run(id,record.at??base,expiry,record.issuedId?1:0,gzipSync(Buffer.from(body),{level:1}));this.db.exec('COMMIT');return true;}catch(e){this.db.exec('ROLLBACK');throw e;}}

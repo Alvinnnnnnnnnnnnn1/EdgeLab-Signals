@@ -1,5 +1,9 @@
 import{maintainStorage,optionalResearchAllowed}from'../storage/maintenance';
 import{runModelShadow}from'../strategy/shadow';
+import{runEvidenceResearch}from'../strategy/evidence-research';
+import{ResearchJournal}from'../storage/research-journal';
+import{fenceMarketJournal}from'./journal-ownership';
+import{opportunityPath}from'../opportunities/journal';
 import{nextIncumbentPreparation,prepareIncumbentTemplate}from'./incumbent-preparation';
 import {V16Journal,v16Path} from '../v16/journal';
 import {v16Schedule} from '../v16/planner';
@@ -23,6 +27,7 @@ try{
   // A pending legacy template must not starve the registered successor study.
   // This same network-disabled child reserves at most250ms before either path.
   if(v16Path()&&optionalResearchAllowed(s,new Date().toISOString())&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!);try{runModelShadow(s,j,new Date().toISOString(),250);}finally{j.close();}}
+  if(v16Path()&&opportunityPath()&&optionalResearchAllowed(s,new Date().toISOString())&&!protectedMarketWork(s,new Date().toISOString())){const j=new V16Journal(v16Path()!),detail=new ResearchJournal(opportunityPath()!,fenceMarketJournal);try{runEvidenceResearch(s,j,detail,new Date().toISOString(),200);}finally{detail.close();j.close();}}
   const target=mode==='incumbent'?nextIncumbentPreparation(s,new Date().toISOString()):null;
   if(target){s.set('incumbent:preparation-cursor',Number(s.get('incumbent:preparation-cursor')??0)+1);prepareIncumbentTemplate(s,target,new Date().toISOString(),()=>new Date().toISOString());}else{
   refreshOpportunityResearch(s,{name:'recurring-market-worker',token},undefined,1,250);
