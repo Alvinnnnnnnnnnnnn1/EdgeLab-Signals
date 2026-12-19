@@ -1,9 +1,4 @@
-import type { Metadata } from 'next';
-import Link from 'next/link';
-import { Nav } from './nav';
-import { Refresh } from './refresh';
-import './style.css';
-export const metadata:Metadata={title:'EdgeLab Signals',description:'Independent NBA and NBL player-prop research.'};
-export default function Layout({children}:{children:React.ReactNode}) {
-  return<html lang="en-AU"><body><a href="#main" className="skip">Skip to content</a><div className="app-shell"><aside className="sidebar"><Link href="/opportunities" className="brand"><span className="brand-mark" aria-hidden="true">E<span>╱</span></span><span>EDGELAB<small>SIGNALS</small></span></Link><div className="sidebar-label">RESEARCH WORKSPACE</div><Nav/><div className="sidebar-foot"><span className="league-label">NBA <i/> NBL</span><p>Independent research.<br/>Evidence before opportunity.</p><span className="version">V1 · PRIVATE WORKSPACE</span></div></aside><div className="workspace"><header className="topbar"><span>Basketball intelligence</span><span className="topbar-meta">PLAYER PROPS <span>/</span> RESEARCH ONLY</span></header><main id="main">{children}</main><footer>EdgeLab Signals · Recommendations are recorded automatically. Performance uses hypothetical units.</footer></div></div><Refresh/></body></html>;
-}
+import{headers}from'next/headers';
+import type {Metadata} from 'next';import Link from 'next/link';import {Refresh} from './refresh';import './style.css';
+export const metadata:Metadata={title:'EdgeLab Signals — Bet Log',description:'NBA suggestions and automatic hypothetical results.'};
+export default async function Layout({children}:{children:React.ReactNode}){const remote=(await headers()).get('x-edgelab-remote-dashboard')==='1';return <html lang="en-AU"><body><a href="#main" className="skip">Skip to content</a><div className="bet-log-shell"><header className="bet-log-header"><Link href="/ledger" className="brand">EDGELAB SIGNALS</Link><span>NBA intelligence</span><nav aria-label="Primary navigation"><Link href="/">Overview</Link><Link href="/models#fixtures">Live Games</Link><Link href="/ledger">CORE Log</Link><Link href="/performance">Performance</Link><Link href="/shadow-models">Shadow Models</Link><Link href="/status">System Health</Link><Link href="/research-history">Historical Research</Link><details><summary>Advanced</summary><Link href="/v16">Technical tools</Link></details></nav></header><main id="main">{children}</main><footer>Automatically recorded suggestions · A$5 hypothetical positions · No actual placement required</footer></div><Refresh remote={remote}/></body></html>;}

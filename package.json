@@ -8,16 +8,19 @@
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm test && npm run build",
     "signals": "node --env-file-if-exists=.env.local --import tsx src/cli.ts",
     "demo": "node --env-file-if-exists=.env.local --import tsx src/cli.ts demo",
     "worker": "node --env-file-if-exists=.env.local --import tsx src/cli.ts worker",
     "audit": "node --env-file-if-exists=.env.local --import tsx src/cli.ts audit",
-    "research": "node --env-file-if-exists=.env.local --import tsx src/research/cli.ts"
+    "research": "node --env-file-if-exists=.env.local --import tsx src/research/cli.ts",
+    "intelligence": "node --max-old-space-size=1024 --import tsx src/research-intelligence/cli.ts",
+    "reliability": "node --env-file-if-exists=.env.local --import tsx src/research/reliability/cli.ts",
+    "multi": "node --import tsx src/multi-bookmaker/cli.ts"
   },
   "dependencies": {
     "next": "^16.0.0",

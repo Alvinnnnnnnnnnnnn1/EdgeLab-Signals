@@ -1,4 +1,4 @@
-import { quoteSchema, contextSchema, termsSchema, quoteFresh, assertReceipt, ev, hash, ms, type Quote, type Context, type Terms, type GameLog, type Decision } from './domain';
+import { termsSupportLine, quoteSchema, contextSchema, termsSchema, quoteFresh, assertReceipt, ev, hash, ms, type Quote, type Context, type Terms, type GameLog, type Decision } from './domain';
 import { forecast, MODEL_VERSION } from './models';
 import type { LiveValidation } from '../providers/import';
 import { isResearchValidation,researchForecast } from '../research/inference';
@@ -7,12 +7,14 @@ import type { Config } from './config';
 export function screen(quote:Quote,logs:GameLog[],context:Context|null,terms:Terms|null,validation:LiveValidation|null,config:Config,at:string,simulated=false):Decision {
   const q=quoteSchema.parse(quote),reasons:string[]=[];
   if(q.bookmaker!==config.bookmaker)reasons.push('Reference bookmaker mismatch');
+  if(q.mappingProof.event.clockBridgePolicy)reasons.push('Experimental fixture-clock bridges cannot enter qualified alerts');
   if(!config.leagues.includes(q.event.league))reasons.push('League disabled');
   try{assertReceipt(q.source,at,simulated);}catch(e){reasons.push((e as Error).message);}
   if(!quoteFresh(q,at,config.screen.maxQuoteAgeSeconds,config.scan.minBeforeStartSeconds))reasons.push('Price stale, expired, future-dated or event too close');
   if(!terms||terms.id!==q.termsId)reasons.push('Verified exact market terms missing');
   else {
     termsSchema.parse(terms);
+    if(!termsSupportLine(terms,q.line))reasons.push('SETTLEMENT_LINE_SCOPE_UNVERIFIED');
     try{assertReceipt(terms.source,at,simulated);}catch(e){reasons.push((e as Error).message);}
     if(terms.bookmaker!==q.bookmaker||terms.prop!==q.prop||terms.league!==q.event.league)reasons.push('Terms do not cover exact market');
   }

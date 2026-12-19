@@ -1,5 +1,24 @@
 # Local operating guide
 
+V1.4.8: [dormant four-bookmaker intelligence and protected-cycle activation](v148-four-bookmaker.md). Prepared in an isolated feature worktree; the current V1.4.7 operating cycle and services remain unchanged. New acquisition/comparison/delivery controls default disabled.
+
+V1.4.7: [targeted hybrid forecasting, independent comparison supervision and controlled activation](v147-production-hybrid.md). Consult the private deployment record for actual active releases and coverage; prepared code alone is not activation evidence.
+
+V1.4.6.1: [model hardening, independent prospective journal and simple issued-only website](v1461-research-hardening.md). Watch route/preview retired; all backend evidence retained. Models, policies, formatter and new scheduling remain unactivated.
+
+V1.4.6: [advanced forecasting audit, experimental challengers, Research/Watch preview and activation boundaries](v146-advanced-forecasting.md). Live workers, original models and recommendation policy remain unchanged; the compact formatter is prepared only.
+
+
+V1.4.4: [independent research intelligence, source feasibility and challenger readiness](v144-research-intelligence.md). The new layer is offline and observational; deployed models, active services, policy, delivery, grading and Bet Log are unchanged. New source acquisition remains disabled.
+
+V1.4.3: [recurring Sportsbet research, automatic A$5 hypothetical results and minimal Bet Log](v143-continuous-research.md). A new bounded recurring policy replaces the expired one-hour grant. The market worker runs separately from the unchanged SHADOW service; full V6 allocation and reserve remain protected. Earlier release statements below are historical snapshots.
+
+V1.4.2: [experimental NBA suggestions, real Sportsbet/Telegram run and Signals Ledger](v142-experimental-suggestions.md). The independent experimental feature is enabled; two genuine suggestions were issued from 86 quote-side candidates and accepted in one Telegram message. Five requests/eight credits consumed the reviewed finite allowance. Genuine settlement remains pending; the full live lifecycle is not yet verified. Qualified model gates remain unchanged.
+
+V1.4.1: [Melbourne daytime windows, quiet-hour delivery and optional bookmaker preparation](v141-daytime-research.md). The 60-second heartbeat is separate from acquisition; independent T−90/T−20 source tasks retain overnight fixture deadlines. Sportsbet remains primary; TAB/Ladbrokes adapters are offline preparation, with no new paid allowance or verified NBA prop coverage.
+
+Current research-only worker, Telegram canary, explicit operating modes and activation/stop commands: [V1.4 live research foundation](v14-live-research-foundation.md). New installations stay disabled; research/SHADOW and status delivery are separate from qualified opportunity alerts. Use the new research service rather than activating the legacy quote-screening worker below.
+
 ## Start without any live services
 
 Use Node 24. Dependencies are pinned in `package-lock.json`.
@@ -28,6 +47,8 @@ The default database is `.local/signals.sqlite`. The data directory is created w
 
 Edit `networkEnabled`, provider `enabled`, `dailyLimit`, `monthlyCredits`, `reserve`, `minIntervalSeconds` and the actual subscribed BDL tier only after independent accounts and finite allowances exist. A configuration flag is not a subscription upgrade; a 401/403 stops that request. No trial activation or purchase path exists. Use a dedicated odds key: this local quota implementation cannot coordinate with another application using the same account on another database.
 
+The separately approved [shared-key coverage test](nba-collection-and-live-research.md) binds a finite private grant, inspects the old ledger/config read-only, refreshes account headers and protects the old worker's unused allocation. It does not enable ongoing shared-key collection or install a shared quota coordinator. Keep normal odds collection and delivery disabled.
+
 For a nominal 500-credit Odds API month, a reserve of 100 leaves a maximum 100 full four-market event calls, including pre-send refreshes. A 60-second worker heartbeat does **not** mean a paid query every minute. Default stages are 6h, 2h, 30m and 10m before the exact mapped event; fixture discovery caches for 15m. Significant new evidence can trigger a recheck after a 15m cooldown. Calls stop at the smaller of local allowance and known provider remaining credits. Attempts keep their reservations when a response is uncertain.
 
 ## Ingest and verify data
@@ -53,6 +74,8 @@ npm run signals -- ingest NATIVE_PLAYER_ID1,NATIVE_PLAYER_ID2 YYYY-MM-DD YYYY-MM
 Set `evidenceFile` to the continuously updated licensed export so the worker can refresh contexts and terms on each cycle. A separate `mappingFile` is optional; an embedded registry is used if it is absent. The example fixture is empty and makes no live-coverage claim. A source integration must validate that normalized facts match its provider's raw payload; the generic export loader checks schema, clocks, retained hashes and identities, and treats that integration as the trusted normalization boundary.
 
 BDL ingestion first captures paginated game metadata, then paginated player stats for the exact same date scope. It advances one successful page per invocation and retains checkpoints, so repeat the command on subsequent ticks until `complete: true`. The worker automatically does this for mapped NBA players over the recent three-day window. Complete current-day windows refresh after 15m; completed past-date scopes are retained. Historical catch-up must be requested with a bounded range and allowance. Dataset completeness is explicit; no current roster or positive availability is inferred from a box score or absence on the injury list. Verified final zero-minute rows still have unknown participation reason and are held rather than automatically voided.
+
+For NBA-wide acquisition without player IDs, use `research collection-plan`, then reviewed finite `collect-plan`/`collect` commands and the detailed `coverage` report in [the league-wide guide](nba-collection-and-live-research.md). Historical fixture coverage is shared across player scopes and league windows. `research prospective` and `prospective-score` provide non-issuing forward count research when genuine future fixtures and positive availability evidence exist.
 
 ## Evaluate before live recommendations
 
@@ -101,3 +124,11 @@ No V6 service has been stopped, unloaded, modified or reconfigured by this rebui
 V1.1 source access and model work are documented in [v11-model-evaluation.md](v11-model-evaluation.md). Use `npm run research -- audit` for the genuine-data audit; `research import-bdl` accepts actual permitted raw exports; `snapshot`, `benchmark` and `certify` freeze source inputs and chronological artifacts. See [provider findings](v11-data-provider-findings.md) for the raw-page contract and remaining access gates.
 
 Legacy `signals evaluate` remains a V1 exploratory/synthetic compatibility command. Its old eligibility checkpoint cannot qualify genuine V1.1 alerts. Synthetic and retrospective-only results never activate. An ineligible V1.1 certificate can collect frozen research screenings; only passed statistical and later prospective gates can make it eligible. Existing private configuration is not changed by research commands.
+
+## V1.4.5 research reliability
+
+V1.4.5 operational extension: `npm run reliability -- health` provides a read-only Terminal report without provider/account requests or messages. It distinguishes the legacy worker from the prepared reliable controller and reports leases, source/deadline work, grading and analytics. See [v145-worker-reliability.md](v145-worker-reliability.md) for evidence, benchmarks, tests and exact research-only deployment/rollback commands. Activation requires separate explicit owner approval; Sportsbet remains independently running.
+
+## V1.4.5.1 recommendation families
+
+The prepared policy permits one recommendation per `hash([event.id, playerId, prop])` permanently, including all prior issued rows regardless of delivery/grading state. Independent price research continues. See [v1451-permanent-recommendation-dedup.md](v1451-permanent-recommendation-dedup.md) for the eight-family historical audit, atomic database guard, delivery safeguards, tests and market-only deployment/rollback plan. The market worker requires a separately approved restart; do not restart SHADOW or migrate the live guard during preparation.

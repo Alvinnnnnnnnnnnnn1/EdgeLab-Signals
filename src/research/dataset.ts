@@ -3,13 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gameLogSchema, hash, ms, stamp, type GameLog, type League, researchMetadataSchema } from '../core/domain';
 import { Store } from '../core/store';
-export const DATASET_VERSION = 'player-games/1.1.0';
+export const DATASET_VERSION = 'player-games/1.4.0';
 export const metadataSchema = researchMetadataSchema;
 export type Metadata = z.infer<typeof metadataSchema>;
 export const unknownMetadata = (): Metadata => ({ phase: 'unknown', overtimePeriods: null, threeAttempts: null, rosterOpportunityVerified: false });
 export interface ResearchRow { log: GameLog; metadata: Metadata; }
 export const datasetSchema = z.object({
-  version: z.literal(DATASET_VERSION), id: z.string().regex(/^[a-f0-9]{64}$/), createdAt: stamp,
+  version: z.enum(['player-games/1.1.0',DATASET_VERSION]), id: z.string().regex(/^[a-f0-9]{64}$/), createdAt: stamp,
   licenseReferences: z.array(z.string().min(8)),
   rows: z.array(z.object({ log: gameLogSchema, metadata: metadataSchema }).strict()),
   sourceReceipts: z.array(z.object({ receipt: z.unknown(), body: z.string() })),
@@ -42,6 +42,7 @@ export function createDataset(store: Store, rows: ResearchRow[], licenses: strin
   if (!licenses.length) throw new Error('Documented permitted source/licence reference required');
   const validated = validateRows(rows, at), receipts = new Map<string, { receipt: unknown; body: string }>();
   for (const r of validated) for (const source of [r.log.source, ...(r.log.supportingSources ?? [])]) {
+    if(receipts.has(hash(source)))continue;
     if (!store.hasReceipt(source)) throw new Error('Exact retained source receipt missing');
     const raw = store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(source.hash) as { body: string };
     receipts.set(hash(source), { receipt: source, body: raw.body });
