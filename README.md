@@ -1,35 +1,30 @@
 # EdgeLab Signals
 
-Standalone NBA/NBL player-prop research, automatic recommendation history and direct iMessage notification infrastructure. No bookmaker execution or manual betting workflow.
+NBA player-prop research and recommendation system. It forecasts player points, rebounds, assists and made threes, compares those forecasts with real bookmaker prices, issues qualifying recommendations by Telegram, and grades every issued recommendation against official final statistics. It never places bets.
 
-**Current state (V1.1):** research comparison, genuine captured-page import, immutable datasets, competing model/calibration/monitoring infrastructure and a working local engineering implementation with a labelled synthetic end-to-end demonstration. Live data acquisition and real delivery are disabled. No independent provider access is configured; genuine NBA/NBL model accuracy and current Sportsbet coverage are not yet established. The old SportsModel application and its services were not changed.
+**Start here: [docs/current-state.md](docs/current-state.md).** It describes what runs today, the main line of development and where the older per-release documents fit.
 
-Requires **Node 24**.
+Requires **Node 24** (`node:sqlite` features used by the storage layer are not in Node 22).
 
 ```sh
 npm ci
-npm run verify
-npm run demo
-npm run dev
+npm run verify        # typecheck, full test suite, production build
+npm run dev           # loopback dashboard at http://127.0.0.1:3000
 ```
 
-Dashboard: `http://127.0.0.1:3000` — Opportunities, Performance and System Status. The default genuine database starts empty. To view the demonstration, set `EDGELAB_DB` to the isolated database printed by `npm run demo` before starting the web server. Synthetic records are visibly labelled and cannot enter live delivery.
+Other entry points (all read `.env.local` when present; network acquisition and real delivery stay off unless private configuration enables them):
 
 ```sh
-npm run audit                 # local status, no source requests
-npm run signals -- help       # ingestion, evaluation, scanner and relay commands
-npm run worker                # headless process; disabled defaults spend nothing
+npm run audit          # local status, no source requests
+npm run signals -- help
+npm run research -- audit
+npm run reliability    # research reliability tools
+npm run intelligence   # research intelligence CLI
+npm run multi          # multi-bookmaker tools
 ```
 
-The worker, SQLite evidence store and BlueBubbles adapter operate independently of the web server. Private config and secrets remain ignored. Nothing is installed as a persistent service automatically.
+Dashboard routes: `/` overview, `/opportunities`, `/performance`, `/ledger`, `/models`, `/shadow-models`, `/research-history`, `/v16`, `/status`. `/watch` is retired and returns 404.
 
-- [V1.1 evaluation, actual results and source blockers](docs/v11-model-evaluation.md)
-- [V1.1 research comparison](docs/v11-model-research-comparison.md)
-- [V1.1 provider findings](docs/v11-data-provider-findings.md)
-- [Original V1 handoff](docs/handoff.md)
-- [Actual source feasibility audit](docs/source-capabilities.md)
-- [Operating guide and safe V6 retirement](docs/operations.md)
-- [Architecture and host migration](docs/architecture.md)
-- [Statistical methodology and validation gates](docs/methodology.md)
+The dashboard is loopback-only by default. Remote access goes only through the owner-authenticated gateway described in [docs/dashboard-ngrok.md](docs/dashboard-ngrok.md). Never expose the SQLite dashboard directly.
 
-The project is prepared for publication with a lockfile and CI workflow. No remote repository, deployment, subscription, trial or real test message has been created.
+Private configuration, secrets and data (`.local`, `.env*`, `config/local.json`) stay out of Git. See [AGENTS.md](AGENTS.md) for the project rules.
