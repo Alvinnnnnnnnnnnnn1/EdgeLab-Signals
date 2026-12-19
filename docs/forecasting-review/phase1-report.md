@@ -14,20 +14,29 @@ This report contains aggregates only, with no player names, identifiers or price
 
 ## Summary
 
-**Scope.** 22 game dates (25 Nov – 18 Dec 2026), 10,840 player-games (2,710 per prop), each forecast registered before tip by models frozen beforehand. Plus 7,561 two-sided market lines and 250 graded issued picks. All measured read-only.
+**Scope.** All measured read-only:
+- 22 game dates (25 Nov – 18 Dec 2026), 10,840 player-games (2,710 per prop), each forecast registered before tip by models frozen beforehand;
+- 7,561 two-sided market lines;
+- 251,836 quote sides (206,637 of them one-sided alternate lines) with the selection model recomputed exactly;
+- 250 graded issued picks.
 
 1. **The frozen M1 model is not better than simple baselines, prospectively.**
    - Its CRPS is worse than a plain exponentially weighted average by 1.35% on points, 3.8% on assists and 8% on threes (where it is not used), and level on rebounds.
+   - That average was picked as the best of five controls **after** seeing these outcomes, which flatters it. The conclusion does not depend on the pick: M1 ranks below at least three of the five controls on points, assists and threes. The comparisons with the original and pre-trial forecasts were pre-specified (§2.1).
    - Routing assists to M1 made production assists forecasts about 3.5% worse than the pre-trial forecast.
    - The retrospective M1 advantage reversed on untouched dates (§2.1).
 2. **M1's distributions are too wide, and its means too compressed towards group averages** (§2.2, W1–W3). Both trace to specific estimation choices in `src/model-engineering/m1.ts`:
    - an unweighted, moment-based prior strength that sits on its hand-set bounds (30 / 600);
    - a single over-dispersion term, estimated around a different rate, which inflates variance for high-minute players (points variance ratio 2.2 at 28+ minutes).
 3. **Earlier "80% coverage" figures were inflated** by a discrete-quantile artefact. Correct PIT coverage is about 0.82, not about 0.90 (W6).
-4. **Production probabilities lose to the de-vigged market on every prop.** For points, rebounds and assists they add no information beyond the price (§2.3).
-5. **Selection amplifies this.** Where the model disagrees most with the market, it is about 19 points overconfident. Issued picks won 45–50% against stated 61–64%. M2 selects with a separate, unshrunk projection model that was more overconfident than M1 on the same picks (W5, W10).
+4. **Production probabilities lose to the de-vigged market on every prop.** For points, rebounds and assists they add little information beyond the price. On the side the model favours, the hit rate is only about 2 points above the market's probability, against the 7–21 points it claims (§2.3).
+5. **Selection amplifies this.** Where the model disagrees most with the market, it is about 19 points overconfident. Issued picks won 45–50% against stated 61–64%.
+
+   I recomputed M2's own selection model exactly (identical hashes on all 99 issued checks) for every stored quote. It turns out to be calibrated as a forecast: on one-sided alternate lines its probabilities match hit rates across the range, and its CRPS beats M1 on points and assists.
+
+   But on the quotes it would select it claims 0.64 and +28% EV, while hitting 0.50, close to the market. In the pre-registered near-threshold band, realised units were −8.5%. Claimed EV barely predicts realised return. The failure is selecting on noisy estimated edges (optimizer's curse), not miscalibration of the whole forecast (§2.3a, W5, W10).
 6. **Earlier challengers did not fail on merit.**
-   - The shared release gate could not pass by construction.
+   - The shared release gate could not pass. Every caller sets its independent-calibration flag to `false` deliberately, and no code path sets it to `true`.
    - The tests had 2–5 dates when 30+ were needed to detect realistic effects.
    - One challenger's test set contained no case where it differed from its baseline.
    - The V1.5 threes model, the one challenger with consistent seen evidence (−1.5% CRPS), was blocked by a rule that could never be satisfied (§2.5).
@@ -195,6 +204,17 @@ Paired differences on identical player-games (negative favours the first model),
 3. Rebounds is the only prop where M1 is at least level: its log score is slightly better than legacy.
 4. For threes, production (season-shrunk) is about as good as the best simple control, and M1 would be 7–8% worse. Keeping threes off M1 was correct.
 
+**Caveat: the EWA baseline was chosen after seeing the data.** "Best simple control" (EWA) is the control with the lowest CRPS on these same outcomes, out of five (EWA, season-shrunk, hierarchical NB, last-10, last-5; `analyse.ts`). Picking the best of five after the fact flatters the control, so the M1 − EWA column overstates M1's deficit somewhat. The conclusion does not rest on it:
+- **Pre-specified comparisons.** The original V1.4.7 and pre-trial production columns were chosen before any outcome was read. M1 loses significantly to both on assists, and neither loss is significant on points.
+- **Rank among all five controls:**
+
+| Prop | Controls with lower CRPS than M1 | M1 beats |
+|---|---|---|
+| Points | EWA 3.148, season-shrunk 3.159, last-10 3.174, hierarchical NB 3.186 (M1 3.190) | last-5 (3.290) |
+| Rebounds | EWA 1.2895 (M1 1.2899) | season-shrunk, hierarchical NB, last-10, last-5 |
+| Assists | EWA 0.926, season-shrunk 0.927, hierarchical NB 0.931, last-10 0.946 (M1 0.961) | last-5 (0.976) |
+| Threes | all five (best 0.591, worst 0.633; M1 0.639) | none |
+
 The M1 advantage reported retrospectively (`docs/CONTINUE-MODEL-ENGINEERING.md`: CRPS against EWA −1.3% points, −1.2% rebounds, −1.3% assists, on 16 inspected dates) **reversed prospectively**: +1.35%, +0.03% and +3.83%. That is the expected signature of development on seen dates.
 
 ### 2.2 Where the error comes from
@@ -239,7 +259,7 @@ M1 decomposition. The effective rate is mean ÷ predicted minutes; the "oracle m
 - For each quote (player, prop, line, book) I took the last two-sided pregame snapshot stored in `experimental_candidates`, with the production probability that was attached at the time:
   - the frozen M1 artifact for points, rebounds and assists (model id `46b6bf59…`, as in `frozen-m1.json`);
   - `incumbent-threes-refresh/1` for threes (`src/suggestions/engine.ts:120`, checked on samples across the window).
-- All stored pairs are standard markets on half-point lines, so pushes are impossible. The market is de-vigged multiplicatively; power de-vig agrees to within 0.0003 in Brier.
+- **Every two-sided pair is a standard market** on a half-point line, so pushes are impossible. Most stored candidates are alternate lines, but those are one-sided: the opposite side was never captured, so they cannot be de-vigged. They are analysed separately against realised hit rates in §2.3a. The market is de-vigged multiplicatively; power de-vig agrees to within 0.0003 in Brier.
 - Books quoting the same line are averaged, giving one row per line.
 - Trial-period figures cover 21 dates and 7,002 lines. The 3 pre-trial dates (559 lines) show the same pattern but are too few to report.
 
@@ -247,7 +267,7 @@ M1 decomposition. The effective rate is mean ÷ predicted minutes; the "oracle m
 
 Production probabilities against the de-vigged market (trial period; date-cluster 95% intervals):
 
-| Prop | Lines | Brier: model / market | Model − market, Brier | Model − market, log loss | Logistic calibration slope: model / market | Model coefficient given market (0 = adds nothing) |
+| Prop | Lines | Brier: model / market | Model − market, Brier | Model − market, log loss | Logistic calibration slope: model / market | Model coefficient given market (0 = no information beyond the market) |
 |---|---:|---|---|---|---|---|
 | Points (M1) | 2,609 | 0.2553 / 0.2488 | **+0.0065** [+0.002, +0.010] | +0.015 [+0.006, +0.023] | **0.15** / 2.0 | 0.05 [−0.08, +0.21] |
 | Rebounds (M1) | 1,728 | 0.2519 / 0.2458 | **+0.0061** [+0.001, +0.010] | +0.013 [+0.003, +0.022] | **0.38** / 1.3 | 0.11 [−0.09, +0.40] |
@@ -257,7 +277,7 @@ Production probabilities against the de-vigged market (trial period; date-cluste
 **Confirmed (data).**
 1. **On every prop, production's P(over) is worse than the de-vigged market** (significant for points, rebounds and assists).
 2. **Its departures from the market are mostly noise.** A calibration slope of 0.11–0.38 means the model's deviations from 50% are about three to nine times too large.
-3. **Given the market price, M1's probability adds no detectable information** for points, rebounds or assists.
+3. **Given the market price, M1's probability adds little information** for points, rebounds or assists. Each coefficient is small and its interval includes zero. The gap table below shows a small amount of signal when props are pooled: on the side the model favours, hit rates are about 2 points above the market's probability (0.52–0.525 against 0.50; intervals just above 0.50 for gaps of 0.05–0.15). That is far below the 7–21 points the model claims.
 4. **The exception is threes,** the season-shrunk model (coefficient 0.27, interval above 0).
 
 **Selection effect (the winner's curse).** For each standard line, take the side the production model favours over the market and group by how far it disagrees (all 24 dates):
@@ -271,7 +291,7 @@ Production probabilities against the de-vigged market (trial period; date-cluste
 
 The realised hit rate stays near the market's probability regardless of how strongly the model disagrees. Where the model claims a 0.15+ edge, it is about 19 points overconfident.
 
-Selection-relevant groups (side level, one row per book, odds ≥ 1.75, all 24 dates):
+Groups defined by the **production forecast's** EV (side level, one row per book, odds ≥ 1.75, all 24 dates). The selection model's own EV is analysed in §2.3a:
 
 | Group | Side-rows | Mean model P | Mean market P | Hit rate [95%] |
 |---|---:|---:|---:|---|
@@ -293,9 +313,17 @@ Selection-relevant groups (side level, one row per book, odds ≥ 1.75, all 24 d
 | All graded | 10,840 | +0.19 | 1.60 | .527 / .818 / .957 | .075 |
 | Issued (all policies; 164 of 243 matched) | 164 | +0.29 | 1.92 | .576 / .818 / .955 | .085 |
 | Issued M2 | 48 | +0.39 | 2.27 | .622 / .823 / .971 | .042 |
-| Near threshold (standard lines) | 2,417 | +0.40 | 1.86 | .560 / .842 / .966 | .065 |
+| Pre-registered near-threshold band (projection EV, §2.3a) | 1,565 | +0.38 | 1.86 | .554 / .838 / .962 | .066 |
+| Would qualify on the reproduced gates (§2.3a) | 1,169 | −0.11 | 1.73 | .529 / .820 / .960 | .092 |
 | Model–market gap ≥ 0.10 | 1,600 | **−0.39** | 1.38 | .509 / .802 / .953 | **.111** |
 | Model–market gap < 0.03 | 1,547 | +0.39 | 1.82 | .554 / .853 / .966 | .057 |
+
+**Why only 164 of 243 issued player-games match.** The M1 journal's graded window starts on 25 Nov:
+- 71 unmatched picks were issued on 22–24 Nov, before the window;
+- 7 were M2 picks on a 19 Dec fixture that had not been graded in the journal when I extracted (hence 48 of 55 M2 picks);
+- 1 was a pre-M2 pick for a player not graded on that fixture.
+
+Every M2 pick on a graded date matched. The issued rows therefore under-represent the pre-M2 policies of 22–24 Nov.
 
 **Interpretation.**
 - **Confirmed (data):**
@@ -306,7 +334,88 @@ Selection-relevant groups (side level, one row per book, odds ≥ 1.75, all 24 d
 
   A fix therefore needs **shrinking the forecast location towards the market-free consensus** (pooled rates, combination with simple controls: E1, E2) **and** a selection-stage correction for selecting on estimated edge (E6), not sharper intervals alone.
 
-**Deviation from pre-registration.** The pre-registered near-threshold band was defined by projection EV (`metrics.modelEV`), but projection EV is not stored on candidate quotes. I used the production-forecast EV instead, as stated before outcomes were read. Recomputing projection EV for all candidates is a follow-up (Phase 2).
+### 2.3a The selection model, recomputed for every stored quote
+
+This section measures the probabilities and EV that M2 selection actually uses, on every stored candidate quote. It replaces the earlier deviation from the pre-registration, which had used the production forecast's EV because projection EV is not stored on quotes.
+
+**Method** (`scripts/forecasting-review/extract-projection.ts`, read-only and guarded like the other extracts).
+- **Snapshots:** for every quote (player-game, prop, market, line, book, side) among the 1.04 M stored candidate rows, I took the last pregame snapshot.
+- **Forecasts:** I resolved each snapshot's archived forecast exactly as production does (`resolveArchivedForecast`, `src/opportunities/journal.ts:39`): `injury_paper_forecasts`, then `experimental_forecasts`, then the M1 trial journal.
+- **Computation:** I ran production's own `alternateHistory` and `projectOutput` (`projection-first-rate-minutes/1.0.1`) against an in-memory read-only copy of the as-of logs. The one simplification is that receipts are checked for existence rather than re-hashed.
+- **Gates:** the reproduced numeric gates are price ≥ 1.75, predictive median on the winning side, projection EV > 0, lower-quartile EV > 0, last game within 30 days, and no team change. The other policy gates (injury holds, exposure, market family, trial qualification) are not reproduced.
+
+**Reproduction check (confirmed).** Each of the 99 issued suggestions that stored a projection (55 M2, 44 pre-M2) recomputes to an **identical projection report hash**, with zero difference in win probability. The recomputation is the production calculation, not an approximation of it.
+
+**Coverage.**
+- **Recomputed:** 251,836 quote sides, of which 45,199 are standard (two-sided) and 206,637 alternate (one-sided). 231,543 are decided (won or lost); there were no pushes.
+- **Not recomputed:**
+  - 34,502 sides had no forecast attached;
+  - 3,532 sides had a forecast I could not find (mostly 22–23 Nov);
+  - 1,999 sides had unresolved history or minutes (`PROJECTION_HISTORY_OR_MINUTES_UNRESOLVED`).
+
+Alternate quotes exist only from 25 Nov. Below, rows are collapsed over books to one per (player-game, prop, line, side), trial period only.
+
+**Probability calibration against outcomes.** "Production" is M1 for points, rebounds and assists, and the season-shrunk model for threes.
+
+| Market | Prop | Lines | Mean projection P | Mean production P | Hit rate | Bookmaker implied | Slope: projection / production | Brier: projection − production [95%] |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| Alternate (one-sided) | Points | 21,168 | 0.423 | 0.420 | 0.423 | 0.468 | 0.91 / 1.27 | −0.0024 [−0.0055, −0.0002] |
+| | Rebounds | 8,990 | 0.391 | 0.389 | 0.390 | 0.449 | 1.02 / 1.04 | −0.0007 [−0.0024, +0.0014] |
+| | Assists | 6,874 | 0.370 | 0.362 | 0.363 | 0.422 | 1.03 / 1.02 | **−0.0083** [−0.0114, −0.0059] |
+| | Threes | 4,914 | 0.333 | 0.311 | 0.325 | 0.373 | 1.01 / 1.00 | +0.0003 [−0.0010, +0.0022] |
+| Standard (two-sided, both sides) | All props | 11,931 | — | — | — | — | **0.39 / 0.33** (market 1.16) | −0.0015 [−0.0041, +0.0010]; projection − market **+0.0069** [+0.0022, +0.0102] |
+
+Reliability by probability bin (trial, all props). Actual hit rate [95%] against the mean stated probability:
+
+| Bin | Alternate: projection P → hit | Alternate: production P → hit | Standard: projection P → hit | Standard: production P → hit |
+|---|---|---|---|---|
+| 0.0–0.1 | 0.052 → 0.055 [0.043, 0.066] | 0.055 → 0.052 | — | — |
+| 0.1–0.2 | 0.146 → 0.141 | 0.148 → **0.114** | 0.165 → 0.349 | 0.166 → 0.488 |
+| 0.2–0.3 | 0.248 → 0.245 | 0.247 → **0.220** | 0.263 → 0.413 | 0.262 → 0.411 |
+| 0.3–0.4 | 0.349 → 0.348 | 0.348 → 0.345 | 0.359 → 0.432 | 0.359 → 0.445 |
+| 0.4–0.5 | 0.449 → 0.455 | 0.449 → 0.467 | 0.453 → 0.480 | 0.454 → 0.486 |
+| 0.5–0.6 | 0.549 → 0.567 | 0.549 → **0.587** | 0.547 → 0.520 | 0.546 → 0.514 |
+| 0.6–0.7 | 0.650 → 0.639 | 0.650 → **0.697** | 0.641 → **0.568** [0.546, 0.592] | 0.641 → 0.555 |
+| 0.7–0.8 | 0.750 → 0.746 | 0.750 → **0.799** | 0.737 → **0.588** [0.522, 0.655] | 0.738 → 0.589 |
+| 0.8–0.9 | 0.851 → 0.848 | 0.848 → 0.866 | 0.835 → 0.651 | 0.834 → 0.512 |
+| 0.9–1.0 | 0.942 → **0.912** [0.898, 0.928] | 0.924 → 0.920 | — | — |
+
+**Pre-registered near-threshold band and the would-qualify set.** Side level, one row per book; all reproduced numeric gates except EV pass, odds ≥ 1.75.
+
+| Group | Side-rows | Dates | Mean projection P (no push) | Mean de-vigged market P (standard) | Hit rate [95%] | Claimed EV | Realised units per pick [95%] |
+|---|---:|---:|---:|---:|---|---:|---|
+| **Pre-registered band:** projection EV within ±5% | 6,771 | 21 | 0.538 | 0.502 | 0.491 [0.468, 0.523] | +0.002 | **−0.085** [−0.128, −0.028] |
+| Would qualify: every reproduced gate passes | 6,736 | 21 | **0.636** | 0.489 | 0.497 [0.461, 0.549] | **+0.280** | −0.006 [−0.077, +0.097] |
+| … standard lines only | 4,076 | 21 | 0.659 | 0.489 | 0.517 [0.485, 0.560] | +0.260 | −0.009 [−0.070, +0.073] |
+| … alternate lines only | 2,660 | 18 | 0.600 | — (implied 0.466) | 0.467 [0.412, 0.553] | +0.310 | −0.000 [−0.112, +0.184] |
+| … also recorded trial-eligible | 689 | 17 | 0.616 | 0.490 (142 paired) | 0.575 [0.427, 0.633] | +0.336 | +0.21 [−0.08, +0.33] |
+
+Claimed against realised EV (odds ≥ 1.75, non-EV gates pass): claimed EV of −0.07, −0.02, +0.02, +0.07, +0.15, +0.29 and +0.70 by bin, against realised units of −0.07, −0.10, −0.07, −0.06, −0.01, −0.01 and −0.15. Every realised interval overlaps the others.
+
+**Distributional calibration of the projection** (latest forecast per quoted player-game, trial period). This is the population with market quotes, so it is weighted towards higher-minute players.
+
+| Prop | Player-games | CRPS: projection / production | Projection − production [95%] | Variance ratio: projection / production | PIT cover 50 / 80 / 95: projection |
+|---|---:|---|---|---|---|
+| Points | 1,449 | 3.300 / 3.378 | **−0.078** [−0.124, −0.039] | 1.02 / 1.88 | .464 / .761 / .921 |
+| Rebounds | 1,233 | 1.409 / 1.412 | −0.003 [−0.018, +0.017] | 1.12 / 1.11 | .531 / .815 / .955 |
+| Assists | 1,191 | 1.054 / 1.107 | **−0.053** [−0.075, −0.029] | 1.19 / 1.19 | .522 / .818 / .958 |
+| Threes | 952 | 0.737 / 0.735 | +0.002 [−0.005, +0.012] | 1.16 / 1.04 | .515 / .803 / .952 |
+
+**What this shows.**
+- **Confirmed (data).**
+  1. **As a forecast, the selection model is reasonably calibrated, and better than M1.** On one-sided alternate lines, its probabilities match realised hit rates across the whole range. Calibration slopes are 0.91–1.03; the largest bin error is 0.03, at 0.9–1.0.
+
+     M1's alternate probabilities are pulled towards the middle: 0.15 → 0.11 and 0.75 → 0.80. That is the over-wide distribution of W1 seen at the threshold level.
+
+     The projection's CRPS beats M1 on points (−2.3%) and assists (−4.8%) and is level on rebounds and threes. This fits with §2.1: a recency-weighted per-player rate beats M1's pooled rate.
+  2. **Where selection looks, it is overconfident.** On standard lines its departures from the market are mostly noise: slope 0.39 against the market's 1.16, and Brier worse than the market. Quotes passing every reproduced gate claim a mean 0.64 probability and +28% EV, but hit 0.50, close to the market's 0.49, for roughly break-even realised units.
+
+     In the pre-registered band (claimed EV ≈ 0), realised units were −8.5% (interval below zero) and the hit rate was 4.7 points below the stated probability.
+
+     Claimed EV is close to uninformative about realised return across a 0.77 range.
+  3. **The gap between stated and realised probability is a selection effect, not a calibration failure of the whole forecast.** The same model that is calibrated across all alternate lines is about 14 points overconfident on the quotes it would select. This is the optimizer's curse (Smith & Winkler 2006): selecting the largest estimated edges selects estimation error.
+- **Not established.** The recorded trial-eligible subset (689 side-rows, 17 dates) shows +0.21 units, with an interval that includes zero. It is too small, and too strongly selected, to read as an edge.
+- **Implication for E6.** The selection layer should keep (or adopt) a calibrated forecast, and shrink estimated edges towards the market, or at least towards zero, in proportion to their estimation noise before ranking. Raising the EV threshold alone would not help, because claimed EV barely predicts realised return.
 
 ### 2.4 Confirmed weaknesses and root causes
 
@@ -316,22 +425,22 @@ Selection-relevant groups (side level, one row per book, odds ≥ 1.75, all 24 d
 | W2 | M1 over-shrinks assists and threes towards a minutes-band average | Mean-calibration slopes 1.10 / 1.21 / 1.25 rise with κ 76 / 363 / 600, while EWA ≈ 1 (§2.2). The deficit against EWA is concentrated at 15+ projected minutes (assists 28+: +0.077; threes 15–28: +0.066) | κ = clip(rate / between, 30, 600) with an unweighted between-player variance that subtracts rate / mᵢ (`m1.ts:46-49`). Low-exposure players make it collapse, falling back to 600 when it is ≤ 0. The prior mean is a **minutes-band** rate, so a guard and a centre with equal minutes share a prior for assists and threes | **Confirmed (code + data)** |
 | W3 | The prior strength sits on its bounds | Deployed κ: points 30, threes 600 (`frozen-m1.json`) | Same as W2; the bounds were set by hand (`m1.ts:47-49`) | **Confirmed (code)** |
 | W4 | Points forecasts are too high (+0.53) | Bias is almost entirely the rate component (§2.2) | **Hypothesis:** the role-band rates (high band 0.563 per minute, against a league rate of 0.482) combined with κ = 30 and the minutes–rate slope (0.0117) push stars upward | Hypothesis (E1 ablation) |
-| W5 | The selection model has no shrinkage and ignores M1's distribution | +0.5-count prior on current-season, current-team games only (`projection.ts:11`); M1 is used only for minutes (`policy.ts`) | Design. Short histories (10–20 games) give noisy, extreme rates exactly where EV ranking selects | **Confirmed (code)**; consequences in §2.3 |
+| W5 | The selection model has no shrinkage and ignores M1's distribution | +0.5-count prior on current-season, current-team games only (`projection.ts:11`); M1 is used only for minutes (`policy.ts`) | Design. Short histories (10–20 games) give noisy, extreme rates exactly where EV ranking selects. Recomputed exactly (§2.3a), it is calibrated across all quotes and beats M1 on points and assists CRPS. Its failure is overconfidence on the quotes it selects (0.64 claimed, 0.50 realised) | **Confirmed (code + data)** (§2.3, §2.3a) |
 | W6 | Coverage was measured with a biased metric | The legacy "80%" reads .87–.94 where PIT coverage is .82 (§2.1). Earlier docs reported 89–92% "80% coverage" as reassurance (`docs/model-first-diagnosis.md`) | Inclusive 10%/90% quantiles of a discrete distribution (`src/research/scoring.ts:8`) | **Confirmed (code + data)**; a unit test reproduces it on a calibrated forecast (`tests/forecasting-review-tooling.test.ts`) |
 | W7 | The injury layer's replacement path cannot fire | The starter flag is null for all 10,840 targets; replacement requires a confirmed starter and 10 identical-absence games (`forecast.ts:33-34`, `context.ts:3`) | Data availability (projected lineups need a paid tier, `docs/source-capabilities.md:22`); policy minimum | **Confirmed (code + data)**. Every material role change is held, so issued selections exclude these cases by construction |
 | W8 | No information beyond the player's own history | M1 manifest (`m1.ts:68`): no opponent, pace, rest, home, own-injury or lineup effects. Listed players play 1.1 fewer minutes | Design | **Confirmed (code)**; effect sizes partly measured (§2.2) |
 | W9 | Threes production has no minutes or attempts structure | `features.ts:37`, `models.ts:19-20` | Design | **Confirmed (code)**. Despite this it is near the best control; V1.5's structured model beat it retrospectively by 1.5% (§2.5) |
-| W10 | Probabilities are overconfident exactly where selection looks | Hit rate about 0.52 where the model claims 0.63–0.71; issued picks 0.45–0.50 against 0.61–0.64; M1 adds nothing to the market price for points / rebounds / assists (§2.3) | Selecting the largest estimated edges selects estimation error (optimizer's curse, Smith & Winkler 2006); no selection-stage shrinkage. Location error rather than width is a **hypothesis** | **Confirmed (data)** |
+| W10 | Probabilities are overconfident exactly where selection looks | Hit rate about 0.52 where the model claims 0.63–0.71; issued picks 0.45–0.50 against 0.61–0.64; M1 adds little to the market price for points / rebounds / assists (§2.3) | Selecting the largest estimated edges selects estimation error (optimizer's curse, Smith & Winkler 2006); no selection-stage shrinkage. Location error rather than width is a **hypothesis** | **Confirmed (data)** |
 
 ### 2.5 Why the earlier challengers failed
 
 | Candidate | What the stored evidence shows | Primary cause | Secondary causes |
 |---|---|---|---|
-| **Shared release gate** (used by shadow strategies, evidence-pooled, role-joint) | Every call passes `independentCalibration = false` (`src/strategy/evidence-research.ts:72`, `src/strategy/shadow.ts:39`), and the gate blocks unconditionally on that flag (`src/strategy/release-gates.ts:11`) | **Evaluation method: the gate cannot be passed** | It also requires a strictly negative clustered CRPS interval and point-estimate Brier and log-loss improvements, three correlated conditions |
-| **V1.5 threes** (minutes × attempts NB × beta-binomial conversion) and boosted minutes | Seen replay, 4 folds, 3,782 player-games, 28 dates: threes −1.46% CRPS [interval below 0], Brier −1.5%, log loss −1.8%; assists −0.07% [below 0]; rebounds −0.20% [includes 0]; points +0.75% worse (`docs/v15-production-upgrade.md:31-40`) | **Evaluation method**: `HISTORICAL_RECEIPT_ASOF_EVIDENCE_MISSING` can never be satisfied for history before 21 Nov; the ≥30-untouched-date rule could not be met with prospective collection starting late November (`src/v15/promotion.ts:3`) | Its prospective shadow journal (`.local/v15/candidates.sqlite`) is no longer on disk, so prospective V1.5 evidence cannot be measured now. Points used M1's minutes engine (`threes.ts:36`) and inherits W1. **The failure is not evidence the method is unsuitable; on threes the evidence favours it** |
-| **Prequential rate/minutes** (`src/strategy/adaptive.ts`) | Selects a half-life per player from {3, 5, 10, 20, season} on that player's own earlier games (`:13`) | **Design**: per-player model selection on 5–60 games overfits, and the output is a **Poisson** mixture (`countDistribution(..., null)`, `:16`) with no over-dispersion or rate uncertainty, so it is under-dispersed | Unpassable shared gate |
-| **Evidence-pooled** | Identical to its baseline on all 238 replay targets, because every player had ≥10 games and the mixture weight became 1 (`evidence-model.ts:39`); prospective registration began 19 Dec 01:33 UTC with 0 generated (`.local/evidence-role-20261219/`) | **Evaluation design**: the test population contained no case where the method differs | Unpassable gate; its baseline is the selection projection model, not M1 |
-| **Role-joint** | Point estimate CRPS −0.011 on the same 238 targets, but only 9 fixtures and 5 dates | **Sample size** (below the gate's own 10-fixture minimum) and the unpassable gate | **Design**: each matched game gets its own Gamma(y + 0.5) rate with no pooling towards the player's usual rate (`evidence-model.ts:47`), making the component very noisy |
+| **Shared release gate** (used by the shadow, adaptive/prequential, evidence-pooled and role-joint candidates) | All three call sites pass the literal `false` for `independentCalibration` (`src/strategy/evidence-research.ts:72`; the shadow and adaptive gates at `src/strategy/shadow.ts:39`), and the gate blocks whenever that flag is false (`src/strategy/release-gates.ts:11`). The `false` is deliberate: the gate is documented as a conservative diagnostic that "never activates a model" (`release-gates.ts:3-5`), and no independent calibration study existed. But no code path, configuration or recorded evidence can set it to `true` | **Evaluation method: as built, the gate has no route to a pass**, whatever the candidate's evidence | It also requires a strictly negative clustered CRPS interval and point-estimate Brier and log-loss improvements, three correlated conditions |
+| **V1.5 threes** (minutes × attempts NB × beta-binomial conversion) and boosted minutes | Seen replay, 4 folds, 3,782 player-games, 28 dates: threes −1.46% CRPS [interval below 0], Brier −1.5%, log loss −1.8%; assists −0.07% [below 0]; rebounds −0.20% [includes 0]; points +0.75% worse (`docs/v15-production-upgrade.md:31-40`) | **Evaluation method**: `HISTORICAL_RECEIPT_ASOF_EVIDENCE_MISSING` can never be satisfied for history before 21 Nov; the ≥30-untouched-date rule could not be met with prospective collection starting late November (`src/v15/promotion.ts:3`) | Its prospective shadow journal `.local/v15/candidates.sqlite` (12.2 GB) is missing because it was retired on 9 Dec 2026 at 21:29 UTC, in storage-overhaul batch 3. Its seven tables had first been exported, with hash-chain proofs, into `.local/historical-evidence/retired-models.sqlite` as source 12 (`.local/overhaul-final-20261210/retired-archive-retirement-batches.jsonl`). The archive holds 44,797 `v15_forecasts` rows, so **prospective V1.5 evidence is still measurable** from the archive (Phase 2 follow-up; not scored here). Points used M1's minutes engine (`threes.ts:36`) and inherits W1. **The failure is not evidence the method is unsuitable; on threes the evidence favours it** |
+| **Prequential rate/minutes** (`src/strategy/adaptive.ts`) | Selects a half-life per player from {3, 5, 10, 20, season} on that player's own earlier games (`:13`) | **Design**: per-player model selection on 5–60 games overfits, and the output is a **Poisson** mixture (`countDistribution(..., null)`, `:16`) with no over-dispersion or rate uncertainty, so it is under-dispersed | The shared gate, which has no route to a pass |
+| **Evidence-pooled** | Identical to its baseline on all 238 replay targets, because every player had ≥10 games and the mixture weight became 1 (`evidence-model.ts:39`); prospective registration began 19 Dec 01:33 UTC with 0 generated (`.local/evidence-role-20261219/`) | **Evaluation design**: the test population contained no case where the method differs | The shared gate has no route to a pass; its baseline is the selection projection model, not M1 |
+| **Role-joint** | Point estimate CRPS −0.011 on the same 238 targets, but only 9 fixtures and 5 dates | **Sample size** (below the gate's own 10-fixture minimum) and the shared gate, which has no route to a pass | **Design**: each matched game gets its own Gamma(y + 0.5) rate with no pooling towards the player's usual rate (`evidence-model.ts:47`), making the component very noisy |
 | **19 Dec count-CDF calibration** (selected identity) | Fitted on 669 targets from 3 dates (2–4 Dec), validated on 1 date, tested on 1 (`docs/storage-lifecycle-shadow.md:21`) | **Power**: 3 dates can detect only changes of roughly 3–8% CRPS (the 22-date minimum detectable effect × √(22/3); §2.6) | **Family mismatch**: one bias and temperature on the logit CDF (`cdf-calibration.ts:6-14`) cannot fix dispersion that depends on minutes (W1); the grid's sharpest temperature is 0.8, with an identity penalty. Identity being selected says nothing about whether calibration is needed |
 | **M1 itself** (promoted to the owner trial) | Retrospective advantage reversed prospectively (§2.1) | **Evaluation method**: development and selection on 16 inspected dates; no prospective gate before routing | W1, W2 |
 
@@ -424,10 +533,10 @@ history ─────────────────────► [B] r
 |---|---|---|---|---|---|
 | **E1** | Refit M1's rate prior with an exposure-weighted, marginal-likelihood κ and a prop-specific reference group, and re-estimate dispersion by NB likelihood as a function of μ (fixes W1–W3). Ablate each part separately, to attribute the effect between W1 and W2 | Assists −3 to −5%, threes −5 to −8% (closing most of the gap to EWA), points −1 to −2% (via dispersion), rebounds about 0 to −1% | Stored box scores and the journal targets (available) | Low: one model module plus a scoring harness | Low. Retrospective first, then shadow |
 | **E2** | Fixed-weight combination of M1-refit (E1) with EWA and season-shrunk beats each component | A further −0.5 to −1.5%, mainly via robustness | Stored control PMFs (available) | Very low | Low; equal weights avoid fitting noise |
-| **E3** | Threes: an attempts × beta-binomial model (V1.5 design, minutes from the E1-fixed engine) beats season-shrunk | −1 to −2% (V1.5 replay: −1.46%) | Three-point attempts in box scores (available) | Low: existing code in `src/v15/threes.ts` | Low; needs prospective evidence because of earlier seen replays |
+| **E3** | Threes: an attempts × beta-binomial model (V1.5 design, minutes from the E1-fixed engine) beats season-shrunk | −1 to −2% (V1.5 replay: −1.46%) | Three-point attempts in box scores (available). First, score the archived prospective V1.5 shadow forecasts (44,797 `v15_forecasts` rows in `retired-models.sqlite`, source 12) against outcomes | Low: existing code in `src/v15/threes.ts`; archive read only | Low; needs prospective evidence because of earlier seen replays. The archived shadow forecasts may supply some of it |
 | **E4** | Minutes: estimated discount, own injury status (listed −1 minute) and a horizon term reduce minutes RMSE; propagate the effect to the props | Minutes RMSE −3 to −6%; points and rebounds −0.5 to −1% | Injury reports with timestamps since 21 Nov (available); forecast horizon (available) | Medium | Medium: injury-status effects are confounded by playing-time decisions |
 | **E5** | Change-point (run-length) minutes model in place of the fixed ×1.25 team-change and 10-identical-game rule | Tail misses (8+ minutes) reduced; average effect small | Minutes sequences (available) | Medium | Medium: role changes are rare per player, so small samples |
-| **E6** | Selection-effect correction: shrink the selection model's win probabilities (or use the E1 forecast) and check calibration on issued and near-threshold sets | Better issued-set calibration; effect on profit unknown | Issued, candidate and price records (available, small) | Low to analyse; **production change** to apply | Policy change needs owner approval; the sample of issued results is small |
+| **E6** | Selection-effect correction: before ranking, shrink each estimated edge towards the market (or zero) in proportion to its estimation noise, using the E1/E2 forecast. Evaluate on the recomputed would-qualify and near-threshold sets (§2.3a), where claimed EV currently barely predicts realised return | Stated probabilities on selected quotes move from about 0.64 to close to realised; fewer selections; effect on realised return unknown | Issued, candidate and price records (available, small) | Low to analyse; **production change** to apply | Policy change needs owner approval; the sample of issued results is small |
 | **E7** | Opponent per-minute allowance by prop (shrunk) | 0 to −1%, mainly rebounds | Team box totals (partly retained; needs a check) | Medium | Low |
 | **E8** | Minutes-band CDF temperature calibration after E1 | 0 to −1% CRPS; better threshold reliability | Rolling window of graded PMFs (available) | Low | Low |
 | **E9** | Pace adjustment | Small | Possession inputs (FGA, FTA, OREB, TOV) are **not** in the stored logs (§6) | Needs a source change | — |
@@ -481,16 +590,17 @@ history ─────────────────────► [B] r
 - Unit tests (`tests/forecasting-review-tooling.test.ts`) cover the allowlist, the authorizer, transaction handling, every guard block reason, scoring and the de-vig helpers.
 
 **Non-interference.**
-- Four snapshots: baseline, before each extraction, and after.
+- Six snapshots: baseline, before each of the three extractions, and after the second and third.
 - All six EdgeLab launchd services kept the same PIDs throughout.
 - Production WAL sizes stayed constant while their modification times advanced (signals 53.58 MB; engineering shadow 9.58 MB; performance 4.35 → 4.43 MB from the service's own writes). Checkpoints continued, so no read snapshot was pinned.
 - No database was copied. No provider, Odds API or Telegram request was made.
 
 **Private files.**
-- Row-level scores (`scores.jsonl.gz`, 3.1 MB) and market rows (`market.jsonl.gz`, 0.6 MB) are in `.local/forecasting-review/`, with identifiers one-way hashed. They are not committed, and will be deleted when Phase 2 ends.
+- Row-level scores (`scores.jsonl.gz`, 3.1 MB), market rows (`market.jsonl.gz`, 0.6 MB) and recomputed selection-model rows (`projection.jsonl.gz`, 5.8 MB) are in `.local/forecasting-review/`, with identifiers one-way hashed. They are not committed, and will be deleted when Phase 2 ends.
 - `preregistration.json` records the selection-effect bands, written before those outcomes were read.
 
 **Reproduce.**
 - `node --import tsx scripts/forecasting-review/extract-scores.ts`
 - `node --import tsx scripts/forecasting-review/extract-market.ts`
-- Then `analyse.ts` and `analyse-market.ts`. The extraction scripts wait for production to be idle.
+- `node --max-old-space-size=4096 --import tsx scripts/forecasting-review/extract-projection.ts` (about 23 minutes; it also runs the reproduction check against issued suggestions)
+- Then `analyse.ts`, `analyse-market.ts` and `analyse-projection.ts`. The extraction scripts wait for production to be idle.

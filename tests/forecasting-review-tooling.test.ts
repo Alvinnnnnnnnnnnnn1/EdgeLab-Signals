@@ -176,3 +176,39 @@ test('logistic recovers known coefficients and the line collapse drops integer l
   assert.equal(lines[0].books, 2); assert.equal(lines[0].y, 1); assert.equal(lines[0].type, 'standard');
   assert.ok(Math.abs(lines[0].pMkt - (0.5 + (1 / 2 / (1 / 2 + 1 / 1.8))) / 2) < 1e-9);
 });
+
+test('history adapter serves only the production logs query, as of the cutoff, newest first', async () => {
+  const { historyAdapter } = await import('../scripts/forecasting-review/extract-projection');
+  const { hash } = await import('../src/core/domain');
+  const receipt = { hash: 'r1', provider: 'x' };
+  const logs = new Map([['p', [
+    { id: 'a', observedAt: '2026-12-01T00:00:00Z', body: '{"n":1}' },
+    { id: 'c', observedAt: '2026-12-03T00:00:00Z', body: '{"n":3}' },
+    { id: 'b', observedAt: '2026-12-03T00:00:00Z', body: '{"n":2}' },
+    { id: 'd', observedAt: '2026-12-05T00:00:00Z', body: '{"n":4}' },
+  ]]]);
+  const a = historyAdapter(logs, new Set(['r1']), new Set([hash(receipt)]));
+  const sql = 'SELECT id,body FROM logs WHERE player_id=? AND observed_at<=? ORDER BY observed_at DESC,id DESC';
+  assert.deepEqual(a.db.prepare(sql).all('p', '2026-12-04T00:00:00Z').map(r => r.id), ['c', 'b', 'a']);
+  assert.deepEqual(a.db.prepare(sql).all('q', '2026-12-04T00:00:00Z'), []);
+  assert.throws(() => a.db.prepare('SELECT * FROM logs'), /ADAPTER_UNEXPECTED_SQL/);
+  assert.equal(a.hasReceipt(receipt), true);
+  assert.equal(a.hasReceipt({ hash: 'r1', provider: 'y' }), false);
+  assert.equal(a.hasReceipt({ hash: 'r2', provider: 'x' }), false);
+});
+
+test('side collapse keeps decided sides, averages books and conditions on no push', async () => {
+  const { collapseSides } = await import('../scripts/forecasting-review/analyse-projection');
+  const base = { kind: 'quote' as const, d: '2026-12-01', fx: 'f', pl: 'p', prop: 'points', market: 'player_points_alternate', line: 19.5, side: 'over' as const, oppOdds: null, hoursBefore: 1, trial: null, projEV: 0, projConsEV: 0, prodPush: 0, gates: {}, minutes: 30 };
+  const lines = collapseSides([
+    { ...base, book: 'a', odds: 2, projWin: .5, projPush: 0, prodWin: .4, result: 'won' },
+    { ...base, book: 'b', odds: 2.5, projWin: .6, projPush: 0, prodWin: .5, result: 'won' },
+    { ...base, book: 'c', line: 20, odds: 2, projWin: .4, projPush: .2, prodWin: .4, result: 'push' },
+    { ...base, book: 'c', line: 21, odds: 2, projWin: .4, projPush: .2, prodWin: .4, result: 'lost' },
+  ]);
+  assert.equal(lines.length, 2);
+  const a = lines.find(l => l.hit === 1)!, b = lines.find(l => l.hit === 0)!;
+  assert.ok(Math.abs(a.proj - .55) < 1e-12 && Math.abs(a.prod! - .45) < 1e-12 && Math.abs(a.implied - .45) < 1e-12);
+  assert.ok(Math.abs(b.proj - .5) < 1e-12);
+  assert.equal(a.type, 'alternate'); assert.equal(a.mkt, null);
+});

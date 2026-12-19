@@ -95,7 +95,7 @@ function benchmark(lines: Line[]) {
 }
 
 /** Realised hit rates of the model-favoured side by size of the model–market disagreement. */
-function gapBins(rows: { d: string; pModel: number; pMkt: number; hit: number }[], edges: number[]) {
+export function gapBins(rows: { d: string; pModel: number; pMkt: number; hit: number }[], edges: number[]) {
   const out = [];
   for (let i = 0; i < edges.length - 1; i++) {
     const rs = rows.filter(r => { const g = r.pModel - r.pMkt; return g >= edges[i] && g < edges[i + 1]; });
