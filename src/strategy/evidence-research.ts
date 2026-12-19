@@ -30,9 +30,14 @@ export function runEvidenceResearch(s:Store,j:V16Journal,detail:ResearchJournal,
  assertMarketJournalOwner();
  installStrategy(s);const started=performance.now(),protocolId=hash([active.cohortId,EVIDENCE_PROTOCOL_HASH,EVIDENCE_IMPLEMENTATION_HASH]),prior=s.db.prepare('SELECT at FROM strategy_events WHERE id=?').get(protocolId),key='model:evidence-cursor:'+protocolId;
  if(!prior){append(s,protocolId,at,'EVIDENCE_PROTOCOL',{id:protocolId,at,cohortId:active.cohortId,protocol:EVIDENCE_PROTOCOL,protocolHash:EVIDENCE_PROTOCOL_HASH,implementationHash:EVIDENCE_IMPLEMENTATION_HASH,prospective:true,independentCalibration:false});s.set(key,Number(j.db.prepare('SELECT coalesce(max(rowid),0)n FROM paper_population').get()!.n));}
- const registeredAt=String(prior?.at??at),cursor=s.get<number>(key)??0;let generated=0,graded=0,expired=0,invalidated=0;
- const pending=j.db.prepare("SELECT rowid,id,at,json_extract(body,'$.revised.id')forecastId FROM paper_population WHERE rowid>?AND status='READY'AND json_extract(body,'$.cohortId')=? ORDER BY rowid LIMIT 1").all(cursor,study.id);
- for(const row of pending){if(performance.now()-started>=budgetMs)break;s.set(key,Number(row.rowid));const f=forecast(s,row.forecastId);if(!f||ms(row.at as string)<ms(registeredAt)||ms(at)>=ms(f.event.startsAt)-120000||ms(f.at)>ms(at))continue;
+ const registeredAt=String(prior?.at??at),cursor=s.get<number>(key)??0;let generated=0,graded=0,expired=0,invalidated=0,skippedPopulationHeaders=0;
+ // Skip obsolete headers in bounded batches. One-row catch-up would fall
+ // permanently behind a slate after an interruption. Large bodies are read
+ // only for a genuinely upcoming fixture; still fit at most ONE new target.
+ const pending=j.db.prepare("SELECT rowid,id,at,event_id,player_id,prop FROM paper_population WHERE rowid>?AND status='READY' ORDER BY rowid LIMIT 32").all(cursor);
+ for(const row of pending){if(performance.now()-started>=budgetMs||generated>=1)break;s.set(key,Number(row.rowid));const live=s.get<any>('live:fixture:'+String(row.event_id).split(':').at(-1));if(ms(row.at as string)<ms(registeredAt)||live?.status!=='scheduled'||!Number.isFinite(ms(live?.event?.startsAt))||ms(live.event.startsAt)<=ms(at)+120000){skippedPopulationHeaders++;continue;}
+  const raw=j.db.prepare("SELECT json_extract(body,'$.cohortId')cohortId,json_extract(body,'$.revised.id')forecastId FROM paper_population WHERE rowid=?").get(row.rowid);if(raw?.cohortId!==study.id)continue;const f=forecast(s,raw?.forecastId);if(!f||ms(at)>=ms(f.event.startsAt)-120000||ms(f.at)>ms(at))continue;
+  if(f.event.id!==row.event_id||f.playerId!==row.player_id||f.prop!==row.prop){s.set('model:evidence-hold',{at,reason:'EVIDENCE_POPULATION_FORECAST_IDENTITY',sourcePopulationId:row.id,coreUnaffected:true});continue;}
   const id=hash([protocolId,f.event.id,f.playerId,f.prop]);if(s.db.prepare('SELECT id FROM strategy_events WHERE id=?').get(id))continue;
   try{validate(s,f,at);const control=alternateProjection(s,f).report,result=evidenceCandidates(alternateHistory(s,f),f,control),record={table:'model-evidence',id,at,classification:'EVIDENCE_CANDIDATE_DETAIL',quote:{startsAt:f.event.startsAt},control:control.distribution,variants:result.variants};
    if(Buffer.byteLength(JSON.stringify(record))>64000)throw Error('BOUNDED_EVIDENCE_PAYLOAD_REQUIRED');
@@ -70,5 +75,5 @@ export function runEvidenceResearch(s:Store,j:V16Journal,detail:ResearchJournal,
    s.set('model:evidence-release-gate:'+variant,{at,variant,...gate,pass:gate.pass&&!directionalBlocks.length,blocks:[...gate.blocks,...directionalBlocks],directions,scoredPlayerGameProps:rows.length,scoredUniquePlayerGames:scored.length,scoreWindowLimit:2000,independentCalibration:false,selectionROIValidated:false,productionModelUnchanged:true,requires:'Native release gate, new independent calibration, preserved OVER issued-price performance and separate CORE selection/ROI validation; props/thresholds cannot inflate player-game counts; diagnostic forecasts never issue or automatically promote'});
   }
  }
- const result={at,protocolId,implementationHash:EVIDENCE_IMPLEMENTATION_HASH,registeredAt,generated,graded,expired,invalidated,elapsedMs:performance.now()-started,coreEnabled:false,automaticPromotion:false,detailRetentionDays:7,detailCapMiB:256,networkRequests:0,messages:0};s.set('model:evidence-progress',result);return result;
+ const result={at,protocolId,implementationHash:EVIDENCE_IMPLEMENTATION_HASH,registeredAt,generated,graded,expired,invalidated,skippedPopulationHeaders,elapsedMs:performance.now()-started,coreEnabled:false,automaticPromotion:false,detailRetentionDays:7,detailCapMiB:256,networkRequests:0,messages:0};s.set('model:evidence-progress',result);return result;
 }
