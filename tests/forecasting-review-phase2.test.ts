@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rng, normal } from '../src/research/distributions';
-import { evidenceLabel, pairedEligible, untouchedDates, validateModel, type FrozenModel, type SelectionEvent } from '../scripts/forecasting-review/registry';
-import { DEFAULT_PLAN, clusterMean, forecastGate, selectionGate, type ForecastPair, type SelectionPick } from '../scripts/forecasting-review/gate';
+import { evidenceLabel, pairedEligible, untouchedDates, validateModel, type FrozenModel, type SelectionEvent } from '../src/forecast-eval/registry';
+import { DEFAULT_PLAN, clusterMean, forecastGate, type ForecastPair } from '../src/forecast-eval/gate';
+import { selectionGate, type SelectionPick } from '../src/forecast-eval/selection-gate';
 import { fitShrinkage, logit, oneSidedFair, powerExponent, shrink, sigmoid } from '../scripts/forecasting-review/shrinkage';
 
 const model = (id: string, freezeAt: string, extra: Partial<FrozenModel> = {}): FrozenModel => ({ id, artifactHash: 'h-' + id, role: 'challenger', props: ['points'], trainingCutoff: null, freezeAt, registeredAt: freezeAt, preRegistration: null, ...extra });
