@@ -6,7 +6,7 @@ import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const pages=new Set(['/','/shadow-a','/shadow-b','/models','/status']);
 /** Read-only machine feed (owner decision 20 Dec 2026). */
-export const readerPaths=new Set(['/api/reader/summary','/api/reader/picks','/api/reader/shadow','/api/reader/performance','/api/reader/models','/api/reader/alternates']);
+export const readerPaths=new Set(['/api/reader/summary','/api/reader/picks','/api/reader/shadow','/api/reader/performance','/api/reader/models','/api/reader/alternates','/api/reader/diagnostics']);
 export const READER_DAILY_CAP=300;
 export function configuration(x){
  if(!x||!/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(x.hostname??'')||!/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(x.teamName??'')||!/^[A-Za-z0-9_-]{16,128}$/.test(x.audience??''))throw Error('Invalid pinned Cloudflare application');

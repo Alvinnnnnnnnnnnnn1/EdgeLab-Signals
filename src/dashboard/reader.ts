@@ -4,6 +4,7 @@
 import { gzipSync } from 'node:zlib';
 import { liveData, shadowData, otherModelsData, forecastScoreboard, alternatesData, pickRow, READ_LIMIT } from './tabs';
 import type { Strategy } from '../shadow-models/ledger';
+import { diagnosticsData } from './diagnostics';
 
 export const READER_VERSION = 'edgelab-reader/1';
 export const RESPONSE_CAP_BYTES = 1024 * 1024;
@@ -52,3 +53,9 @@ export function readerShadow(params: URLSearchParams) {
 export function readerPerformance() { const d = liveData({ limit: 1 }); return { version: d.version, performance: d.performance, rollback: d.rollback }; }
 export function readerModels() { const d = otherModelsData(); return { forecastShadow: d.forecastShadow, retiredStrategies: d.strategies, earlierModels: d.earlierModels, earlierShadowCohorts: d.oldShadow }; }
 export function readerAlternates(params: URLSearchParams) { return alternatesData({ date: params.get('date') ?? undefined }); }
+/** Market cycles and per-gate counts for one slate (Melbourne operating date, `?slate=YYYY-MM-DD`, default today). */
+export function readerDiagnostics(params: URLSearchParams) {
+  const slate = params.get('slate');
+  if (slate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(slate)) throw new ReaderError(400, 'SLATE_MUST_BE_YYYY-MM-DD');
+  return diagnosticsData({ slate });
+}
