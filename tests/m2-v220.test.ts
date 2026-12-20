@@ -12,7 +12,7 @@ import { alternateNumerics, registerAlternatePolicy, ALTERNATE_POLICY_HASH } fro
 import { assessConfiguredOffer } from '../src/suggestions/engine';
 import { UNIFIED_POLICY_HASH } from '../src/strategy/unified';
 import { STANDARD_KEYS, ALTERNATE_KEYS, ALL_MARKET_KEYS } from '../src/v16/markets';
-import { SHRUNK_STRATEGY, UNIFIED_STRATEGY, ALT_SUSPENDED_STRATEGY, knownM2Strategy } from '../src/strategy/policy';
+import { SHRUNK_STRATEGY, UNIFIED_STRATEGY, ALT_SUSPENDED_STRATEGY, STAKED_STRATEGY, knownM2Strategy } from '../src/strategy/policy';
 import { v16GrantSchema } from '../src/v16/authority';
 import { M2_ACQUISITION_VERSION, M2_POLICY_HASH } from '../src/au-intelligence/policy';
 import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH, ALT_SUSPENSION_POLICY, ALT_SUSPENSION_POLICY_HASH } from '../src/alternate-policy/shrinkage-policy';
@@ -76,6 +76,10 @@ test('v2.2.0 contract binds the shrinkage policy and is accepted by the grant sc
   assert.equal(v16GrantSchema.parse({ ...grant, strategy: { ...ALT_SUSPENDED_STRATEGY } }).strategy?.version, 'M2/2.2.1');
   assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...ALT_SUSPENDED_STRATEGY, altSuspensionPolicyHash: hash('other') } }));
   assert.throws(() => v16GrantSchema.parse({ ...grant, selectionPolicyHash: hash('other'), strategy: { ...ALT_SUSPENDED_STRATEGY } }));
+  assert.equal(STAKED_STRATEGY.version, 'M2/2.2.2'); assert.equal(knownM2Strategy({ strategyVersion: 'M2/2.2.2' }), STAKED_STRATEGY);
+  assert.equal(v16GrantSchema.parse({ ...grant, strategy: { ...STAKED_STRATEGY } }).strategy?.version, 'M2/2.2.2');
+  assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...STAKED_STRATEGY, stakePolicyHash: hash('other') } }));
+  assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...STAKED_STRATEGY, stakePolicyHash: undefined } }));
 });
 
 test('alternateNumerics: v2.1.0 fixtures are unchanged; v2.2.0 fixtures shrink central and scenario probabilities and re-check identically', () => {
@@ -126,6 +130,10 @@ test('alternateNumerics: v2.1.0 fixtures are unchanged; v2.2.0 fixtures shrink c
       else { assert.equal(n.report.pass, v220[i].report.pass, 'standard qualification unchanged'); if (n.report.pass) standardPassed++; }
     });
     void standardPassed;
+    // v2.2.2: selection identical to v2.2.1 (same-book anchor, alternates suspended); only the stake record is added at issuance.
+    const v221 = sb.map(q => alternateNumerics(d.store, q, fs.find(f => f.prop === q.prop)!, at, pairOf(q)));
+    d.store.set('strategy:fixture:' + d.event.id, { ...d.store.get<any>('strategy:fixture:' + d.event.id), strategyVersion: 'M2/2.2.2', cohortId: 'TEST-222', qualificationPolicyVersion: STAKED_STRATEGY.qualificationPolicyVersion });
+    sb.forEach((q, i) => { const n = alternateNumerics(d.store, q, fs.find(f => f.prop === q.prop)!, at, pairOf(q)); assert.deepEqual(n.metrics, v221[i].metrics, 'v2.2.2 numerics equal v2.2.1'); assert.equal(n.report.pass, v221[i].report.pass); assert.equal(n.report.gates.find(g => g.code === 'ALT_LINES_SUSPENDED')!.pass, !q.marketKey); });
     assert.equal(d.sends(), 0);
   } finally { if (env === undefined) delete process.env.RECOMMENDATION_MODE; else process.env.RECOMMENDATION_MODE = env; m.close(); }
 });

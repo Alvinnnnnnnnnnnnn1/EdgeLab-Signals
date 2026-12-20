@@ -1,4 +1,32 @@
-import{Store}from'../../core/store';import{loadConfig}from'../../core/config';
-import{m1MasterSnapshot}from'../../dashboard/m1-master';import{M1MasterPanel}from'../m1-master-panel';import{Heading}from'../ui';
-export const dynamic='force-dynamic';export const runtime='nodejs';
-export default function Models(){const s=new Store(loadConfig().database,true);let reliability:any=null;try{reliability=s.get('strategy:calibration-reliability');}finally{s.close();}const data=m1MasterSnapshot(),m2=data?.activeStrategy?.name==='M2';return<div className="analytics"><Heading title={m2?`M2 Intelligence ${data.activeStrategy.strategyVersion.replace('M2/','v')}`:'M1 intelligence'} eyebrow="EDGELAB SIGNALS" description={m2?`EdgeLab M2 ${data.activeStrategy.strategyVersion.replace('M2/','v')} — Production · T−120 / T−60 / T−30 / T−15 · Minimum CORE odds ${data.activeStrategy.minimumCoreDecimalOdds.toFixed(2)}`:'M1 → Fixtures → Acquisition coverage → CORE alerts → Results → System health'} tag="Read-only"/><M1MasterPanel data={data}/>{reliability&&<section className="panel padded"><h2>Direction and calibration reliability</h2><p className="note">{reliability.warning}</p><div className="table-wrap"><table><thead><tr><th>Version / direction</th><th>Results / fixtures</th><th>Predicted / observed</th><th>Brier / log loss</th><th>Minutes error</th></tr></thead><tbody>{reliability.versions.flatMap((v:any)=>v.directions.map((d:any)=><tr key={v.version+d.side}><td>{v.version} {d.side.toUpperCase()}</td><td>{d.wins}W / {d.n-d.wins}L · {d.fixtures} fixtures</td><td>{d.meanProbability===null?'—':(d.meanProbability*100).toFixed(1)+'%'} / {d.observedWinRate===null?'—':(d.observedWinRate*100).toFixed(1)+'%'}</td><td>{d.brier?.toFixed(4)??'—'} / {d.logLoss?.toFixed(4)??'—'}</td><td>{d.meanMinutesError?.toFixed(1)??'—'} actual minus forecast</td></tr>))}</tbody></table></div><p className="note muted">{reliability.scope} No qualification thresholds or probabilities are changed by this diagnostic.</p></section>}</div>;}
+import { otherModelsData } from '../../dashboard/tabs';
+import { Heading, percent, time } from '../ui';
+import { units, pct, aud } from '../tabs-view';
+export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
+const n4 = (x: number | null | undefined) => x === null || x === undefined ? '—' : x.toFixed(4);
+
+export default function OtherModels() {
+  const d = otherModelsData(), f = d.forecastShadow;
+  return <div className="analytics">
+    <Heading eyebrow="OTHER MODELS" title="Other models" description="Forecast-shadow scoreboard first, then read-only history of earlier cohorts, strategies and models." tag="Read-only" />
+    <section className="panel padded"><h2>Forecast-shadow scoreboard</h2>
+      {!f.available ? <p className="note muted">The forecast-shadow journal is not available on this host.</p> : <>
+        <p className="note">Prospective, market-free forecasts registered before tip and scored on official finals. Each model is compared with M1 on identical player-games; lower CRPS is better. Worker heartbeat {time(f.heartbeat?.at)} ({f.heartbeat?.state ?? 'no cycle yet'}).</p>
+        <p><strong>Quick E2 checkpoints:</strong> {f.quickE2.untouchedDates} untouched dates graded · {f.quickE2.checkpoints.map(c => `${c.dates}${c.reached ? ' ✓' : ''}`).join(' · ')} (pre-registered looks)</p>
+        <div className="table-scroll"><table><thead><tr><th>Model</th><th>Prop</th><th>Player-games</th><th>Dates</th><th>CRPS</th><th>M1 CRPS</th><th>vs M1</th><th>Log score (M1)</th></tr></thead><tbody>
+          {f.scores.length ? f.scores.map(r => <tr key={r.model + r.prop}><td>{r.model}</td><td>{r.prop}</td><td>{r.n}</td><td>{r.dates}</td><td>{n4(r.crps)}</td><td>{n4(r.m1Crps)}</td><td>{r.crpsVsM1Pct === null ? '—' : `${r.crpsVsM1Pct > 0 ? '+' : ''}${r.crpsVsM1Pct.toFixed(2)}%`}</td><td>{n4(r.logScore)} ({n4(r.m1LogScore)})</td></tr>) : <tr><td colSpan={8}>No graded forecasts yet. Registered models: {f.registry.map(m => m.id).join(', ')}.</td></tr>}
+        </tbody></table></div></>}
+    </section>
+    <section className="panel padded"><h2>Earlier Shadow A and B cohorts (M2 v2.1.0, closed)</h2>
+      <div className="table-scroll"><table><thead><tr><th>Cohort</th><th>Opened</th><th>Status</th><th>Positions</th><th>Won / lost / pending</th><th>Flat result</th><th>Stake ROI</th><th>Paper balance</th></tr></thead><tbody>
+        {d.oldShadow.map(c => <tr key={c.cohortId}><td>Shadow {c.strategy} · {c.coreStrategy}<small>{c.cohortId.slice(0, 12)}</small></td><td>{time(c.openedAt)}</td><td>{c.closed ? 'Closed to new positions' : 'Open'}</td><td>{c.positions}</td><td>{c.won} / {c.lost} / {c.pending}</td><td>{units(c.flatUnits)}</td><td>{pct(c.stakeROI)}</td><td>{aud(c.paperBalanceAUD, 2)}</td></tr>)}
+      </tbody></table></div></section>
+    <section className="panel padded"><h2>Retired strategies</h2>
+      <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Picks</th><th>Claimed vs realised</th><th>Flat result</th><th>CLV</th></tr></thead><tbody>
+        {d.strategies.map(s => <tr key={s.version}><td>{s.label}</td><td>{s.n}<small>{s.decided} decided</small></td><td>{percent(s.claimed)} vs {percent(s.realised)}</td><td>{units(s.flatUnits)}</td><td>{s.meanCLV === null ? '—' : pct(s.meanCLV)}</td></tr>)}
+      </tbody></table></div></section>
+    <section className="panel padded"><h2>Earlier models (v16, v15 and before)</h2>
+      <div className="table-scroll"><table><thead><tr><th>Model</th><th>Picks</th><th>Claimed vs realised</th><th>Flat result</th></tr></thead><tbody>
+        {d.earlierModels.map(s => <tr key={s.model}><td>{s.model}</td><td>{s.n}<small>{s.decided} decided</small></td><td>{percent(s.claimed)} vs {percent(s.realised)}</td><td>{units(s.flatUnits)}</td></tr>)}
+      </tbody></table></div><p className="note muted">Every stored record is kept; these are summaries only.</p></section>
+  </div>;
+}

@@ -31,5 +31,13 @@ export const ALT_SUSPENSION_POLICY = Object.freeze({
 } as const);
 export const ALT_SUSPENSION_POLICY_HASH = hash(ALT_SUSPENSION_POLICY);
 export const ALT_SUSPENDED_STRATEGY_VERSION = 'M2/2.2.1';
+/** M2 v2.2.2 (owner decision of 20 Dec 2026): v2.2.1 selection unchanged (same-book anchor, w = 0.2, standard lines only),
+ * plus the fixed suggested-stake rule and $150 fixture cap recorded on each issued pick (src/alternate-policy/stake-policy.ts).
+ * The multi-book consensus anchor was backtested and not adopted (docs/forecasting-review/m2-v222-backtest.md). */
+export const STAKED_STRATEGY_VERSION = 'M2/2.2.2';
 /** Versions that apply E6 shrinkage. */
-export const SHRUNK_STRATEGY_VERSIONS: readonly string[] = [SHRUNK_STRATEGY_VERSION, ALT_SUSPENDED_STRATEGY_VERSION];
+export const SHRUNK_STRATEGY_VERSIONS: readonly string[] = [SHRUNK_STRATEGY_VERSION, ALT_SUSPENDED_STRATEGY_VERSION, STAKED_STRATEGY_VERSION];
+/** Versions in which alternate lines cannot qualify. */
+export const ALT_SUSPENDED_STRATEGY_VERSIONS: readonly string[] = [ALT_SUSPENDED_STRATEGY_VERSION, STAKED_STRATEGY_VERSION];
+/** Versions that record a suggested stake on each issued pick. */
+export const STAKED_STRATEGY_VERSIONS: readonly string[] = [STAKED_STRATEGY_VERSION];
