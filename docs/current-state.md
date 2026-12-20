@@ -34,7 +34,7 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
 
 ## Forecasting review
 
-Phase 1 (measurement and diagnosis) is in `docs/forecasting-review/phase1-report.md`. Phase 2 (evaluation methodology, design only) is in `docs/forecasting-review/phase2-evaluation-methodology.md`. Production forecasts and selection are unchanged until a candidate passes the Phase 2 gates and the owner approves. The 20 December shadow sizing review (`docs/forecasting-review/shadow-sizing-review.md`) found the shadow variable-versus-flat gap to be noise; weighted units were not adopted. The M2 v2.2.0 retrospective backtest is in `docs/forecasting-review/m2-v220-backtest.md`.
+Phase 1 (measurement and diagnosis) is in `docs/forecasting-review/phase1-report.md`. Phase 2 (evaluation methodology, design only) is in `docs/forecasting-review/phase2-evaluation-methodology.md`. Production forecasts and selection are unchanged until a candidate passes the Phase 2 gates and the owner approves. The 20 December shadow sizing review (`docs/forecasting-review/shadow-sizing-review.md`) found the shadow variable-versus-flat gap to be noise; weighted units were not adopted. The M2 v2.2.0 retrospective backtest is in `docs/forecasting-review/m2-v220-backtest.md`. The P9 forecast-shadow worker (`src/forecast-shadow/`) is code only and disabled by default; its installation is proposed in `docs/forecasting-review/p10-deployment-proposal.md` and awaits owner approval.
 
 ## Open decisions for the owner
 

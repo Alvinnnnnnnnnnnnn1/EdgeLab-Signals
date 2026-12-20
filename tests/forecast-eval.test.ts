@@ -29,15 +29,16 @@ test('the evaluation library is pure: no I/O or service imports, and only the se
   for (const f of files) {
     const src = readFileSync(new URL(f, dir), 'utf8');
     const imports = [...src.matchAll(/from\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
-    if (f !== 'selection-gate.ts' && f !== 'index.ts') assert.ok(!imports.includes('./selection-gate'), `${f} imports the selection gate`);
+    if (f !== 'selection-gate.ts') assert.ok(!imports.includes('./selection-gate'), `${f} imports the selection gate`);
     for (const i of imports) assert.ok(i.startsWith('./') || i === '../research/distributions', `${f} imports ${i}`);
     const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /\b(readFileSync|writeFileSync|readFile|writeFile|DatabaseSync|fetch|process\.env)\b/, `${f} contains I/O`);
     // The profitability criterion is defined against the market; every other module stays market-free.
-    if (f !== 'selection-gate.ts' && f !== 'index.ts') assert.doesNotMatch(code, /\b(odds|devig|quote|bookmaker|marketFair)\b/i, `${f} contains market code`);
+    if (f !== 'selection-gate.ts') assert.doesNotMatch(code, /\b(odds|devig|quote|bookmaker|marketFair)\b/i, `${f} contains market code`);
   }
-  for (const name of ['scoreCount', 'pitHistogram', 'clusterMean', 'clusterInterval', 'evidenceLabel', 'pairedEligible', 'validateModel', 'untouchedDates', 'forecastGate', 'selectionGate', 'DEFAULT_PLAN'])
+  for (const name of ['scoreCount', 'pitHistogram', 'clusterMean', 'clusterInterval', 'evidenceLabel', 'pairedEligible', 'validateModel', 'untouchedDates', 'forecastGate', 'DEFAULT_PLAN'])
     assert.ok(name in lib, `index exports ${name}`);
+  assert.ok(!('selectionGate' in lib), 'the selection gate must be imported from ./selection-gate directly');
 });
 
 test('cluster helpers: ratio mean, robust SE, deterministic bootstrap and a five-cluster minimum', () => {
