@@ -1,3 +1,4 @@
+import{closingEvidence}from'../au-intelligence/evidence';
 import{marketFamily}from'../strategy/unified';
 import{publicModel,modelName,PUBLIC_MODELS}from'./model-identity';
 import type{StrategyLineage}from'../strategy/m2';
@@ -20,6 +21,8 @@ export interface PerformanceRow {
   result:Outcome['result']|null;value:number|null;profitAUD:number|null;
   cumulativeProfitAUD:number;cumulativeROI:number|null;
   settlementState:string;settlementReason:string|null;gradeId:string|null;delivery?:DeliveryEvidence;
+  /** Last same-book, same-line price observed before tip (au_prices); null when not observed. priceCLV = issued odds / closing odds - 1. */
+  closing?:{status:string;odds:number|null;observedAt:string|null;priceCLV:number|null}|null;
 }
 type Evidence={strategy?:StrategyLineage;forecast?:any;alternatePolicy?:any;recommendationExperiment?:any;quote:Quote;at:string;forecastId?:string;win?:number;push?:number;simulated?:boolean;cohort?:{kind?:string}};
 const version=(v:unknown)=>typeof v==='string'&&v.trim()&&!['unknown','legacy','null'].includes(v.trim().toLowerCase())?v.trim():null;
@@ -95,7 +98,8 @@ export function readPerformance(s:Store,at=new Date().toISOString(),scope:Histor
   }
   issues.sort((a,b)=>clock(a.s.at)-clock(b.s.at)||a.id.localeCompare(b.id));
   const accountingWarnings:string[]=[];
-  const deliveries=selectionDeliveries(s);
+  const deliveries=selectionDeliveries(s),closingPrices=table(s,'au_prices')?s.db.prepare('SELECT * FROM au_prices WHERE event_id=? AND player=? AND market=? AND side=? AND line=? ORDER BY julianday(observed_at) DESC,rowid DESC LIMIT 500'):null;
+  const closing=(q:Quote)=>{const m=(q as any).mappingProof;if(!closingPrices||!m?.event?.oddsId||!m?.player?.description||clock(at)<clock(q.event.startsAt))return null;const c=closingEvidence(closingPrices.all(m.event.oddsId,m.player.description,q.marketKey??'player_'+q.prop,q.side,q.line),q);return{status:c.status,odds:c.sameBook?.odds??null,observedAt:c.sameBook?.observed_at??null,priceCLV:c.priceCLV};};
   const rows:PerformanceRow[]=issues.filter(r=>scope==='research'||betLogEligible(r.s,deliveries.get(r.id))).map(({id,family,s:e,terms})=>{
     const g=grades.get(id),q=e.quote;
     if(g){const expected=g.result==='won'?q.decimalOdds-1:g.result==='lost'?-1:0;
@@ -106,7 +110,7 @@ export function readPerformance(s:Store,at=new Date().toISOString(),scope:Histor
       probability:typeof win==='number'&&Number.isFinite(win)?win:null,
       conditionalProbability:typeof win==='number'&&typeof push==='number'&&push<1&&win>=0&&win<=1-push?win/(1-push):null,
       origin:originOf(e),result:g?.result??null,value:g?.value??null,profitAUD:g?g.units*5:null,
-      cumulativeProfitAUD:0,cumulativeROI:null,settlementState:readiness.state,settlementReason:readiness.reason,gradeId:g?.id??null};
+      cumulativeProfitAUD:0,cumulativeROI:null,settlementState:readiness.state,settlementReason:readiness.reason,gradeId:g?.id??null,closing:closing(q)};
   });
   return{at,rows,accountingWarnings,duplicateIDs,...({prospective:s.get<any>('prospective:latest')??null}as{prospective?:any}),readOnly:true as const};
 }
@@ -116,7 +120,8 @@ export function summarize(rows:PerformanceRow[]) {
   const settled=rows.filter(r=>r.result!==null),won=count('won'),lost=count('lost'),profitAUD=settled.reduce((n,r)=>n+r.profitAUD!,0);
   const scored=rows.filter(r=>(r.result==='won'||r.result==='lost')&&r.conditionalProbability!==null);
   const mean=(rs:PerformanceRow[],f:(r:PerformanceRow)=>number)=>rs.length?rs.reduce((n,r)=>n+f(r),0)/rs.length:null;
-  return{total:rows.length,won,lost,push:count('push'),void:count('void'),pending:rows.length-settled.length,settled:settled.length,
+  const clv=rows.flatMap(r=>typeof r.closing?.priceCLV==='number'?[r.closing.priceCLV]:[]);
+  return{clvN:clv.length,meanCLV:clv.length?clv.reduce((a,b)=>a+b,0)/clv.length:null,positiveCLVRate:clv.length?clv.filter(x=>x>0).length/clv.length:null,total:rows.length,won,lost,push:count('push'),void:count('void'),pending:rows.length-settled.length,settled:settled.length,
     profitAUD,turnoverAUD:settled.length*5,roi:settled.length?profitAUD/(settled.length*5):null,hitRate:won+lost?won/(won+lost):null,
     averageOdds:mean(rows,r=>r.quote.decimalOdds),logLoss:mean(scored,r=>{const p=Math.max(1e-9,Math.min(1-1e-9,r.conditionalProbability!));return-(r.result==='won'?Math.log(p):Math.log(1-p));}),calibrationN:scored.length,predicted:mean(scored,r=>r.conditionalProbability!),calibrationObserved:mean(scored,r=>Number(r.result==='won')),brier:mean(scored,r=>(r.conditionalProbability!-Number(r.result==='won'))**2),
     calibration:Array.from({length:10},(_,i)=>{const g=scored.filter(r=>r.conditionalProbability!>=i/10&&(i===9?r.conditionalProbability!<=1:r.conditionalProbability!<(i+1)/10));
@@ -154,5 +159,5 @@ export function performanceSnapshot(query:DashboardQuery={},scope:HistoryScope='
  * outcome rewriting, probability adjustment, or pre-M2 relabelling occurs. */
 export function strategyComparison(s:Store,all:ReturnType<typeof readPerformance>,delivered:ReturnType<typeof readPerformance>){
  const at=new Date().toISOString(),jobs=table(s,'recurring_market_jobs')?s.db.prepare("SELECT event_id,state,due_at,deadline,json_extract(body,'$.selection.strategyVersion')evaluatedStrategyVersion,json_extract(body,'$.strategyVersion')registeredStrategyVersion,json_extract(body,'$.strategyName')strategy,json_extract(body,'$.researchOnly')research,json_extract(body,'$.lastPrice.hash')receipt,json_extract(body,'$.selection.dataHeld')held,json_extract(body,'$.selection.coverage.modelEvaluatedOpportunities')evaluated,json_extract(body,'$.selection.coverage.fullyEvaluatedOpportunities')fully FROM recurring_market_jobs WHERE state!='superseded'").all():[];
- return(['M1','M2/2.0.0','M2/2.0.1','M2/2.1.0']as const).map(name=>{const matches=(r:PerformanceRow)=>name==='M1'?r.origin.strategy?.name!=='M2':r.origin.strategy?.strategyVersion===name,issued=all.rows.filter(matches),rows=delivered.rows.filter(matches),windows=jobs.filter(j=>!j.research&&(name==='M1'?j.strategy!=='M2':j.strategy==='M2'&&(j.evaluatedStrategyVersion??(j.receipt?j.registeredStrategyVersion:s.get<any>('strategy:fixture:'+j.event_id)?.strategyVersion??j.registeredStrategyVersion))===name)),due=windows.filter(j=>Date.parse(String(j.due_at))<=Date.parse(at)),observed=windows.filter(j=>!!j.receipt),sum=(k:string)=>!observed.length||observed.some(j=>typeof j[k]!=='number')?null:observed.reduce((n,j)=>n+Number(j[k]),0),complete=due.filter(j=>j.state==='complete'&&j.receipt).length;return{name,label:name==='M1'?'M1 Historical':'EdgeLab '+name.replace('/',' v'),issued:issued.length,delivered:rows.length,...summarize(rows),registeredWindows:windows.length,dueWindows:due.length,genuineCompletedWindows:complete,acquisitionCompletionRate:due.length?complete/due.length:null,dataHolds:sum('held'),numericallyEvaluated:sum('evaluated'),fullyEvaluated:sum('fully'),scope:name!=='M1'?'Explicit immutable '+name+' strategy metadata only; acquisition registration preserved independently':'Earlier records retain original model/policy provenance; missing historical strategy names remain unassigned'};});
+ return(['M1','M2/2.0.0','M2/2.0.1','M2/2.1.0','M2/2.2.0']as const).map(name=>{const matches=(r:PerformanceRow)=>name==='M1'?r.origin.strategy?.name!=='M2':r.origin.strategy?.strategyVersion===name,issued=all.rows.filter(matches),rows=delivered.rows.filter(matches),windows=jobs.filter(j=>!j.research&&(name==='M1'?j.strategy!=='M2':j.strategy==='M2'&&(j.evaluatedStrategyVersion??(j.receipt?j.registeredStrategyVersion:s.get<any>('strategy:fixture:'+j.event_id)?.strategyVersion??j.registeredStrategyVersion))===name)),due=windows.filter(j=>Date.parse(String(j.due_at))<=Date.parse(at)),observed=windows.filter(j=>!!j.receipt),sum=(k:string)=>!observed.length||observed.some(j=>typeof j[k]!=='number')?null:observed.reduce((n,j)=>n+Number(j[k]),0),complete=due.filter(j=>j.state==='complete'&&j.receipt).length;return{name,label:name==='M1'?'M1 Historical':'EdgeLab '+name.replace('/',' v'),issued:issued.length,delivered:rows.length,...summarize(rows),registeredWindows:windows.length,dueWindows:due.length,genuineCompletedWindows:complete,acquisitionCompletionRate:due.length?complete/due.length:null,dataHolds:sum('held'),numericallyEvaluated:sum('evaluated'),fullyEvaluated:sum('fully'),scope:name!=='M1'?'Explicit immutable '+name+' strategy metadata only; acquisition registration preserved independently':'Earlier records retain original model/policy provenance; missing historical strategy names remain unassigned'};});
 }

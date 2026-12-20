@@ -1,3 +1,4 @@
+import{UNIFIED_STRATEGY_VERSIONS}from'./policy';
 import{hash,ms,type Prop}from'../core/domain';
 import{readFileSync}from'node:fs';
 import type{Store}from'../core/store';import type{V16Journal}from'../v16/journal';
@@ -26,7 +27,7 @@ function forecast(s:Store,id:unknown):ExperimentalForecast|null{if(!id)return nu
  * PMFs live in the existing seven-day/256MiB research sink, not the source DB. */
 export function runEvidenceResearch(s:Store,j:V16Journal,detail:ResearchJournal,at:string,budgetMs=200,validate=currentPlayerEvidence){
  if(!(budgetMs>=1&&budgetMs<=500))throw Error('BOUNDED_EVIDENCE_RESEARCH_REQUIRED');
- const active=s.get<any>('strategy:active'),study=j.get<any>('paperStudy');if(active?.strategyVersion!=='M2/2.1.0'||!study||study.strategyCohortId!==active.cohortId||study.experimentId!==s.get<any>('recommendation:experiment')?.id)return null;
+ const active=s.get<any>('strategy:active'),study=j.get<any>('paperStudy');if(!UNIFIED_STRATEGY_VERSIONS.includes(active?.strategyVersion)||!study||study.strategyCohortId!==active.cohortId||study.experimentId!==s.get<any>('recommendation:experiment')?.id)return null;
  assertMarketJournalOwner();
  installStrategy(s);const started=performance.now(),protocolId=hash([active.cohortId,EVIDENCE_PROTOCOL_HASH,EVIDENCE_IMPLEMENTATION_HASH]),prior=s.db.prepare('SELECT at FROM strategy_events WHERE id=?').get(protocolId),key='model:evidence-cursor:'+protocolId;
  if(!prior){append(s,protocolId,at,'EVIDENCE_PROTOCOL',{id:protocolId,at,cohortId:active.cohortId,protocol:EVIDENCE_PROTOCOL,protocolHash:EVIDENCE_PROTOCOL_HASH,implementationHash:EVIDENCE_IMPLEMENTATION_HASH,prospective:true,independentCalibration:false});s.set(key,Number(j.db.prepare('SELECT coalesce(max(rowid),0)n FROM paper_population').get()!.n));}

@@ -24,7 +24,7 @@ export function PerformanceCards({data:d}:{data:View}) {
     <Metric label="Won / Lost / Pending" value={`${s.won} / ${s.lost} / ${s.pending}`} sub="Pending results stay outside realised ROI"/>
     <div className={`metric ${tone(s.profitAUD)}`}><span>Hypothetical cumulative P/L</span><strong>{money(s.profitAUD)}</strong><small>A$5 per Telegram-delivered CORE selection</small></div>
     <div className={`metric ${tone(s.roi)}`}><span>Hypothetical ROI</span><strong>{percent(s.roi)}</strong><small>{s.settled} settled · {money(s.turnoverAUD)} hypothetical turnover</small></div>
-  </div><div className="summary-strip"><span>Hit rate <strong>{percent(s.hitRate)}</strong> · {s.won+s.lost} decisive outcomes</span><span>Average odds <strong>{s.averageOdds?.toFixed(2)??'—'}</strong> · Settled model estimate <strong>{percent(s.predicted)}</strong></span><span>{d.selectedLabel}</span><span>Snapshot {time(d.at)} · refreshes every 30 seconds while visible</span></div></>;
+  </div><div className="summary-strip"><span>Hit rate <strong>{percent(s.hitRate)}</strong> · {s.won+s.lost} decisive outcomes</span><span>Average odds <strong>{s.averageOdds?.toFixed(2)??'—'}</strong> · Settled model estimate <strong>{percent(s.predicted)}</strong></span><span>Closing-line value <strong>{s.meanCLV===null||s.meanCLV===undefined?'Not observed':percent(s.meanCLV)}</strong> · {s.clvN??0} picks with a same-book pre-tip close</span><span>{d.selectedLabel}</span><span>Snapshot {time(d.at)} · refreshes every 30 seconds while visible</span></div></>;
 }
 export function Filters({data:d,path}:{data:View;path:string}) {
   return <form action={path} method="get" className="filters performance-filters">

@@ -1,4 +1,4 @@
-# Current state — 19 December 2026
+# Current state — 20 December 2026
 
 This page replaces the chain of release pointers at the top of `handoff.md` as the place to start. The per-release documents (`v11-…` to `v16-…`, `m2-…`, storage and evidence documents) remain as the detailed, dated record. Actual running releases, coverage and credentials live in the private deployment record on the owner's Mac, not in this repository.
 
@@ -14,7 +14,7 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
 | --- | --- |
 | Statistics | BALLDONTLIE NBA ALL-STAR player statistics. No NBL data source. |
 | Prices | The Odds API, NBA standard and alternate OVER/UNDER for PTS/REB/AST/3PM, up to ten bookmakers, inside a finite monthly Signals credit ceiling. See `v148-four-bookmaker.md`, `v16-alternate-research.md`. |
-| Production policy | M2 v2.1.0 UNIFIED_PAPER (`m2-unified.md`): injury-v3 projection, positive central/lower-quartile EV, minimum price 1.75, permanent one-per-family deduplication. |
+| Production policy | M2 v2.2.0 UNIFIED_PAPER (`m2-v220.md`): M2 v2.1.0 (`m2-unified.md`: injury-v3 projection, positive central/lower-quartile EV, minimum price 1.75, permanent one-per-family deduplication) with the edge shrunk towards the de-vigged same-book price (E6, fixed weight 0.2) before both EV gates. Threes stay on projection-first. Pre-registered rollback to v2.1.0: after 10 game dates, mean CLV < 0, or claimed minus realised hit rate > 10 points with n ≥ 50. |
 | Forecast model | The frozen M1 statistical artifact remains the production baseline. The M1 trial worker is deliberately pinned to frozen code. |
 | Challengers | Prequential rate/minutes, evidence-pooled and role-joint mixtures run in shadow only. The V1.5 three-point/minutes shadow was retired on 9–10 December; its 44,797 prospective forecasts are kept in `.local/historical-evidence/retired-models.sqlite` and are scored in the Phase 2 document. None has passed its release gate; there is no automatic promotion. The 19 December calibration check selected identity (no change). |
 | Delivery | Telegram, with Melbourne quiet hours from 23:00 to 07:00. Delivery confirmations are separate from issue records. |
@@ -28,9 +28,11 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
 
 - **19 December 2026: market prices in selection only.** Market prices may be used in the selection stage, and only to shrink each estimated edge towards the de-vigged market price in proportion to its estimation noise (experiment E6). Forecast models must stay market-free: no price, line or market-derived probability may be a forecast input, feature, prior or calibration target. Forecast-accuracy evaluation must use the unshrunk forecast. The design is in `docs/forecasting-review/phase2-evaluation-methodology.md`.
 
+- **20 December 2026: selection-system change.** Blanket approval to change and deploy the selection system where most likely to be profitable, within AGENTS.md and the storage directive. Used for M2 v2.2.0 (`m2-v220.md`) with the pre-registered rollback above. Note the tension with "never promote retrospective-only validation into live use": the v2.2.0 backtest is retrospective; the owner approval and the prospective rollback trigger are what authorise the release.
+
 ## Forecasting review
 
-Phase 1 (measurement and diagnosis) is in `docs/forecasting-review/phase1-report.md`. Phase 2 (evaluation methodology, design only) is in `docs/forecasting-review/phase2-evaluation-methodology.md`. Production forecasts and selection are unchanged until a candidate passes the Phase 2 gates and the owner approves.
+Phase 1 (measurement and diagnosis) is in `docs/forecasting-review/phase1-report.md`. Phase 2 (evaluation methodology, design only) is in `docs/forecasting-review/phase2-evaluation-methodology.md`. Production forecasts and selection are unchanged until a candidate passes the Phase 2 gates and the owner approves. The 20 December shadow sizing review (`docs/forecasting-review/shadow-sizing-review.md`) found the shadow variable-versus-flat gap to be noise; weighted units were not adopted. The M2 v2.2.0 retrospective backtest is in `docs/forecasting-review/m2-v220-backtest.md`.
 
 ## Open decisions for the owner
 

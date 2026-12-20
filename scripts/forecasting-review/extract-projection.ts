@@ -57,6 +57,9 @@ interface Side { t: string; odds: number; forecastId: string | null; prodWin: nu
 interface Snap { over?: Side; under?: Side }
 interface Key { event: string; player: string; prop: string; market: string; line: number; book: string; startsAt: string; byTime: Map<string, Snap> }
 
+const DRAWS = process.argv.includes('--draws');
+const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+
 export async function main(limitRows = Infinity, startRowid = 0) {
   mkdirSync(OUT_DIR, { recursive: true });
   const guard = openGuard(SIGNALS), s = openReadOnly(SIGNALS), objects = new ObjectReader(s), started = Date.now();
@@ -184,7 +187,11 @@ export async function main(limitRows = Infinity, startRowid = 0) {
       const ageOk = ms(f.at) - ms(f.lastGameAt) <= 30 * 86400000, teamOk = !f.teamChanged;
       for (const j of jobs) {
         const p = probabilities(dist, j.k.line, j.side), ev = unitReturn(j.s.odds, p).expected;
-        const scen = projection.conditionalPMFs.map(d => unitReturn(j.s.odds, probabilities(d, j.k.line, j.side)).expected).sort((a, b) => a - b), cons = scen[Math.floor((scen.length - 1) * .25)];
+        const drawP = projection.conditionalPMFs.map(d => probabilities(d, j.k.line, j.side));
+        const scen = drawP.map(v => unitReturn(j.s.odds, v).expected).sort((a, b) => a - b), cons = scen[Math.floor((scen.length - 1) * .25)];
+        // With --draws, keep the 64 rate-posterior scenario probabilities for sides with positive central EV
+        // (shrinking towards a de-vigged price can only lower EV, so no other side can qualify after shrinkage).
+        const draws = DRAWS && ev > 0 ? { drawWin: drawP.map(v => r4(v.win)), ...(drawP.some(v => v.push > 0) ? { drawPush: drawP.map(v => r4(v.push)) } : {}) } : {};
         const medianOk = j.side === 'over' ? projection.report.median > j.k.line : projection.report.median < j.k.line;
         const result = played ? (j.side === 'over' ? (y! > j.k.line ? 'won' : y! === j.k.line ? 'push' : 'lost') : (y! < j.k.line ? 'won' : y! === j.k.line ? 'push' : 'lost')) : null;
         await write({
@@ -192,6 +199,7 @@ export async function main(limitRows = Infinity, startRowid = 0) {
           odds: j.s.odds, oppOdds: j.opp?.odds ?? null, hoursBefore: r5((Date.parse(j.k.startsAt) - Date.parse(j.s.t)) / 3600_000), trial: j.s.trial,
           projWin: r5(p.win), projPush: r5(p.push), projEV: r5(ev), projConsEV: r5(cons), prodWin: r5(j.s.prodWin), prodPush: r5(j.s.prodPush),
           gates: { price: j.s.odds >= 1.75, median: medianOk, ev: ev > 0, consEV: cons > 0, history: ageOk, team: teamOk }, result, minutes: played ? o!.minutes : null,
+          retrievedAt: j.s.t, ...draws,
         });
       }
     }
@@ -204,4 +212,4 @@ export async function main(limitRows = Infinity, startRowid = 0) {
   s.close(); guard.close();
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main(process.argv[2] ? Number(process.argv[2]) : Infinity, process.argv[3] ? Number(process.argv[3]) : 0).catch(e => { console.error(e); process.exit(1); });
+if (import.meta.url === `file://${process.argv[1]}`) main(process.argv[2] && !process.argv[2].startsWith('--') ? Number(process.argv[2]) : Infinity, process.argv[3] && !process.argv[3].startsWith('--') ? Number(process.argv[3]) : 0).catch(e => { console.error(e); process.exit(1); });
