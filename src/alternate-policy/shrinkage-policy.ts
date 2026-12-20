@@ -17,3 +17,19 @@ export const SHRINKAGE_POLICY = Object.freeze({
 } as const);
 export const SHRINKAGE_POLICY_HASH = hash(SHRINKAGE_POLICY);
 export const SHRUNK_STRATEGY_VERSION = 'M2/2.2.0';
+/** M2 v2.2.1 (owner approval of 20 Dec 2026): v2.2.0 with alternate lines suspended from qualification.
+ * A partly outcome-informed risk cut, not a validated improvement: it rests on the known 4–6 point
+ * alternate margin and the retrospective v2.2.0 backtest (−26.9 units on 172 alternate picks).
+ * Alternates are still computed, recorded and scored as unissued observations. */
+export const ALT_SUSPENSION_POLICY = Object.freeze({
+  version: 'alt-lines-suspended/1',
+  gate: 'ALT_LINES_SUSPENDED',
+  rule: 'only standard lines (no alternate marketKey) can qualify; alternate assessments are kept as unissued observations',
+  reason: 'known 4-6 point alternate bookmaker margin; retrospective v2.2.0 backtest -26.9 units on 172 alternate picks',
+  outcomeInformed: true,
+  validatedImprovement: false,
+} as const);
+export const ALT_SUSPENSION_POLICY_HASH = hash(ALT_SUSPENSION_POLICY);
+export const ALT_SUSPENDED_STRATEGY_VERSION = 'M2/2.2.1';
+/** Versions that apply E6 shrinkage. */
+export const SHRUNK_STRATEGY_VERSIONS: readonly string[] = [SHRUNK_STRATEGY_VERSION, ALT_SUSPENDED_STRATEGY_VERSION];

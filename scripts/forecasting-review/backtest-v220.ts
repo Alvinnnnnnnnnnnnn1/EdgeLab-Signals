@@ -106,6 +106,9 @@ async function main() {
     rows: rows.length, dates: allDates, firstDate: [...new Set(rows.map(r => r.d))].sort()[0], lastDate: [...new Set(rows.map(r => r.d))].sort().at(-1),
     'v2.1.0': summary(old, allDates), 'v2.2.0': summary(neu, allDates),
     'v2.1.0-perFamily': summary(perFamily(old), allDates), 'v2.2.0-perFamily': summary(perFamily(neu), allDates),
+    // Same picks restricted to standard lines (M2 v2.2.1 suspends alternates); one-per-family is applied after the restriction.
+    'v2.1.0-standard': summary(old.filter(p => p.r.market === 'standard'), allDates), 'v2.2.0-standard': summary(neu.filter(p => p.r.market === 'standard'), allDates),
+    'v2.1.0-standard-perFamily': summary(perFamily(old.filter(p => p.r.market === 'standard')), allDates), 'v2.2.0-standard-perFamily': summary(perFamily(neu.filter(p => p.r.market === 'standard')), allDates),
     v220Candidates: { referenceMethods: methods, rejectedBy: reasons },
   };
   writeFileSync(`${DIR}/backtest-v220.json`, JSON.stringify(out, null, 2));
