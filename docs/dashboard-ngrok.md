@@ -38,7 +38,7 @@ Stopping gateway/tunnel must leave localhost, M2 workers and Telegram independen
 
 The cloud Claude session reads the dashboard through a second authenticated route. It is not a public bypass.
 
-- **Routes.** GET-only route handlers: `/api/reader/summary`, `picks?from=&to=` (live issued picks), `shadow?cohort=A|B&from=&to=`, `performance`, `models` (forecast-shadow scores) and `alternates` (aggregated unissued alternate observations, `?date=`).
+- **Routes.** GET-only route handlers: `/api/reader/summary`, `picks?from=&to=` (live issued picks), `shadow?cohort=A|B&from=&to=`, `performance`, `models` (forecast-shadow scores), `alternates` (aggregated unissued alternate observations, `?date=`) and `diagnostics?slate=YYYY-MM-DD` (Melbourne operating date, default today: the slate's market cycles, the latest pre-tip gate waterfall for its standard-line quote sides, the closest near-misses and the exact hold reasons for sides that passed every numeric gate; cached 10 minutes).
   - Read-only database handles, with a date range of at most 62 days plus a row LIMIT.
   - Responses over 1 MiB are refused (413); gzip is used when accepted.
 - **ngrok policy.** With a `readerToken` (64 hex characters, distinct from the gateway token) in the private 0600 `gateway.json`, the policy becomes four rules:
@@ -48,7 +48,7 @@ The cloud Claude session reads the dashboard through a second authenticated rout
   4. Otherwise, strip the client's gateway and reader headers, then attach the gateway token and pinned Host.
 
   Without a reader token, the policy is exactly the owner-only three rules above.
-- **Gateway.** The loopback gateway checks the reader header again: exactly one value, a timing-safe comparison, GET only, and only the six exact reader paths. A wrong, duplicated or misplaced reader header gets 401. Reader requests are capped at 300 per UTC day (429), counted only after the tunnel credential has authenticated. The tunnel credential is still required on every request. Neither header is forwarded to the application.
+- **Gateway.** The loopback gateway checks the reader header again: exactly one value, a timing-safe comparison, GET only, and only the seven exact reader paths. A wrong, duplicated or misplaced reader header gets 401. Reader requests are capped at 300 per UTC day (429), counted only after the tunnel credential has authenticated. The tunnel credential is still required on every request. Neither header is forwarded to the application.
 - **Token handling.** The token lives only in the private 0600 config. It is never committed or logged. The owner prints it locally to paste into Claude's credential form.
 
 The page allowlist is now the five tabs (`/`, `/shadow-a`, `/shadow-b`, `/models`, `/status`), the reader paths, `/api/picks` (CSV of issued picks) and static assets. `/ledger`, `/performance`, `/research-history`, `/shadow-models`, `/opportunities`, `/v16` and `/watch` are not routed.

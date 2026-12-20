@@ -147,9 +147,48 @@ test('reader feed: GET only, bounded ranges, 1 MB cap, gzip; route files export 
   assert.equal((await readerJSON(new Request('http://127.0.0.1/x'), () => 'x'.repeat(RESPONSE_CAP_BYTES))).status, 413);
   const ok = await readerJSON(new Request('http://127.0.0.1/x', { headers: { 'accept-encoding': 'gzip' } }), () => ({ n: 1 }));
   assert.equal(ok.headers.get('content-encoding'), 'gzip'); assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(await ok.arrayBuffer())).toString()).data, { n: 1 });
-  const routes = readdirSync('src/app/api/reader'); assert.deepEqual(routes.sort(), ['alternates', 'models', 'performance', 'picks', 'shadow', 'summary']);
+  const routes = readdirSync('src/app/api/reader'); assert.deepEqual(routes.sort(), ['alternates', 'diagnostics', 'models', 'performance', 'picks', 'shadow', 'summary']);
   for (const r of routes) { const src = readFileSync(`src/app/api/reader/${r}/route.ts`, 'utf8'); assert.match(src, /export function GET\(/); assert.doesNotMatch(src, /export (async )?function (POST|PUT|PATCH|DELETE)/); }
   const reader = readFileSync('src/dashboard/reader.ts', 'utf8') + readFileSync('src/dashboard/tabs.ts', 'utf8');
   assert.doesNotMatch(reader, /\b(INSERT|UPDATE|DELETE|CREATE|DROP)\b\s/, 'read models issue no writes');
   assert.match(readFileSync('src/dashboard/tabs.ts', 'utf8'), /new Store\(path, true\)/); assert.match(readFileSync('src/dashboard/tabs.ts', 'utf8'), /readOnly: true/);
+});
+
+test('diagnostics: cycles per slate, latest pre-tip gate waterfall, near-misses and exact hold reasons; read-only and bounded', async () => {
+  const { DatabaseSync } = await import('node:sqlite'), { diagnosticsData, slateWindow, firstFailure } = await import('../src/dashboard/diagnostics'), { readerDiagnostics } = await import('../src/dashboard/reader');
+  const dir = mkdtempSync(join(tmpdir(), 'TEST-diagnostics-')), sig = join(dir, 'signals.sqlite'), perf = join(dir, 'performance.sqlite'), env = { db: process.env.EDGELAB_DB, j: process.env.EDGELAB_V16_JOURNAL };
+  try {
+    assert.deepEqual(slateWindow('2026-12-21'), { from: '2026-12-20T12:00:00.000Z', to: '2026-12-21T12:00:00.000Z' });
+    const event = { id: 'TEST-E1', home: 'TEST Home', away: 'TEST Away', startsAt: '2026-12-20T20:00:00.000Z' };
+    const s = new DatabaseSync(sig);
+    s.exec('CREATE TABLE recurring_market_jobs(id TEXT PRIMARY KEY,event_id TEXT,stage TEXT,due_at TEXT,deadline TEXT,state TEXT,body TEXT,error TEXT); CREATE TABLE v16_stage_metrics(id TEXT PRIMARY KEY,at TEXT,job_id TEXT,source_hash TEXT,body TEXT)');
+    s.prepare('INSERT INTO recurring_market_jobs VALUES(?,?,?,?,?,?,?,?)').run('TEST-J1', event.id, 'T-60', '2026-12-20T19:00:00Z', '', 'complete', JSON.stringify({ event }), null);
+    s.prepare('INSERT INTO v16_stage_metrics VALUES(?,?,?,?,?)').run('TEST-M1', '2026-12-20T19:01:00.000Z', 'TEST-J1', 'h', JSON.stringify({ stage: 'T-60', bookmakers: ['a', 'b'], issued: 0, strategyVersion: 'M2/2.2.2', coverage: { capturedQuoteSides: 6, evaluationAttempts: 6, fullyEvaluatedOpportunities: 2, rejectionReasons: { ALT_MODEL_EV: 3, 'ALT_POLICY_REJECTED:ALT_MODEL_EV,PROJECTION_CONSERVATIVE_EV': 1 } } }));
+    s.close();
+    const p = new DatabaseSync(perf);
+    p.exec("CREATE TABLE paper_quote_evaluations(id TEXT PRIMARY KEY,at TEXT NOT NULL,policy_hash TEXT NOT NULL,family_key TEXT NOT NULL,event_id TEXT NOT NULL,body TEXT NOT NULL); CREATE INDEX paper_quote_evaluations_grade_start ON paper_quote_evaluations(json_extract(body,'$.event.startsAt'))");
+    let n = 0; const add = (at: string, x: { player: string; odds: number; fair: number | null; ev: number; cev: number; ready: boolean; alt?: boolean; rejections?: unknown[]; side?: string }) => p.prepare('INSERT INTO paper_quote_evaluations VALUES(?,?,?,?,?,?)').run('TEST-' + n++, at, 'h', 'f', event.id, JSON.stringify({ at, event, playerId: 'TEST-P-' + x.player, prop: 'points', quote: { event, player: 'TEST ' + x.player, side: x.side ?? 'over', line: 10.5, decimalOdds: x.odds, bookmaker: 'testbook', ...(x.alt ? { marketKey: 'player_points_alternate' } : {}) }, sourceReady: x.ready, estimatedEV: x.ev, conservativeEV: x.cev, noVig: x.fair, qualified: false, actualIssuedId: null, rejections: x.rejections ?? [] }));
+    add('2026-12-20T18:00:00Z', { player: 'A', odds: 1.9, fair: 0.5, ev: 0.05, cev: 0.02, ready: true }); // superseded by the later evaluation below
+    add('2026-12-20T19:00:00Z', { player: 'A', odds: 1.9, fair: 0.5, ev: -0.01, cev: -0.03, ready: true });
+    add('2026-12-20T19:00:00Z', { player: 'B', odds: 1.6, fair: 0.6, ev: 0.02, cev: 0.01, ready: true });
+    add('2026-12-20T19:00:00Z', { player: 'C', odds: 1.9, fair: null, ev: 0.3, cev: 0.2, ready: false });
+    add('2026-12-20T19:00:00Z', { player: 'D', odds: 2.0, fair: 0.48, ev: 0.04, cev: -0.01, ready: true });
+    add('2026-12-20T19:00:00Z', { player: 'E', odds: 1.95, fair: 0.49, ev: 0.06, cev: 0.03, ready: false, rejections: [{ code: 'CURRENT_CONTEXT_AVAILABILITY', pass: false, observed: 'INJURY_PAPER_HOLD:MATERIAL_TEAMMATE_STATUS_UNCERTAIN' }, { code: 'ALT_MODEL_EV', pass: true }] });
+    add('2026-12-20T19:00:00Z', { player: 'F', odds: 2.1, fair: 0.47, ev: 0.03, cev: 0.01, ready: true });
+    add('2026-12-20T19:00:00Z', { player: 'G', odds: 2.5, fair: 0.4, ev: 0.5, cev: 0.4, ready: true, alt: true }); // alternates excluded
+    add('2026-12-20T20:05:00Z', { player: 'H', odds: 2.5, fair: 0.4, ev: 0.5, cev: 0.4, ready: true }); // after tip: excluded
+    p.close();
+    process.env.EDGELAB_DB = sig; process.env.EDGELAB_V16_JOURNAL = perf;
+    const d: any = diagnosticsData({ slate: '2026-12-21' }, '2026-12-20T22:00:00.000Z');
+    assert.equal(d.cycles.count, 1); assert.equal(d.cycles.preTip, 1); assert.equal(d.cycles.gamesCoveredPreTip, 1);
+    assert.deepEqual(d.cycles.slate[0].rejections, { ALT_MODEL_EV: 3 }, 'only simple gate codes'); assert.equal(d.cycles.slate[0].bookmakers, 2); assert.equal(d.cycles.latest.length, 1);
+    assert.equal(d.gates.scanned, 9); assert.equal(d.gates.evaluations, 8); assert.equal(d.gates.uniqueQuoteSides, 6);
+    assert.deepEqual(d.gates.waterfall, { 'PRICE_BELOW_1.75': 1, NO_TWO_SIDED_FAIR_PRICE: 1, SHRUNK_EV_NOT_POSITIVE: 1, CONSERVATIVE_EV_NOT_POSITIVE: 1, CONTEXT_OR_DATA_HOLD: 1, PASSED_NUMERIC_GATES: 1 });
+    assert.deepEqual(d.gates.nearMisses.map((x: any) => x.player), ['TEST E', 'TEST D', 'TEST F', 'TEST A'], 'priced 1.75+ with a fair price, by shrunk EV');
+    assert.deepEqual(d.gates.heldAfterNumericGates, { held: 1, reasons: { 'CURRENT_CONTEXT_AVAILABILITY: INJURY_PAPER_HOLD:MATERIAL_TEAMMATE_STATUS_UNCERTAIN': 1 } });
+    assert.equal(d.gates.perGame[0].bothEVPositive, 4, 'raw count: both EVs positive regardless of price or fair-price gate');
+    assert.equal(firstFailure({ odds: 1.9, fair: 0.5, shrunkEV: 0.1, conservativeEV: 0.1, ready: true } as any), 'PASSED_NUMERIC_GATES');
+    assert.throws(() => readerDiagnostics(new URLSearchParams('slate=21-12-2026')), /SLATE_MUST_BE_YYYY-MM-DD/);
+    const src = readFileSync('src/dashboard/diagnostics.ts', 'utf8'); assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE|CREATE|DROP)\b\s/); assert.equal((src.match(/readOnly: true/g) ?? []).length, 3);
+  } finally { if (env.db === undefined) delete process.env.EDGELAB_DB; else process.env.EDGELAB_DB = env.db; if (env.j === undefined) delete process.env.EDGELAB_V16_JOURNAL; else process.env.EDGELAB_V16_JOURNAL = env.j; rmSync(dir, { recursive: true, force: true }); }
 });
