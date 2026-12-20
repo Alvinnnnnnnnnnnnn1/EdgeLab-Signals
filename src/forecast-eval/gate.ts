@@ -1,13 +1,16 @@
-// Reference implementation (design, Phase 2): release gates with a real, testable path to a pass.
+// Evaluation library (Phase 3, P1; designed in Phase 2 §12): release gates with a real, testable path to a pass.
 // Pure functions, no I/O, never promotes anything. Replaces candidateReleaseGate's hard-coded
 // independentCalibration=false with a calibration verdict computed from the candidate's own untouched
-// evidence, and adds the separate selection (profitability) criterion.
+// evidence. The separate selection (profitability) criterion is in selection-gate.ts.
 //
 // Statistics: means are ratio means over player-games; standard errors are date-cluster robust
 // (sandwich form), so correlated player-games on one date never multiply the sample. Superiority is
 // tested at pre-registered looks with O'Brien–Fleming-type boundaries c / sqrt(information fraction).
 
 import type { EvidenceLabel } from './registry';
+import { clusterMean } from './cluster';
+
+export { clusterMean };
 
 export interface ForecastPair {
   date: string; fixture: string; prop: string; label: EvidenceLabel; subgroups?: Record<string, string>;
@@ -28,16 +31,7 @@ export const DEFAULT_PLAN: Omit<ForecastPlan, 'id' | 'claimedProps' | 'plannedDa
   subgroupKeys: ['minutesBand', 'horizon', 'ownStatus'], subgroupMinN: 200, subgroupMarginPct: 2,
 };
 
-/** Ratio mean and date-cluster robust standard error of a per-row statistic. */
-export function clusterMean<T>(rows: readonly T[], value: (r: T) => number, cluster: (r: T) => string) {
-  const g = new Map<string, { n: number; s: number }>();
-  for (const r of rows) { const k = cluster(r), x = g.get(k) ?? { n: 0, s: 0 }; x.n++; x.s += value(r); g.set(k, x); }
-  const groups = [...g.values()], N = rows.length, D = groups.length, mean = N ? groups.reduce((a, x) => a + x.s, 0) / N : NaN;
-  const se = D > 1 ? Math.sqrt(groups.reduce((a, x) => a + (x.s - mean * x.n) ** 2, 0) * D / (D - 1)) / N : Infinity;
-  return { mean, se, n: N, clusters: D };
-}
-
-interface Check { name: string; pass: boolean; detail: Record<string, unknown> }
+export interface Check { name: string; pass: boolean; detail: Record<string, unknown> }
 
 export function forecastGate(rows: readonly ForecastPair[], plan: ForecastPlan) {
   const checks: Check[] = [], add = (name: string, pass: boolean, detail: Record<string, unknown>) => checks.push({ name, pass, detail });
@@ -79,21 +73,4 @@ export function forecastGate(rows: readonly ForecastPair[], plan: ForecastPlan) 
   }
   const pass = checks.every(c => c.pass), final = look === 1;
   return { planId: plan.id, decision: pass ? 'ELIGIBLE_FOR_OWNER_REVIEW' : final ? 'NOT_ESTABLISHED' : 'CONTINUE_COLLECTING', automaticPromotion: false as const, ownerSignOffRequired: true as const, checks };
-}
-
-export interface SelectionPick { date: string; fixture: string; label: EvidenceLabel; result: 'won' | 'lost' | 'push'; odds: number; marketFair: number }
-export interface SelectionPlan { id: string; minPicks: number; minDates: number; plannedPicks: number; looks: number[]; boundaryConstant: number }
-
-/** Profitability criterion: on untouched dates, would-qualify picks beat the de-vigged market. */
-export function selectionGate(picks: readonly SelectionPick[], plan: SelectionPlan) {
-  const checks: Check[] = [], add = (name: string, pass: boolean, detail: Record<string, unknown>) => checks.push({ name, pass, detail });
-  const ev = picks.filter(p => p.label === 'UNTOUCHED' && p.result !== 'push' && p.marketFair > 0 && p.marketFair < 1);
-  const dates = new Set(ev.map(p => p.date)), fraction = Math.min(1, ev.length / plan.plannedPicks);
-  const look = [...plan.looks].filter(f => f <= fraction + 1e-9).at(-1) ?? null, boundary = look === null ? Infinity : plan.boundaryConstant / Math.sqrt(look);
-  add('EVIDENCE_SIZE', look !== null && ev.length >= plan.minPicks && dates.size >= plan.minDates, { picks: ev.length, dates: dates.size, informationFraction: +fraction.toFixed(3), look });
-  const edge = clusterMean(ev, p => (p.result === 'won' ? 1 : 0) - p.marketFair, p => p.date), units = clusterMean(ev, p => p.result === 'won' ? p.odds - 1 : -1, p => p.date);
-  add('HIT_RATE_BEATS_DEVIGGED_MARKET', edge.mean / edge.se >= boundary, { meanEdge: edge.mean, z: edge.mean / edge.se, boundary });
-  add('REALISED_UNITS_POSITIVE', units.mean > 0, { unitsPerPick: units.mean, se: units.se });
-  const pass = checks.every(c => c.pass);
-  return { planId: plan.id, decision: pass ? 'ELIGIBLE_FOR_OWNER_REVIEW' : look === 1 ? 'NOT_ESTABLISHED' : 'CONTINUE_COLLECTING', automaticPromotion: false as const, ownerSignOffRequired: true as const, checks };
 }

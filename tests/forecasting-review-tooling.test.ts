@@ -123,7 +123,8 @@ for (const [reason, setup] of blockingCases) {
   });
 }
 
-import { scoreCount, pitHistogram, devigMultiplicative, devigPower, overProbability } from '../scripts/forecasting-review/scoring';
+import { scoreCount, pitHistogram, overProbability } from '../src/forecast-eval/scoring';
+import { devigMultiplicative, devigPower } from '../scripts/forecasting-review/scoring';
 import { scoreOne } from '../src/research/scoring';
 import { negativeBinomial } from '../src/research/distributions';
 

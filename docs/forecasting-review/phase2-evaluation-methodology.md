@@ -7,6 +7,8 @@ This document designs the research process that replaces fixed-length trials. It
 
 Reference implementations of the registry, the gates and the E6 shrinkage are in `scripts/forecasting-review/` (`registry.ts`, `gate.ts`, `shrinkage.ts`), with tests in `tests/forecasting-review-phase2.test.ts`. They are design artefacts: pure functions, not imported by any service. Phase 3 decides where each piece lives.
 
+*Update, 20 Dec 2026 (Phase 3, P1):* the registry, the gates and the scoring and clustering helpers now live in the evaluation library `src/forecast-eval/`. The selection (profitability) gate is in its own module, `selection-gate.ts`. `shrinkage.ts` stays in `scripts/forecasting-review/` until P12 moves it to the selection layer.
+
 Committed figures are aggregates only. Row-level evidence stays in `.local/forecasting-review/`.
 
 ## Summary

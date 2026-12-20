@@ -3,8 +3,7 @@
 // Writes .local/forecasting-review/analysis.json (aggregates only).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { rng } from '../../src/research/distributions';
-import { pitHistogram } from './scoring';
+import { pitHistogram } from '../../src/forecast-eval/scoring';
 
 export interface ModelScore { m: number; v: number; crps: number; ls: number; lo: number; hi: number; c50: number; c80: number; c95: number; l80: number }
 export interface Row {
@@ -19,16 +18,8 @@ export function load(path = '.local/forecasting-review/scores.jsonl.gz'): Row[] 
   return gunzipSync(readFileSync(path)).toString('utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 }
 
-/** Cluster bootstrap of the mean of a per-row statistic; returns [2.5%, 97.5%] and the cluster count. */
-export function clusterInterval<T>(rows: T[], value: (r: T) => number, cluster: (r: T) => string, draws = 2000, seed = 20261219) {
-  const groups = new Map<string, { n: number; sum: number }>();
-  for (const r of rows) { const k = cluster(r), g = groups.get(k) ?? { n: 0, sum: 0 }; g.n++; g.sum += value(r); groups.set(k, g); }
-  const a = [...groups.values()], random = rng(seed), samples: number[] = [];
-  if (a.length < 5) return { clusters: a.length, interval95: null as [number, number] | null };
-  for (let i = 0; i < draws; i++) { let n = 0, sum = 0; for (let k = 0; k < a.length; k++) { const g = a[Math.floor(random() * a.length)]; n += g.n; sum += g.sum; } samples.push(sum / n); }
-  samples.sort((x, y) => x - y);
-  return { clusters: a.length, interval95: [samples[Math.floor(.025 * draws)], samples[Math.floor(.975 * draws)]] as [number, number] };
-}
+import { clusterInterval } from '../../src/forecast-eval/cluster';
+export { clusterInterval };
 
 export function summarise(rows: Row[], model: string) {
   const xs = rows.filter(r => r.s[model]);

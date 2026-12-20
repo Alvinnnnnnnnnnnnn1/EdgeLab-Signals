@@ -1,5 +1,5 @@
-// Reference implementation (design, Phase 2): frozen-model registry and evidence labelling.
-// Pure functions, no I/O. Not wired into production; Phase 3 decides where the registry lives.
+// Evaluation library (Phase 3, P1; designed in Phase 2 §3): frozen-model registry and evidence labelling.
+// Pure functions, no I/O. The forecast-shadow worker (P9) stores registry rows; this module labels them.
 //
 // Rule: a player-game is UNTOUCHED evidence for a frozen model when its forecast was registered
 // immutably before tip, after the model's freeze, by the registered artifact, for a game that starts
