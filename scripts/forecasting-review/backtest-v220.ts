@@ -91,7 +91,7 @@ async function main() {
   if (seedAt > 0) {
     const end = ms(process.argv[seedAt + 1] + 'T00:00:00Z'), days: Record<string, Record<string, number[]>> = {};
     for (const [key, k] of ex.byDay) { const [d, book, prop] = key.split('|'), t = ms(d + 'T00:00:00Z'); if (t < end && t >= end - 14 * 86400000) (days[d] ??= {})[`${book}|${prop}`] = k.slice(0, 200); }
-    mkdirSync('.local/m2-v220', { recursive: true }); writeFileSync('.local/m2-v220/exponent-seed.json', JSON.stringify({ version: 'm2-standard-exponent-seed/1', builtFrom: 'stored standard two-sided quotes (no outcomes)', before: process.argv[seedAt + 1], days }), { mode: 0o600 });
+    mkdirSync(process.env.SEED_DIR ?? '.local/m2-v220', { recursive: true }); writeFileSync((process.env.SEED_DIR ?? '.local/m2-v220') + '/exponent-seed.json', JSON.stringify({ version: 'm2-standard-exponent-seed/1', builtFrom: 'stored standard two-sided quotes (no outcomes)', before: process.argv[seedAt + 1], days }), { mode: 0o600 });
     console.log('seed days', Object.keys(days).sort().join(','));
   }
   const allDates = new Set(rows.map(r => r.d)).size, old: Pick[] = [], neu: Pick[] = [], reasons: Record<string, number> = {}, methods: Record<string, number> = {};
