@@ -60,3 +60,31 @@ These are the sides that passed the other gates with an unshrunk central EV > 0.
 - **Profitability is not established either way.** Every units-per-pick CI includes zero. The v2.2.0 point estimate is lower than v2.1.0 on all sides and higher on deduplicated picks.
 - **v2.2.0 alternates lost 26.9 units on 172 picks.** This was not tuned away. It is a reason to watch the prospective CLV and calibration triggers closely.
 - **Volume drops by about 89%:** 36 picks per date before deduplication, 11 after.
+
+## Standard lines only (added for M2 v2.2.1)
+
+These are the same backtest picks restricted to standard lines, recomputed from the same extract with the same rules. One per family is applied after the restriction. Nothing was tuned. The restriction itself was chosen after seeing the alternate result above, so these figures are partly outcome-informed and are not evidence that v2.2.1 is better.
+
+| | v2.1.0 standard | v2.2.0 standard |
+| --- | --- | --- |
+| Picks per date | 194.1 | 27.5 |
+| Mean claimed probability | 65.9% | 55.7% |
+| Realised hit rate | 51.7% | 53.8% |
+| Claimed − realised | +14.1 pts | +1.9 pts |
+| Units | −37.4 | +11.0 |
+| Units per pick | −0.009 | +0.019 |
+| 95% CI, units per pick | −0.070 to +0.073 | −0.116 to +0.241 |
+
+One pick per player, fixture and prop:
+
+| | v2.1.0 standard | v2.2.0 standard |
+| --- | --- | --- |
+| Picks per date | 57.7 | 11.0 |
+| Mean claimed probability | 65.4% | 55.2% |
+| Realised hit rate | 51.7% | 55.0% |
+| Claimed − realised | +13.8 pts | +0.3 pts |
+| Units | +14.8 | +13.3 |
+| Units per pick | +0.012 | +0.057 |
+| 95% CI, units per pick | −0.033 to +0.069 | −0.082 to +0.233 |
+
+Every CI still includes zero.

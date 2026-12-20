@@ -12,10 +12,10 @@ import { alternateNumerics, registerAlternatePolicy, ALTERNATE_POLICY_HASH } fro
 import { assessConfiguredOffer } from '../src/suggestions/engine';
 import { UNIFIED_POLICY_HASH } from '../src/strategy/unified';
 import { STANDARD_KEYS, ALTERNATE_KEYS, ALL_MARKET_KEYS } from '../src/v16/markets';
-import { SHRUNK_STRATEGY, UNIFIED_STRATEGY, knownM2Strategy } from '../src/strategy/policy';
+import { SHRUNK_STRATEGY, UNIFIED_STRATEGY, ALT_SUSPENDED_STRATEGY, knownM2Strategy } from '../src/strategy/policy';
 import { v16GrantSchema } from '../src/v16/authority';
 import { M2_ACQUISITION_VERSION, M2_POLICY_HASH } from '../src/au-intelligence/policy';
-import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH } from '../src/alternate-policy/shrinkage-policy';
+import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH, ALT_SUSPENSION_POLICY, ALT_SUSPENSION_POLICY_HASH } from '../src/alternate-policy/shrinkage-policy';
 import { logit, sigmoid, powerExponent, powerFair, shrinkConditional, shrinkProbabilities, marketReference, recordStandardExponents, medianExponent, standardPairs } from '../src/alternate-policy/shrinkage';
 import { devigPower } from '../scripts/forecasting-review/scoring';
 
@@ -70,6 +70,12 @@ test('v2.2.0 contract binds the shrinkage policy and is accepted by the grant sc
   assert.equal(v16GrantSchema.parse(grant).strategy?.version, 'M2/2.2.0');
   assert.throws(() => v16GrantSchema.parse({ ...grant, selectionPolicyHash: undefined }));
   assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...SHRUNK_STRATEGY, shrinkagePolicyHash: hash('other') } }));
+  assert.equal(ALT_SUSPENDED_STRATEGY.version, 'M2/2.2.1'); assert.equal(ALT_SUSPENDED_STRATEGY.altSuspensionPolicyHash, ALT_SUSPENSION_POLICY_HASH); assert.equal(ALT_SUSPENDED_STRATEGY.shrinkagePolicyHash, SHRINKAGE_POLICY_HASH);
+  assert.equal(knownM2Strategy({ strategyVersion: 'M2/2.2.1' }), ALT_SUSPENDED_STRATEGY);
+  assert.equal(ALT_SUSPENSION_POLICY.outcomeInformed, true); assert.equal(ALT_SUSPENSION_POLICY.validatedImprovement, false);
+  assert.equal(v16GrantSchema.parse({ ...grant, strategy: { ...ALT_SUSPENDED_STRATEGY } }).strategy?.version, 'M2/2.2.1');
+  assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...ALT_SUSPENDED_STRATEGY, altSuspensionPolicyHash: hash('other') } }));
+  assert.throws(() => v16GrantSchema.parse({ ...grant, selectionPolicyHash: hash('other'), strategy: { ...ALT_SUSPENDED_STRATEGY } }));
 });
 
 test('alternateNumerics: v2.1.0 fixtures are unchanged; v2.2.0 fixtures shrink central and scenario probabilities and re-check identically', () => {
@@ -89,10 +95,11 @@ test('alternateNumerics: v2.1.0 fixtures are unchanged; v2.2.0 fixtures shrink c
     for (const n of before) { assert.equal(n.report.gates.some(g => g.code === 'MARKET_FAIR_REFERENCE'), false); assert.equal('unshrunkProbability' in n.metrics, false); assert.equal('shrinkage' in n.report.metrics, false); }
     recordStandardExponents(d.store, normal.quotes);
     d.store.set('strategy:fixture:' + d.event.id, { id: 'TEST', eventId: d.event.id, fixtureHash: hash(d.event), startsAt: d.event.startsAt, strategy: 'M2', strategyVersion: 'M2/2.2.0', cohortId: 'TEST', activatedAt: at, assignedAt: at, minimumCoreDecimalOdds: 1.75, acquisitionPolicyVersion: M2_ACQUISITION_VERSION, qualificationPolicyVersion: SHRUNK_STRATEGY.qualificationPolicyVersion });
-    let checked = 0;
+    let checked = 0; const v220: any[] = [];
     sb.forEach((q, i) => {
       const f = fs.find(f => f.prop === q.prop)!, n = alternateNumerics(d.store, q, f, at, pairOf(q)), gate = n.report.gates.find(g => g.code === 'MARKET_FAIR_REFERENCE')!, m0 = before[i].metrics;
-      assert.ok(gate, 'reference gate present'); const ref = gate.observed as any;
+      assert.ok(gate, 'reference gate present'); const ref = gate.observed as any; v220.push(n);
+      assert.equal(n.report.gates.some(g => g.code === 'ALT_LINES_SUSPENDED'), false, 'v2.2.0 has no suspension gate');
       if (!q.marketKey) { assert.equal(gate.pass, true); assert.equal(ref.method, 'STANDARD_TWO_SIDED_POWER'); }
       else { assert.equal(gate.pass, true); assert.equal(ref.method, 'ALTERNATE_SAME_BOOK_STANDARD_EXPONENT'); }
       const raw = (n.metrics as any).unshrunkProbability; assert.deepEqual(raw, m0.probability, 'unshrunk probability kept');
@@ -106,6 +113,19 @@ test('alternateNumerics: v2.1.0 fixtures are unchanged; v2.2.0 fixtures shrink c
       assert.equal(probabilities(f.distribution, q.line, q.side).win, n.report.metrics.legacyModelWin, 'forecast untouched');
     });
     assert.ok(sb.some(q => q.marketKey), 'fixture includes an alternate'); void checked;
+    // v2.2.1: identical numerics; alternates fail ALT_LINES_SUSPENDED and stay recorded as unissued observations.
+    d.store.set('strategy:fixture:' + d.event.id, { id: 'TEST', eventId: d.event.id, fixtureHash: hash(d.event), startsAt: d.event.startsAt, strategy: 'M2', strategyVersion: 'M2/2.2.1', cohortId: 'TEST-221', activatedAt: at, assignedAt: at, minimumCoreDecimalOdds: 1.75, acquisitionPolicyVersion: M2_ACQUISITION_VERSION, qualificationPolicyVersion: ALT_SUSPENDED_STRATEGY.qualificationPolicyVersion });
+    let standardPassed = 0;
+    sb.forEach((q, i) => {
+      const f = fs.find(f => f.prop === q.prop)!, n = alternateNumerics(d.store, q, f, at, pairOf(q)), gate = n.report.gates.find(g => g.code === 'ALT_LINES_SUSPENDED')!;
+      assert.ok(gate, 'suspension gate present'); assert.equal(gate.pass, !q.marketKey);
+      assert.deepEqual(n.metrics.probability, v220[i].metrics.probability, 'same shrunk probability as v2.2.0');
+      assert.deepEqual((n.metrics as any).unshrunkProbability, (v220[i].metrics as any).unshrunkProbability, 'unshrunk probability still recorded');
+      assert.equal(n.metrics.estimatedEV, v220[i].metrics.estimatedEV, 'alternate EV still computed');
+      if (q.marketKey) assert.equal(n.report.pass, false, 'alternates cannot qualify');
+      else { assert.equal(n.report.pass, v220[i].report.pass, 'standard qualification unchanged'); if (n.report.pass) standardPassed++; }
+    });
+    void standardPassed;
     assert.equal(d.sends(), 0);
   } finally { if (env === undefined) delete process.env.RECOMMENDATION_MODE; else process.env.RECOMMENDATION_MODE = env; m.close(); }
 });
