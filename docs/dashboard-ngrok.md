@@ -33,3 +33,22 @@ Then verify external unauthenticated HTML/API/export requests expose no dashboar
 /watch stays DENIED. Metadata-only EXPLAIN on its20.3GBjournal shows a full evaluation scan with correlated lookup/temp ORDERBY and broad aggregate/distinct scans; LIMIT100 does not bound scanned work. The earlier10sec route timeout was not repeated. This does not isolate each query's runtime; resource safety remains unproven. Do not add indexes, loosen limits or expose/watch as part of account setup. A separate narrowly guarded read-path correction/proof is needed before enabling it.
 
 Stopping gateway/tunnel must leave localhost, M2 workers and Telegram independent. The Mac must be awake, online and running its dashboard; no power-management changes are authorised. If ngrok's free allowance is unsuitable, Tailscale Serve provides private ts.netHTTPS with clients installed on Mac and every viewing device and a reviewed owner-only policy. Do not activate Tailscale or substitute its authentication silently.
+
+## Read-only machine feed (owner decision of 20 December 2026)
+
+The cloud Claude session reads the dashboard through a second authenticated route. It is not a public bypass.
+
+- **Routes.** GET-only route handlers: `/api/reader/summary`, `picks?from=&to=` (live issued picks), `shadow?cohort=A|B&from=&to=`, `performance`, `models` (forecast-shadow scores) and `alternates` (aggregated unissued alternate observations, `?date=`).
+  - Read-only database handles, with a date range of at most 62 days plus a row LIMIT.
+  - Responses over 1 MiB are refused (413); gzip is used when accepted.
+- **ngrok policy.** With a `readerToken` (64 hex characters, distinct from the gateway token) in the private 0600 `gateway.json`, the policy becomes four rules:
+  1. If header `x-edgelab-reader-token` occurs exactly once and equals the token, the method is GET and the path starts with `/api/reader/`, strip any client gateway credential and attach the gateway token and pinned Host. No OAuth.
+  2. Otherwise, Google OAuth.
+  3. Otherwise, deny every identity except `ownerEmail`.
+  4. Otherwise, strip the client's gateway and reader headers, then attach the gateway token and pinned Host.
+
+  Without a reader token, the policy is exactly the owner-only three rules above.
+- **Gateway.** The loopback gateway checks the reader header again: exactly one value, a timing-safe comparison, GET only, and only the six exact reader paths. A wrong, duplicated or misplaced reader header gets 401. Reader requests are capped at 300 per UTC day (429), counted only after the tunnel credential has authenticated. The tunnel credential is still required on every request. Neither header is forwarded to the application.
+- **Token handling.** The token lives only in the private 0600 config. It is never committed or logged. The owner prints it locally to paste into Claude's credential form.
+
+The page allowlist is now the five tabs (`/`, `/shadow-a`, `/shadow-b`, `/models`, `/status`), the reader paths, `/api/picks` (CSV of issued picks) and static assets. `/ledger`, `/performance`, `/research-history`, `/shadow-models`, `/opportunities`, `/v16` and `/watch` are not routed.

@@ -1,3 +1,49 @@
-import{modelName}from'../dashboard/model-identity';
-import Link from'next/link';import{m1MasterSnapshot}from'../dashboard/m1-master';import{performanceSnapshot}from'../dashboard/performance';import{Heading,Metric,time}from'./ui';import{PerformanceCards}from'./performance-view';import{OperationsPanel}from'./operations-panel';import{WarningCenter}from'./warning-center';
-export const dynamic='force-dynamic';export default function Home(){const d=m1MasterSnapshot(),version=d?.activeStrategy?.strategyVersion??'M2/2.0.1',p=performanceSnapshot({strategy:version}),windows=d?.games.filter(g=>g.strategyVersion===version).flatMap(g=>g.windows)??[],due=windows.filter(w=>w.dueAt&&Date.parse(w.dueAt)<=Date.now()&&w.state!=='superseded');return<div className="analytics"><Heading eyebrow="EDGELAB SIGNALS" title="NBA research, at a glance" description={modelName(version)+' · CORE minimum odds 1.75 · T−120 / T−60 / T−30 / T−15'} tag="Paper research"/><div className="metrics"><Metric label="Upcoming games" sub="Persisted fixture schedule" value={d?.games.filter(g=>Date.parse(g.event.startsAt)>Date.now()).length??'Unknown'}/><Metric label="Completed / due checks" value={`${due.filter(w=>w.state==='complete').length} / ${due.length}`} sub={modelName(version)+' only · future windows excluded'}/><Metric label="Last model update" value={d?.cycle?time(d.cycle.at):'Unavailable'} sub={d?.cycle?.state??'No recorded update'}/></div><section className="panel padded"><h2>Current {modelName(version)} strategy</h2><PerformanceCards data={p}/><p>No sample size establishes profitability by itself. <Link href="/performance">Explore historical models and cohorts →</Link></p></section>{d&&<><WarningCenter games={d.games} at={d.at}/><OperationsPanel data={d.operations} compact/></>}<section className="panel padded"><h2>Research guide</h2><div className="guide-grid">{[['CORE','A selection that passed the frozen rules; inclusion in CORE Log requires confirmed Telegram API acceptance.'],['Expected value','Model-estimated return at the original quoted price, not guaranteed profit.'],['Model probability','Estimated chance of the recorded selection winning under the existing model.'],['Forecast hold','Required source or role evidence is missing or uncertain; this is not a prediction failure.'],['Fully evaluated','Numerical evaluation plus recorded data, identity and freshness checks; CORE rules still apply.'],['Hypothetical ROI','Recorded A$5 analytical profit divided by settled analytical turnover, not confirmed cash wagering.']].map(([t,v])=><details key={t}><summary>{t}</summary><p>{v}</p></details>)}</div></section></div>}
+import { liveData, pickRow, type LedgerQuery } from '../dashboard/tabs';
+import { Heading, percent, time } from './ui';
+import { PicksTable, FlatVsStake, Reviews, Calibration, Breakdowns, Tile, units, pct, aud } from './tabs-view';
+export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
+type Query = Record<string, string | string[] | undefined>;
+const one = (v: string | string[] | undefined) => typeof v === 'string' ? v : undefined;
+
+export default async function Live({ searchParams }: { searchParams: Promise<Query> }) {
+  const raw = await searchParams, q: LedgerQuery = { from: one(raw.from), to: one(raw.to), version: one(raw.version), prop: one(raw.prop), side: one(raw.side), book: one(raw.book), result: one(raw.result) };
+  const d = liveData(q), p = d.performance, r = d.rollback, csv = '/api/picks?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+  const books = [...new Set(d.ledger.map(x => x.quote.bookmaker))].sort();
+  return <div className="analytics">
+    <Heading eyebrow="LIVE" title={d.versionLabel ? `${d.versionLabel} picks` : 'Live picks'} description={d.modelStack} tag={d.live ? 'LIVE' : 'Not active'} />
+    <p className="note">Strategy {d.strategy ?? '—'} · {d.version ?? '—'} · active since {time(d.activatedAt)}. Suggested stakes are an analytical record only: ¼ of the Kelly fraction on a fixed $2,000 notional, rounded to $5, between $10 and $100, at most $150 per game. Flat 1-unit results stay primary.</p>
+
+    <section className="panel padded"><h2>Today's picks</h2><PicksTable rows={d.todaysPicks.map(pickRow)} empty="No picks issued today yet." /></section>
+
+    <section className="panel padded"><h2>Performance: {d.versionLabel ?? 'current version'}</h2>
+      <div className="metrics">
+        <Tile label="Picks" value={p.n} sub={`${p.decided} decided · ${p.pending} pending`} />
+        <Tile label="Claimed vs realised" value={`${percent(p.claimed)} vs ${percent(p.realised)}`} sub={p.claimed !== null && p.realised !== null ? `gap ${((p.claimed - p.realised) * 100).toFixed(1)} points` : 'no decided picks yet'} />
+        <Tile label="CLV" value={p.meanCLV === null ? '—' : pct(p.meanCLV)} sub={`${p.clvN} picks with a closing price`} />
+      </div>
+      <FlatVsStake x={p.stakeVsFlat} drawdown={p.drawdowns} />
+      <Calibration bins={p.calibration} />
+      <h3>Breakdowns</h3><Breakdowns b={p.breakdowns} />
+      <h3>Suggested stake reviews</h3><Reviews reviews={p.reviews} />
+    </section>
+
+    <section className="panel padded"><h2>Rollback trigger</h2>
+      <p><strong className={r.state === 'TRIGGERED' ? 'negative' : ''}>{r.state === 'COLLECTING' ? `Collecting: ${r.gameDates} of ${r.minimumGameDates} game dates` : r.state === 'TRIGGERED' ? 'Triggered: owner review and rollback to v2.2.1' : 'Within limits'}</strong></p>
+      <p className="note">On flat results, after {r.minimumGameDates} game dates: roll back to {r.rollbackTo} if mean CLV is below 0 ({r.meanCLV === null ? 'no CLV yet' : pct(r.meanCLV)}), or if claimed minus realised exceeds {r.maximumGapPoints} points with at least {r.minimumDecided} decided picks ({r.gapPoints === null ? '—' : r.gapPoints.toFixed(1) + ' points'}, {r.decided} decided).</p>
+    </section>
+
+    <section className="panel padded"><h2>Issued picks</h2>
+      <form className="filters" method="get">
+        <label>From <input type="date" name="from" defaultValue={q.from} /></label><label>To <input type="date" name="to" defaultValue={q.to} /></label>
+        <label>Version <select name="version" defaultValue={q.version ?? ''}><option value="">All</option>{d.versions.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+        <label>Prop <select name="prop" defaultValue={q.prop ?? ''}><option value="">All</option>{['points', 'rebounds', 'assists', 'threes'].map(v => <option key={v}>{v}</option>)}</select></label>
+        <label>Side <select name="side" defaultValue={q.side ?? ''}><option value="">Both</option><option>over</option><option>under</option></select></label>
+        <label>Book <select name="book" defaultValue={q.book ?? ''}><option value="">All</option>{books.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label>Result <select name="result" defaultValue={q.result ?? ''}><option value="">All</option>{['won', 'lost', 'push', 'void', 'pending'].map(v => <option key={v}>{v}</option>)}</select></label>
+        <button type="submit">Apply</button> <a className="inline-link" href={csv}>Download CSV</a>
+      </form>
+      <p className="note muted">{d.ledger.length} picks shown (newest first, at most 500). Flat total {units(d.ledger.reduce((n, x) => n + (x.units ?? 0), 0))} · suggested-stake total {aud(d.ledger.reduce((n, x) => n + (x.stakeProfitAUD ?? 0), 0), 2)}.</p>
+      <PicksTable rows={d.ledger.map(pickRow)} empty="No issued picks match these filters." />
+    </section>
+  </div>;
+}

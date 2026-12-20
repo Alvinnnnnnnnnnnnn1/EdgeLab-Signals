@@ -17,12 +17,12 @@ import { unitReturn } from '../../src/alternate-policy/returns';
 import { clusterInterval } from '../../src/forecast-eval/cluster';
 
 const DIR = '.local/forecasting-review';
-interface Row { kind: string; d: string; fx: string; pl: string; prop: string; market: string; book: string; line: number; side: 'over' | 'under'; odds: number; oppOdds: number | null; projWin: number; projPush: number; projEV: number; projConsEV: number; gates: Record<string, boolean>; result: string | null; retrievedAt: string; drawWin?: number[]; drawPush?: number[] }
+export interface Row { kind: string; d: string; fx: string; pl: string; prop: string; market: string; book: string; line: number; side: 'over' | 'under'; odds: number; oppOdds: number | null; projWin: number; projPush: number; projEV: number; projConsEV: number; gates: Record<string, boolean>; result: string | null; retrievedAt: string; drawWin?: number[]; drawPush?: number[] }
 const ms = (s: string) => Date.parse(s), day = (t: number) => new Date(t).toISOString().slice(0, 10);
-const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2; };
-const units = (r: Row) => r.result === 'won' ? r.odds - 1 : r.result === 'lost' ? -1 : 0;
+export const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2; };
+export const units = (r: Row) => r.result === 'won' ? r.odds - 1 : r.result === 'lost' ? -1 : 0;
 
-async function load() {
+export async function load() {
   const rows: Row[] = [];
   for await (const line of createInterface({ input: createReadStream(process.env.BACKTEST_INPUT ?? `${DIR}/projection.jsonl.gz`).pipe(createGunzip()) })) {
     const r = JSON.parse(line); if (r.kind === 'quote') rows.push(r);
@@ -31,7 +31,7 @@ async function load() {
 }
 
 /** Standard pairs: one exponent per distinct (fixture, player, prop, book, line, retrievedAt) with both prices. */
-function standardExponents(rows: readonly Row[]) {
+export function standardExponents(rows: readonly Row[]) {
   const seen = new Set<string>(), byTarget = new Map<string, { t: number; k: number }[]>(), byDay = new Map<string, number[]>();
   for (const r of rows) {
     if (r.market !== 'standard' || !(r.oppOdds! > 1) || !(r.odds > 1)) continue;
@@ -44,8 +44,8 @@ function standardExponents(rows: readonly Row[]) {
   return { byTarget, byDay };
 }
 
-type Ref = { fair: number; method: string } | null;
-function reference(r: Row, ex: ReturnType<typeof standardExponents>): Ref {
+export type Ref = { fair: number; method: string } | null;
+export function reference(r: Row, ex: ReturnType<typeof standardExponents>): Ref {
   if (r.market === 'standard') return r.oppOdds! > 1 ? { fair: powerFair(r.odds, powerExponent(r.odds, r.oppOdds!)), method: 'STANDARD_TWO_SIDED_POWER' } : null;
   const t = ms(r.retrievedAt), window = SHRINKAGE_POLICY.sameBookWindowMinutes * 60000;
   const eligible = (ex.byTarget.get([r.fx, r.pl, r.prop, r.book].join('|')) ?? []).filter(e => e.t <= t && t - e.t <= window);
@@ -55,11 +55,11 @@ function reference(r: Row, ex: ReturnType<typeof standardExponents>): Ref {
   return values.length >= SHRINKAGE_POLICY.medianMinimumValues ? { fair: powerFair(r.odds, median(values)), method: 'ALTERNATE_14_DAY_MEDIAN_EXPONENT' } : null;
 }
 
-const base = (r: Row) => r.gates.price && r.gates.median && r.gates.history && r.gates.team;
+export const base = (r: Row) => r.gates.price && r.gates.median && r.gates.history && r.gates.team;
 // Draws are stored to 4 dp, so win + push can exceed 1 by rounding: renormalise.
-const triple = (win: number, push: number) => { const t = Math.max(1, win + push); return { win: win / t, push: push / t, loss: Math.max(0, 1 - (win + push) / t) }; };
+export const triple = (win: number, push: number) => { const t = Math.max(1, win + push); return { win: win / t, push: push / t, loss: Math.max(0, 1 - (win + push) / t) }; };
 
-function v220(r: Row, ex: ReturnType<typeof standardExponents>) {
+export function v220(r: Row, ex: ReturnType<typeof standardExponents>) {
   if (!base(r) || !(r.projEV > 0)) return null; // shrinking towards a de-vigged price can only lower EV
   const ref = reference(r, ex); if (!ref) return { qualifies: false, reason: 'MARKET_FAIR_REFERENCE', ref };
   const p = shrinkProbabilities(triple(r.projWin, r.projPush), ref.fair), ev = unitReturn(r.odds, p).expected;
@@ -69,7 +69,7 @@ function v220(r: Row, ex: ReturnType<typeof standardExponents>) {
   return { qualifies: ev > 0 && cons > 0, reason: ev > 0 ? (cons > 0 ? null : 'PROJECTION_CONSERVATIVE_EV') : 'ALT_MODEL_EV', ref, p, ev, cons };
 }
 
-interface Pick { r: Row; claimed: number; ev: number }
+export interface Pick { r: Row; claimed: number; ev: number }
 function summary(picks: readonly Pick[], allDates: number) {
   const decided = picks.filter(p => p.r.result === 'won' || p.r.result === 'lost'), dates = new Set(picks.map(p => p.r.d));
   const ci = clusterInterval(picks, p => units(p.r), p => p.r.d), total = picks.reduce((n, p) => n + units(p.r), 0);
@@ -83,7 +83,7 @@ function summary(picks: readonly Pick[], allDates: number) {
   };
 }
 /** One pick per player, fixture and prop: the highest claimed EV (production issues one per family). */
-const perFamily = (picks: readonly Pick[]) => [...picks.reduce((m, p) => { const k = [p.r.fx, p.r.pl, p.r.prop].join('|'), o = m.get(k); if (!o || p.ev > o.ev) m.set(k, p); return m; }, new Map<string, Pick>()).values()];
+export const perFamily = (picks: readonly Pick[]) => [...picks.reduce((m, p) => { const k = [p.r.fx, p.r.pl, p.r.prop].join('|'), o = m.get(k); if (!o || p.ev > o.ev) m.set(k, p); return m; }, new Map<string, Pick>()).values()];
 
 async function main() {
   const rows = (await load()).filter(r => r.result !== null && r.result !== 'void'), ex = standardExponents(rows);

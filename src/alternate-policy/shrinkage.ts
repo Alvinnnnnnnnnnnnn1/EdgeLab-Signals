@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { hash, ms, type Quote } from '../core/domain';
 import type { Store } from '../core/store';
 import { fixtureStrategy } from '../strategy/m2';
-import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH, SHRUNK_STRATEGY_VERSION, SHRUNK_STRATEGY_VERSIONS, ALT_SUSPENDED_STRATEGY_VERSION } from './shrinkage-policy';
+import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH, SHRUNK_STRATEGY_VERSION, SHRUNK_STRATEGY_VERSIONS, ALT_SUSPENDED_STRATEGY_VERSIONS } from './shrinkage-policy';
 
 const EPS = 1e-6;
 export const logit = (p: number) => { const x = Math.min(1 - EPS, Math.max(EPS, p)); return Math.log(x / (1 - x)); };
@@ -134,7 +134,7 @@ export function e6Context(s: Store, q: Quote, paired: Quote | null) {
   if (!active) return { active: false as const, altSuspended: false, reference: null, apply: <T extends { win: number; push: number; loss: number }>(v: T) => v, summary: null };
   const reference = marketReference(s, q, paired);
   return {
-    active: true as const, altSuspended: assignment!.strategyVersion === ALT_SUSPENDED_STRATEGY_VERSION, reference,
+    active: true as const, altSuspended: ALT_SUSPENDED_STRATEGY_VERSIONS.includes(assignment!.strategyVersion), reference,
     apply: <T extends { win: number; push: number; loss: number }>(v: T) => reference ? shrinkProbabilities(v, reference.fair) : v,
     summary: { policyHash: SHRINKAGE_POLICY_HASH, version: SHRINKAGE_POLICY.version, weight: SHRINKAGE_POLICY.weight, reference },
   };
