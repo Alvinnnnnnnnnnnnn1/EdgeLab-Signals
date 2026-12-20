@@ -1,42 +1,20 @@
 // P9 forecast-shadow worker: synthetic source database and journal only (isolated temp folders, removed after).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { backup } from 'node:sqlite';
-import { hash, props } from '../src/core/domain';
-import { fixture } from './support/suggestions-fixture';
-import { M1_VERSION, predictM1, type M1Artifact } from '../src/model-engineering/m1';
-import { statisticalHash } from '../src/m1-trial/code';
+import { hash } from '../src/core/domain';
+import { predictM1 } from '../src/model-engineering/m1';
 import { retainedRows } from '../src/model-engineering/data';
 import { generationFeatures } from '../src/m1-trial/cycle';
 import { predict, modelSpec } from '../src/research/models';
-import { shadowPlanSchema, validatePlan, readPlan, registryEntry, HARD_CAP_BYTES, type ShadowPlan } from '../src/forecast-shadow/plan';
+import { shadowPlanSchema, validatePlan, readPlan, registryEntry, HARD_CAP_BYTES } from '../src/forecast-shadow/plan';
 import { quantisePMF, expandPMF, encodeRecord, RECORD_LIMIT_BYTES } from '../src/forecast-shadow/record';
 import { ShadowJournal } from '../src/forecast-shadow/journal';
 import { openSource, loadFrozenEngine, registerModels, shadowCycle } from '../src/forecast-shadow/worker';
 import { main as serviceMain } from '../src/forecast-shadow/service';
-
-const clear = () => ({ safe: true, blocks: [] as string[] });
-
-async function setup(capBytes = 64 * 1024 * 1024) {
-  mkdirSync('.local', { recursive: true });
-  const root = mkdtempSync(resolve('.local/TEST-ONLY-forecast-shadow-')), d = fixture(undefined, 60);
-  const prior = { rate: .5, priorMinutes: 120, excess: .1, minuteSlope: 0, attemptRate: .2, makeRate: .35 };
-  const body: Omit<M1Artifact, 'id'> = { algorithm: M1_VERSION, seed: 2401, trainingCutoff: '2026-10-01T00:00:00Z', dataAsOf: d.at, trainedAt: d.at, trainingMode: 'retrospective', trainingOriginHash: hash('TEST-ONLY'), sourceHash: statisticalHash(), featureManifest: ['TEST-ONLY isolated mock'], trainingDates: ['2026-09-01'], trainingRows: 100, priors: Object.fromEntries(props.map(p => [p, prior])) as M1Artifact['priors'], roleRates: Object.fromEntries(props.map(p => [p, { low: .2, rotation: .5, high: .7 }])) as M1Artifact['roleRates'], minuteResiduals: { low: [-5, 0, 5], rotation: [-3, 0, 3], high: [-2, 0, 2] } };
-  const artifact = { ...body, id: hash(body) } as M1Artifact, modelPath = join(root, 'frozen-m1.json'), sourcePath = join(root, 'source.sqlite');
-  writeFileSync(modelPath, JSON.stringify(artifact));
-  await backup(d.store.db as any, sourcePath);
-  const t = '2026-11-20T00:00:00.000Z', model = (id: string, kind: any, role: any, extra = {}) => ({ id, kind, role, props: [...props], freezeAt: t, registeredAt: t, trainingCutoff: null, preRegistration: null, ...extra });
-  const plan: ShadowPlan = shadowPlanSchema.parse({
-    version: 'forecast-shadow-plan/1', enabled: true, ownerApproval: 'TEST-ONLY', sourcePath, journalPath: join(root, '.local/forecast-shadow/journal.sqlite'), capBytes,
-    frozenM1: { root: process.cwd(), modelPath, modelId: artifact.id, sourceHash: artifact.sourceHash },
-    cycleSeconds: 300, budgetMs: 5000, maxTargetsPerCycle: 50, registrationLeadMinutes: 120, minimumLeadMinutes: 5, gradeAfterHours: 3, seasonEnd: '2027-04-15',
-    models: [model('m1-incumbent', 'M1', 'incumbent'), model('ewa-control', 'EWA', 'control'), model('season-shrunk-control', 'SEASON_SHRUNK', 'control'), model('projection-first-control', 'PROJECTION_FIRST', 'control'), model('quick-e2-test', 'MIXTURE', 'challenger', { components: ['m1-incumbent', 'ewa-control', 'season-shrunk-control'], weights: [1 / 3, 1 / 3, 1 / 3] })],
-  });
-  validatePlan(plan, root);
-  return { root, d, plan, artifact, close: () => { d.store.db.close(); rmSync(root, { recursive: true, force: true }); } };
-}
+import { setup, clear } from './support/forecast-shadow-setup';
 
 test('disabled by default: no plan, or enabled false, does nothing and opens no database', async () => {
   assert.equal(readPlan(undefined), null);
