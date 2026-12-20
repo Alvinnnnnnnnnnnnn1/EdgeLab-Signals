@@ -1,3 +1,4 @@
+import{recordStandardExponents}from'../alternate-policy/shrinkage';
 import{settleAvailableShadows}from'../shadow-models/settlement';
 import{updateProspectiveEvaluation}from'../strategy/prospective';
 import{isPaperMode}from'../injury-paper/experiment';
@@ -75,6 +76,7 @@ export function assessConfiguredOffer(store:Store,q:Quote,paired:Quote|null,f:Ex
 export function rankAndIssue(store:Store,config:Config,quotes:Quote[],terms:Terms[],at:string,clock=()=>at,owner?:OpportunityOwner){
   ensureSuggestionFamilies(store);
   persistOpportunityObservations(store,quotes,at,owner,clock);
+  recordStandardExponents(store,quotes);
   const plan=evaluateOpportunities(store,config,quotes,terms,at);
   /* Candidate probabilities/reasons now use bounded compact research records. */
   persistOpportunityRows(store,plan.rows,owner,clock);

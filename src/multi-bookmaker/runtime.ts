@@ -1,3 +1,4 @@
+import{recordStandardExponents}from'../alternate-policy/shrinkage';
 import {sameFixtureTeams} from '../providers/nba-teams';
 import{Store}from'../core/store';import type{Config}from'../core/config';
 import{hash,ms,nowISO,props,type Event,type Receipt,type Terms,type Prop}from'../core/domain';import type{Fetcher}from'../providers/http';import{marketKeys}from'../providers/odds';
@@ -63,7 +64,7 @@ export async function runMultiStage(store:Store,config:Config,policyPath:string,
   }
   if(p!.phase==='observed'){
    const receipt=p!.lastPrice!;retained(store,receipt,clock());const raw=JSON.parse(String(store.db.prepare('SELECT body FROM receipts WHERE hash=?').get(receipt.hash)!.body)),terms=store.get<{terms:Terms[]}>('multi:terms')?.terms??store.get<{terms:Terms[]}>('suggestions:terms')?.terms??[],normal=normalizeFourBooks(store,raw,receipt,event.id,p!.discovery!,terms,clock()),quotes=normal.quotes.filter(q=>p!.markets!.includes(q.prop));
-   const forecasts=m.comparisonEnabled?marketForecasts(store,clock(),[event.id]):[];if(m.comparisonEnabled)archivePricedCandidates(store,quotes,clock());
+   const forecasts=m.comparisonEnabled?marketForecasts(store,clock(),[event.id]):[];if(m.comparisonEnabled){recordStandardExponents(store,quotes);archivePricedCandidates(store,quotes,clock());}
    const decision=compareOffers(store,quotes,terms,forecasts,clock(),m.enabledMarkets,normal.exclusions,m.comparisonEnabled),body={version:VERSION,at:clock(),jobId:job.id,cycleId:authority.cycleId,activationId:authority.activation.id,grantId:authority.grant.id,researchFingerprint:plan.research.fixtures.find(f=>f.event.id===event.id)!.fingerprint,planId:p!.planId,requestedMarkets:p!.markets,source:receipt,discovery:p!.discovery,normalizationExclusions:normal.exclusions,normalisedQuoteEvidence:quotes,decision,deliveryDecision:m.comparisonEnabled&&m.telegramEnabled?'RECHECK_AT_ISSUE_AND_DISPATCH':'RESEARCH_ONLY'},audit={...body,id:hash(body)};
    store.transaction(()=>{owned(store,owner,clock());store.db.prepare('INSERT OR IGNORE INTO multi_bookmaker_decisions VALUES (?,?,?,?)').run(audit.id,audit.at,event.id,JSON.stringify(audit));});
    let issuance:ReturnType<typeof issueQualifiedSuggestions>|null=null;
