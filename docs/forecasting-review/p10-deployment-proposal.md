@@ -1,6 +1,6 @@
 # P10: forecast-shadow worker deployment proposal (for owner approval)
 
-Status: **proposal only.** The P9 code (in the same pull request) is disabled by default and does nothing without a plan file. Nothing is installed or started until you approve this document. This follows D1 = B (separate pinned worker), D2 (2 GB hard cap, deleted at season end) and D3 (controls registered prospectively, including projection-first).
+Status: **approved by the owner on 20 December 2026 and installed** as written (release `64aa96f`). The owner chose the two-component quick E2 threes mix (EWA and season-shrunk), recorded as a choice informed by Phase 1 data; see `preregistrations/quick-e2.md`. The original proposal text follows. It follows D1 = B (separate pinned worker), D2 (2 GB hard cap, deleted at season end) and D3 (controls registered prospectively, including projection-first).
 
 ## 1. What would run
 
