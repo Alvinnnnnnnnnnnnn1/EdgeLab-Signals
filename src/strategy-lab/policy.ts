@@ -1,0 +1,136 @@
+import { hash } from '../core/domain';
+import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH } from '../alternate-policy/shrinkage-policy';
+import { STAKE_POLICY, STAKE_POLICY_HASH } from '../alternate-policy/stake-policy';
+import { SHADOW_ALLOCATION, SHADOW_ALLOCATION_HASH } from '../shadow-models/allocation';
+
+/** Strategy Lab (owner decision of 21 December 2026). Live issuance is paused; the markets service keeps
+ * evaluating every quote, and fourteen fixed paper strategies decide on those same evaluations.
+ * Paper only: nothing here is issued, delivered or executed. Rules are fixed now and never tuned:
+ * each strategy carries one frozen policy hash. Promotion to live needs the owner's approval and is
+ * only proposed under the pre-registered review (docs/forecasting-review/preregistrations/strategy-lab.md). */
+export const LAB_VERSION = 'strategy-lab/1';
+export const LAB_START = '2026-12-21T00:00:00.000Z';
+export const LAB_STARTING_BALANCE_AUD = 5000;
+export const LAB_STORAGE_ALERT_BYTES_PER_DAY = 50 * 1024 * 1024;
+export const MORNING_WINDOW = Object.freeze({ timezone: 'Australia/Melbourne', fromMinutes: 9 * 60, toMinutes: 11 * 60 });
+
+export type LabStrategyId =
+  | 'legacy-a' | 'legacy-b' | 'strict' | 'no-pessimistic' | 'model-30' | 'volume' | 'best-3'
+  | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip';
+
+export interface LabStrategy {
+  readonly id: LabStrategyId;
+  readonly n: number;
+  readonly name: string;
+  readonly rule: string;
+  readonly tests: string;
+  /** Shrinkage weight on the model; null = no market shrinkage (M2 v2.1.0). */
+  readonly weight: number | null;
+  readonly conservativeGate: boolean;
+  readonly probability: 'projection' | 'agreement';
+  readonly minShrunkEV: number | null;
+  readonly side: 'under' | null;
+  readonly ignoreInjuryHolds: boolean;
+  readonly alternates: boolean;
+  readonly lateMinutes: number | null;
+  readonly morningWindow: boolean;
+  readonly dailyCap: number | null;
+  readonly topNFrom: LabStrategyId | null;
+  readonly topN: number | null;
+  readonly control: boolean;
+  readonly perSlate: number | null;
+  readonly sizing: 'suggested-stake' | 'bounded-paper-allocation/1';
+  readonly formerly: string | null;
+}
+
+const base = {
+  weight: SHRINKAGE_POLICY.weight, conservativeGate: true, probability: 'projection', minShrunkEV: null, side: null, ignoreInjuryHolds: false,
+  alternates: false, lateMinutes: null, morningWindow: false, dailyCap: null, topNFrom: null, topN: null, control: false, perSlate: null,
+  sizing: 'suggested-stake', formerly: null,
+} as const;
+
+export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
+  { ...base, id: 'legacy-a', n: 1, name: 'Legacy A', weight: null, morningWindow: true, sizing: 'bounded-paper-allocation/1', formerly: 'Shadow A policy 1',
+    rule: 'M2 v2.1.0 rules (no market shrinkage). The first qualifying quote in the 09:00–11:00 Melbourne morning window. Sized by the original bounded paper allocation on its own balance.',
+    tests: 'Whether the pre-shrinkage rules find value when picks are taken early in the day.' },
+  { ...base, id: 'legacy-b', n: 2, name: 'Legacy B', weight: null, dailyCap: 10, sizing: 'bounded-paper-allocation/1', formerly: 'Shadow B policy 1',
+    rule: 'M2 v2.1.0 rules (no market shrinkage). Up to 10 picks per Melbourne day, in time order. Sized by the original bounded paper allocation on its own balance.',
+    tests: 'The pre-shrinkage rules at higher volume.' },
+  { ...base, id: 'strict', n: 3, name: 'Strict',
+    rule: 'Live M2 v2.2.2 exactly: the model edge is pulled 80% towards the bookmaker’s fair price (w = 0.2), the pessimistic-scenario check, injury holds, standard lines, odds of at least 1.75.',
+    tests: 'The paused live strategy, kept as the baseline.' },
+  { ...base, id: 'no-pessimistic', n: 4, name: 'No pessimistic check', conservativeGate: false, formerly: 'Shadow A policy 3 (v2.2.2-noCons)',
+    rule: 'Strict without the pessimistic-scenario check (PROJECTION_CONSERVATIVE_EV). The shrunk central EV must still be above 0.',
+    tests: 'Whether the pessimistic check removes good picks.' },
+  { ...base, id: 'model-30', n: 5, name: 'Model 30%', weight: 0.3, formerly: 'Shadow B policy 3 (v2.2.2-w0.3)',
+    rule: 'Strict with the model weighted 30% instead of 20% (w = 0.3). All gates kept.',
+    tests: 'Whether trusting the model a little more helps.' },
+  { ...base, id: 'volume', n: 6, name: 'Volume', weight: 0.5, conservativeGate: false,
+    rule: 'Model weighted 50% (w = 0.5), no pessimistic check. All other gates kept.',
+    tests: 'Whether there is value in many smaller edges.' },
+  { ...base, id: 'best-3', n: 7, name: 'Best 3', weight: 0.5, conservativeGate: false, topNFrom: 'volume', topN: 3,
+    rule: 'Volume’s candidates; at the slate’s cut-off (its earliest tip minus 15 minutes) keep the 3 with the largest shrunk EV, at the odds of their first qualifying quote.',
+    tests: 'Whether ranking by size of edge picks the better ones.' },
+  { ...base, id: 'big-edge', n: 8, name: 'Big edge', weight: 0.3, minShrunkEV: 0.05,
+    rule: 'Model weighted 30% (w = 0.3), all gates, and a shrunk EV of at least 5%.',
+    tests: 'Whether only large edges pay.' },
+  { ...base, id: 'no-injury-holds', n: 9, name: 'No injury holds', conservativeGate: false, ignoreInjuryHolds: true,
+    rule: 'No pessimistic check, and injury and context holds are ignored. Data freshness and identity checks are kept.',
+    tests: 'Whether the injury holds cost value.' },
+  { ...base, id: 'unders-only', n: 10, name: 'Unders only', conservativeGate: false, side: 'under',
+    rule: 'No pessimistic check, under sides only.',
+    tests: 'Whether unders are systematically better priced.' },
+  { ...base, id: 'agreement', n: 11, name: 'Agreement', weight: 0.3, probability: 'agreement',
+    rule: 'Both the projection model and the M1 model are above break-even on the same side; their average is used, weighted 30% (w = 0.3); all gates.',
+    tests: 'Whether agreement between the two models is a useful filter.' },
+  { ...base, id: 'late-price', n: 12, name: 'Late price', conservativeGate: false, lateMinutes: 45,
+    rule: 'No pessimistic check, and only quotes in the last 45 minutes before tip count.',
+    tests: 'Whether late prices, with more team news, are better.' },
+  { ...base, id: 'alt-lines', n: 13, name: 'Alt lines', weight: 0.3, alternates: true,
+    rule: 'Model 30% with alternate lines allowed. An alternate needs a fair price from the same book’s standard-line exponent or its 14-day median; otherwise it is ineligible.',
+    tests: 'Whether alternate lines can be priced well enough to beat their margin.' },
+  { ...base, id: 'coin-flip', n: 14, name: 'Coin flip (control)', weight: null, conservativeGate: false, control: true, perSlate: 5,
+    rule: 'Control: up to 5 context-ready quotes per slate with a fair price and odds of at least 1.75, chosen and sided by a fixed hash of the slate and the game, player and prop. Flat units.',
+    tests: 'What no skill looks like, for comparison.' },
+] satisfies LabStrategy[]);
+
+export const LAB_IDS = LAB_STRATEGIES.map(s => s.id);
+export const labStrategy = (id: string) => LAB_STRATEGIES.find(s => s.id === id) ?? null;
+/** Strategies whose qualification is decided per evaluation (Best 3 is selected from Volume's picks at read time). */
+export const PER_EVALUATION_IDS = LAB_STRATEGIES.filter(s => !s.topNFrom).map(s => s.id);
+/** The thirteen non-control strategies of the Holm family. */
+export const HOLM_FAMILY = LAB_STRATEGIES.filter(s => !s.control).map(s => s.id);
+
+export const LAB_COMMON = Object.freeze({
+  version: LAB_VERSION,
+  ownerDecision: '2026-12-21',
+  paperOnly: true,
+  executed: false,
+  population: 'every standard-line quote the markets service evaluates under M2 (alternates only for Alt lines), from the evaluation’s own intermediates: raw model probability, same-book fair price, the 64 rate-posterior scenario draws, the M1 probability, holds, odds and side; no extra forecast or history work',
+  family: 'game, player, prop: at most one pick per strategy, the first qualifying pre-tip evaluation unless the rule says otherwise',
+  slate: 'Melbourne date of the game start',
+  grading: 'official final box score (flat units: won = odds − 1, lost = −1, push and void = 0); CLV = issued odds ÷ the same book’s last pre-tip price − 1',
+  startingBalanceAUD: LAB_STARTING_BALANCE_AUD,
+  suggestedStake: { policy: STAKE_POLICY.version, policyHash: STAKE_POLICY_HASH, input: 'the strategy’s own conservative EV (shrunk at its weight; unshrunk for M2 v2.1.0 rules), floored at 0', fixtureCapAUD: STAKE_POLICY.fixtureCapAUD },
+  legacyAllocation: { policy: SHADOW_ALLOCATION.version, policyHash: SHADOW_ALLOCATION_HASH, input: 'unshrunk conservative EV on the strategy’s own paper balance' },
+  minimumOdds: 1.75,
+  /** Bound by version (a test checks it against ALTERNATE_POLICY.version); importing the hash here would be circular. */
+  alternatePolicy: 'alternate-paper-odds-aware/6',
+  shrinkagePolicyHash: SHRINKAGE_POLICY_HASH,
+  storage: 'one row per strategy and family when the strategy passes (strategy, evaluation id, times, odds, side, shrunk EV, conservative EV, claimed probability), plus one gate-count aggregate per strategy per slate',
+  fittedToOutcomes: false,
+  automaticPromotion: false,
+});
+export const LAB_COMMON_HASH = hash(LAB_COMMON);
+
+/** One frozen policy hash per strategy: its own rule plus the shared definitions it depends on. */
+export const LAB_POLICY_HASHES = Object.freeze(Object.fromEntries(LAB_STRATEGIES.map(s => [s.id, hash({ strategy: s, common: LAB_COMMON })])) as Record<LabStrategyId, string>);
+export const LAB_POLICY = Object.freeze({ common: LAB_COMMON, strategies: LAB_STRATEGIES, hashes: LAB_POLICY_HASHES });
+export const LAB_POLICY_HASH = hash(LAB_POLICY);
+
+/** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
+ * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
+export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
+export const LAB_PREREGISTRATION_HASH = 'e8dd9e8b253e5dfedfa5e3b58406ae5a53d10a2bd7859943dc8b12c2250223fb';
+export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
+export const LAB_ANALYSIS_CODE_HASH = 'eb4053cef88fc3eda4869bd7cd383bfa709161b97fd267b6395ee778d53ebc87';

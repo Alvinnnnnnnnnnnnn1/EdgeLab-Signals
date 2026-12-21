@@ -147,7 +147,7 @@ test('reader feed: GET only, bounded ranges, 1 MB cap, gzip; route files export 
   assert.equal((await readerJSON(new Request('http://127.0.0.1/x'), () => 'x'.repeat(RESPONSE_CAP_BYTES))).status, 413);
   const ok = await readerJSON(new Request('http://127.0.0.1/x', { headers: { 'accept-encoding': 'gzip' } }), () => ({ n: 1 }));
   assert.equal(ok.headers.get('content-encoding'), 'gzip'); assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(await ok.arrayBuffer())).toString()).data, { n: 1 });
-  const routes = readdirSync('src/app/api/reader'); assert.deepEqual(routes.sort(), ['alternates', 'diagnostics', 'models', 'performance', 'picks', 'shadow', 'summary']);
+  const routes = readdirSync('src/app/api/reader'); assert.deepEqual(routes.sort(), ['alternates', 'diagnostics', 'lab', 'models', 'performance', 'picks', 'shadow', 'summary']);
   for (const r of routes) { const src = readFileSync(`src/app/api/reader/${r}/route.ts`, 'utf8'); assert.match(src, /export function GET\(/); assert.doesNotMatch(src, /export (async )?function (POST|PUT|PATCH|DELETE)/); }
   const reader = readFileSync('src/dashboard/reader.ts', 'utf8') + readFileSync('src/dashboard/tabs.ts', 'utf8');
   assert.doesNotMatch(reader, /\b(INSERT|UPDATE|DELETE|CREATE|DROP)\b\s/, 'read models issue no writes');

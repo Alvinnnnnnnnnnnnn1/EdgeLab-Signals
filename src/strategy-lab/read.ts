@@ -1,0 +1,200 @@
+// Strategy Lab read model: picks, grades, paper balances, gate counts, storage and the pre-registered review.
+// Read-only and bounded: short read transactions on the v16 journal and signals.sqlite, no Store (its constructor
+// can migrate), nothing acquired, written or delivered.
+import { existsSync } from 'node:fs';
+import { DatabaseSync as CompactReader } from '../storage/database.mjs';
+import { ms, type Quote } from '../core/domain';
+import { outcomeReader, assignStakes, type ComparisonPick, type Result } from '../dashboard/same-quote';
+import { paperAllocation } from '../shadow-models/allocation';
+import { stakeProfitAUD } from '../alternate-policy/stake-policy';
+import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
+import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
+import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
+
+export const LAB_MAX_ROWS = 100_000;
+export const LEDGER_LIMIT = 500;
+const BATCH = 500, CACHE_MS = 10 * 60000, CUTOFF_MS = 15 * 60000, OUTCOME_MEMO_MS = 6 * 3600000;
+
+interface Row { strategy: LabStrategyId; family: string; evaluationId: string; eventId: string; slate: string; atMs: number; startsMs: number; odds: number; side: 'over' | 'under'; shrunkEV: number | null; conservativeEV: number | null; claimed: number | null }
+export interface LabPick extends ComparisonPick {
+  strategy: LabStrategyId; evaluationId: string; slate: string; startsAt: string; side: 'over' | 'under'; shrunkEV: number | null; conservativeEV: number | null;
+  player: string; prop: string; line: number; bookmaker: string; market: string; settledAt: string | null; units: number | null; stakeProfitAUD: number | null;
+  /** Legacy A and B only: the original bounded paper allocation on the strategy's own balance (cents). */
+  allocationStakeCents?: number;
+}
+const toRow = (r: any): Row => ({ strategy: r.strategy, family: String(r.family_key), evaluationId: String(r.evaluation_id), eventId: String(r.event_id), slate: String(r.slate), atMs: Number(r.at_ms), startsMs: Number(r.starts_ms), odds: Number(r.odds), side: r.side, shrunkEV: r.shrunk_ev ?? null, conservativeEV: r.conservative_ev ?? null, claimed: r.claimed ?? null });
+
+/** Reads the lab tables of the v16 journal: picks with game starts in [from, to), every gate-count aggregate, and the quotes they reference. */
+function readJournal(journal: string, fromMs: number, toMs: number) {
+  const db = new CompactReader(journal, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=200');
+    if (!db.prepare("SELECT name FROM sqlite_schema WHERE name='lab_picks'").get()) return null;
+    db.exec('BEGIN');
+    let rows: Row[], counts: { slate: string; strategy: LabStrategyId; body: GateCounts; bytes: number }[];
+    try {
+      rows = db.prepare(`SELECT * FROM lab_picks WHERE starts_ms>=? AND starts_ms<? ORDER BY at_ms,strategy,family_key LIMIT ${LAB_MAX_ROWS + 1}`).all(fromMs, toMs).map(toRow);
+      counts = db.prepare('SELECT slate,strategy,body,length(body)+length(slate)+length(strategy)+24 bytes FROM lab_gate_counts ORDER BY slate,strategy').all().map((r: any) => ({ slate: String(r.slate), strategy: r.strategy, body: JSON.parse(String(r.body)) as GateCounts, bytes: Number(r.bytes) }));
+    } finally { db.exec('COMMIT'); }
+    if (rows.length > LAB_MAX_ROWS) throw Error('LAB_ROW_CEILING');
+    const quotes = new Map<string, Quote>(), body = db.prepare('SELECT edgelab_expand(body) b FROM paper_quote_evaluations WHERE id=?'), ids = [...new Set(rows.map(r => r.evaluationId))];
+    for (let i = 0; i < ids.length; i += BATCH) {
+      db.exec('BEGIN');
+      try { for (const id of ids.slice(i, i + BATCH)) { const b = body.get(id) as { b: string } | undefined; if (b) quotes.set(id, JSON.parse(b.b).quote as Quote); } } finally { db.exec('COMMIT'); }
+    }
+    return { rows, counts, quotes };
+  } finally { db.close(); }
+}
+
+/** The slate's cut-off for Best 3: its earliest evaluated tip minus 15 minutes. */
+const slateCutoff = (counts: Map<string, GateCounts>, slate: string, rows: readonly Row[]) => {
+  const first = counts.get(slate)?.firstStartMs ?? Math.min(...rows.filter(r => r.slate === slate).map(r => r.startsMs));
+  return Number.isFinite(first) ? first - CUTOFF_MS : null;
+};
+/** Applies each strategy's selection rule to the stored first-qualifying rows. */
+export function selectPicks(rows: readonly Row[], slateCounts: Map<string, GateCounts>, atMs: number) {
+  const by = new Map<LabStrategyId, Row[]>();
+  for (const r of rows) (by.get(r.strategy) ?? by.set(r.strategy, []).get(r.strategy)!).push(r);
+  const out = new Map<LabStrategyId, Row[]>();
+  for (const s of LAB_STRATEGIES) {
+    let picks = [...(by.get(s.topNFrom ?? s.id) ?? [])].sort((a, b) => a.atMs - b.atMs || a.family.localeCompare(b.family));
+    if (s.dailyCap !== null) { const n = new Map<string, number>(); picks = picks.filter(r => { const d = melbourneDay(r.atMs), k = (n.get(d) ?? 0) + 1; n.set(d, k); return k <= s.dailyCap!; }); }
+    if (s.topN !== null) {
+      const slates = [...new Set(picks.map(r => r.slate))], kept: Row[] = [];
+      for (const slate of slates) {
+        const cutoff = slateCutoff(slateCounts, slate, rows); if (cutoff === null || atMs < cutoff) continue;
+        kept.push(...picks.filter(r => r.slate === slate && r.atMs <= cutoff).sort((a, b) => (b.shrunkEV ?? -Infinity) - (a.shrunkEV ?? -Infinity) || a.atMs - b.atMs || a.family.localeCompare(b.family)).slice(0, s.topN));
+      }
+      picks = kept.sort((a, b) => a.atMs - b.atMs);
+    }
+    if (s.perSlate !== null) {
+      const slates = [...new Set(picks.map(r => r.slate))], kept: Row[] = [];
+      for (const slate of slates) kept.push(...picks.filter(r => r.slate === slate).sort((a, b) => coinDraw(slate, a.family).rank - coinDraw(slate, b.family).rank).slice(0, s.perSlate));
+      picks = kept.sort((a, b) => a.atMs - b.atMs);
+    }
+    out.set(s.id, picks);
+  }
+  return out;
+}
+
+const memo = new Map<string, { until: number; result: Result | null; settledAt: string | null; clv: number | null }>();
+const flatUnits = (odds: number, r: Result | null) => r === 'won' ? odds - 1 : r === 'lost' ? -1 : r ? 0 : null;
+const SETTLE_FALLBACK_MS = 3 * 3600000;
+
+/** Original bounded-paper-allocation/1 on the strategy's own balance: stakes reserve at registration and settle at the final. */
+export function legacyAllocation(picks: readonly LabPick[]) {
+  type Ev = { t: number; kind: 0 | 1; p: LabPick };
+  const events: Ev[] = [];
+  for (const p of picks) { events.push({ t: ms(p.at), kind: 0, p }); if (p.result) events.push({ t: ms(p.settledAt ?? new Date(ms(p.startsAt) + SETTLE_FALLBACK_MS).toISOString()), kind: 1, p }); }
+  events.sort((a, b) => a.t - b.t || b.kind - a.kind || a.p.id.localeCompare(b.p.id));
+  let balance = LAB_STARTING_BALANCE_AUD * 100, reserved = 0; const stake = new Map<string, number>(), equity: { at: string; balanceAUD: number }[] = [];
+  for (const e of events) {
+    if (e.kind === 0) {
+      const a = paperAllocation(balance, Math.max(0, balance - reserved), Math.max(1.75, e.p.odds), Math.max(0, e.p.conservativeEV ?? 0));
+      stake.set(e.p.id, a.stakeCents); reserved += a.stakeCents;
+    } else {
+      const s = stake.get(e.p.id) ?? 0; reserved -= s; balance += Math.round(s * (flatUnits(e.p.odds, e.p.result) ?? 0));
+      equity.push({ at: new Date(e.t).toISOString(), balanceAUD: balance / 100 });
+    }
+  }
+  return { stakes: stake, balanceAUD: balance / 100, reservedAUD: reserved / 100, equity };
+}
+
+/** Equity of the suggested-stake paper balance: A$5,000 plus settled stake P/L, in settlement order. */
+function stakeEquity(picks: readonly LabPick[]) {
+  let balance = LAB_STARTING_BALANCE_AUD; const equity: { at: string; balanceAUD: number }[] = [];
+  for (const p of picks.filter(p => p.result).sort((a, b) => (a.settledAt ?? a.startsAt).localeCompare(b.settledAt ?? b.startsAt))) { balance += p.stakeProfitAUD ?? 0; equity.push({ at: p.settledAt ?? p.startsAt, balanceAUD: Math.round(balance * 100) / 100 }); }
+  return { balanceAUD: Math.round(balance * 100) / 100, equity };
+}
+const thin = <T,>(x: T[], n = 400) => x.length <= n ? x : x.filter((_, i) => i % Math.ceil(x.length / n) === 0 || i === x.length - 1);
+
+/** Uncached computation of the whole lab. */
+export function computeLab(at = new Date().toISOString(), since = LAB_START) {
+  const journal = process.env.EDGELAB_V16_JOURNAL, signals = process.env.EDGELAB_DB;
+  const base = { at, version: 'strategy-lab/1', policyHash: LAB_POLICY_HASH, since, paused: true as const };
+  if (!journal || !existsSync(journal)) return { ...base, available: false as const };
+  const data = readJournal(journal, ms(since), ms(at) + 2 * 86400000);
+  if (!data) return { ...base, available: false as const };
+  const slateCounts = new Map<string, GateCounts>(), perStrategy = new Map<LabStrategyId, Map<string, GateCounts>>(), storage = new Map<string, number>();
+  for (const c of data.counts) {
+    slateCounts.set(c.slate, slateCounts.has(c.slate) ? mergeCounts(slateCounts.get(c.slate)!, { ...c.body, evaluations: 0, passes: 0, newPicks: 0, gates: {}, nearMiss: {}, bytes: 0 }) : { ...c.body });
+    (perStrategy.get(c.strategy) ?? perStrategy.set(c.strategy, new Map()).get(c.strategy)!).set(c.slate, c.body);
+    storage.set(c.slate, (storage.get(c.slate) ?? 0) + c.body.bytes + c.bytes);
+  }
+  const slates = [...new Set(data.counts.map(c => c.slate))].sort(), atMs = ms(at), selected = selectPicks(data.rows, slateCounts, atMs);
+  const reader = signals && existsSync(signals) ? outcomeReader(signals, at) : null, today = melbourneDay(at);
+  try {
+    const outcome = (r: Row, q: Quote) => {
+      const hit = memo.get(r.evaluationId); if (hit && hit.until > Date.now()) return hit;
+      const f = reader?.final(r.evaluationId, new Date(r.atMs).toISOString(), q) ?? null, value = { until: Date.now() + OUTCOME_MEMO_MS, result: f?.result ?? null, settledAt: f?.observedAt ?? null, clv: reader?.clv(q) ?? null };
+      if (value.result && value.clv !== null) memo.set(r.evaluationId, value);
+      return value;
+    };
+    const picks = new Map<LabStrategyId, LabPick[]>();
+    for (const s of LAB_STRATEGIES) {
+      const list: LabPick[] = [];
+      for (const r of selected.get(s.id) ?? []) {
+        const q = data.quotes.get(r.evaluationId); if (!q) continue;
+        const o = outcome(r, q), at = new Date(r.atMs).toISOString();
+        list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop });
+      }
+      const staked = assignStakes(list);
+      picks.set(s.id, staked.map(p => ({ ...p, stakeProfitAUD: stakeProfitAUD(p.stakeAUD, p.units) })));
+    }
+    // Holm family: each non-control strategy's CLV p-value over all its graded picks (at its 250 checkpoint once reached).
+    const strict = picks.get('strict') ?? [], control = picks.get('coin-flip') ?? [];
+    const reviews = new Map(LAB_STRATEGIES.map(s => [s.id, labCheckpoints(picks.get(s.id) ?? [], strict, control)]));
+    const pValues = Object.fromEntries(HOLM_FAMILY.map(id => { const cps = reviews.get(id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT && c.reached); return [id, at250 && at250.reached ? at250.metrics.clvTest.p : labMetrics(picks.get(id) ?? []).clvTest.p]; }));
+    const adjusted = holm(pValues);
+    const strategies = LAB_STRATEGIES.map(s => {
+      const list = picks.get(s.id) ?? [], m = labMetrics(list, slates.length), cps = reviews.get(s.id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT)!;
+      const promotion = s.control ? null : promotionTest(at250, adjusted[s.id] ?? null), legacy = s.sizing === 'bounded-paper-allocation/1' ? legacyAllocation(list) : null, eq = stakeEquity(list);
+      const gates = mergeAll([...(perStrategy.get(s.topNFrom ?? s.id)?.values() ?? [])]);
+      return {
+        id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, formerly: s.formerly, control: s.control, policyHash: LAB_POLICY_HASHES[s.id], sizing: s.sizing,
+        picks: list.length, today: list.filter(p => p.slate === today).length, picksPerSlate: slates.length ? list.length / slates.length : null,
+        record: { won: m.won, lost: m.lost, push: m.pushes, void: m.voids, pending: m.pending }, claimedPct: m.claimedPct, realisedPct: m.realisedPct, claimedMinusRealisedPts: m.claimedMinusRealisedPts,
+        flatUnits: m.flatUnits, flatROI: m.flatROI, flatCI95: m.flatCI95, stakeProfitAUD: m.stakeProfitAUD, stakeROI: m.stakeROI,
+        paperBalanceAUD: legacy ? legacy.balanceAUD : eq.balanceAUD, paperBalanceBasis: legacy ? 'original bounded-paper-allocation/1 on its own balance' : 'A$5,000 plus suggested-stake P/L (fixed $2,000 notional, $150 fixture cap)',
+        suggestedStakeBalanceAUD: eq.balanceAUD, meanCLV: m.meanCLV, clvN: m.clvN, clvCI95: m.clvCI95, clvP: m.clvTest.p, holmAdjustedP: s.control ? null : adjusted[s.id] ?? null, maxDrawdown: m.maxDrawdown,
+        status: s.control ? (cps.some(c => c.reached) ? `${Math.max(...cps.filter(c => c.reached).map(c => c.n))} reached` : 'collecting') : reviewStatus(cps, promotion),
+        checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
+      };
+    });
+    const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
+    return {
+      ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
+      storage: { perSlate: days, alertBytesPerDay: LAB_STORAGE_ALERT_BYTES_PER_DAY, alert: days.some(d => d.bytes > LAB_STORAGE_ALERT_BYTES_PER_DAY), latestBytes: days.at(-1)?.bytes ?? null, basis: 'estimated stored bytes of pick rows (text lengths, 8 per number, record and index overhead) plus the gate-count aggregate rows' },
+      picksByStrategy: picks,
+    };
+  } finally { reader?.close(); }
+}
+function mergeAll(xs: GateCounts[]) { return xs.reduce((a, b) => mergeCounts(a, b), { evaluations: 0, passes: 0, newPicks: 0, gates: {}, nearMiss: {}, bytes: 0, firstStartMs: null, lastAt: null } as GateCounts); }
+
+const cache = new Map<string, { until: number; value: ReturnType<typeof computeLab> }>();
+/** The lab, cached for 10 minutes per process. */
+export function labData(at = new Date().toISOString()) {
+  const hit = cache.get('lab'); if (hit && hit.until > Date.now()) return hit.value;
+  const value = computeLab(at); cache.set('lab', { until: Date.now() + CACHE_MS, value }); return value;
+}
+
+/** Per-slate gate counts of every strategy (diagnostics). Read-only, one small query. */
+export function labGateCounts(slate: string) {
+  const journal = process.env.EDGELAB_V16_JOURNAL; if (!journal || !existsSync(journal)) return null;
+  const db = new CompactReader(journal, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=200'); if (!db.prepare("SELECT name FROM sqlite_schema WHERE name='lab_gate_counts'").get()) return null;
+    const rows = db.prepare('SELECT strategy,body FROM lab_gate_counts WHERE slate=?').all(slate) as { strategy: string; body: string }[], by = new Map(rows.map(r => [r.strategy, JSON.parse(r.body) as GateCounts]));
+    return LAB_STRATEGIES.map(s => { const c = by.get(s.topNFrom ?? s.id); return { id: s.id, name: s.name, basedOn: s.topNFrom, evaluations: c?.evaluations ?? 0, passes: c?.passes ?? 0, newPicks: c?.newPicks ?? 0, gates: c?.gates ?? {}, nearMisses: c?.nearMiss ?? {} }; });
+  } finally { db.close(); }
+}
+
+/** One strategy's ledger between Melbourne dates (inclusive), newest first, at most 500 picks. */
+export function labLedger(id: string, from: string, to: string, at = new Date().toISOString()) {
+  const s: LabStrategy | null = labStrategy(id); if (!s) return null;
+  const d = labData(at); if (!d.available) return { strategy: id, available: false as const };
+  const list = (d.picksByStrategy.get(s.id) ?? []).filter(p => p.slate >= from && p.slate <= to).sort((a, b) => b.at.localeCompare(a.at));
+  const row = d.strategies.find(x => x.id === s.id)!;
+  return { strategy: s.id, name: s.name, rule: s.rule, policyHash: LAB_POLICY_HASHES[s.id], from, to, count: list.length, limit: LEDGER_LIMIT, picks: list.slice(0, LEDGER_LIMIT).map(ledgerRow), equity: row.equity, gateCounts: row.gateCounts, checkpoints: row.checkpoints, promotion: row.promotion };
+}
+export const ledgerRow = (p: LabPick) => ({ id: p.id, at: p.at, slate: p.slate, startsAt: p.startsAt, player: p.player, prop: p.prop, market: p.market, side: p.side, line: p.line, bookmaker: p.bookmaker, odds: p.odds, claimed: p.claimed, shrunkEV: p.shrunkEV, conservativeEV: p.conservativeEV, result: p.result, flatUnits: p.units, clv: p.clv, suggestedStakeAUD: p.stakeAUD, stakeProfitAUD: p.stakeProfitAUD });

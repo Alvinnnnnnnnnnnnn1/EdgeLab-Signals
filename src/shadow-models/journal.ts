@@ -4,6 +4,9 @@ import{SHADOW_POLICY,SHADOW_POLICY_HASH,SHADOW_POLICY_V2_HASH,SHADOW_POLICY_V3,S
 /** Owner decision of 20 Dec 2026: policy-1 (M2 v2.1.0) cohorts close to new registrations; policy-2 (M2 v2.2.2) cohorts open. */
 export const COHORT_TRANSITION_REASON='OWNER_DECISION_2026-12-20_M2_V222_STAKED_COHORTS';
 export const VARIANT_TRANSITION_REASON='OWNER_DECISION_2026-12-21_SHADOW_SELECTION_VARIANTS';
+/** Owner decision 21 Dec 2026 (Strategy Lab): Shadow A and B are closed to new registrations. Their cohorts, positions, grades
+ * and checkpoints are kept and keep settling; their selection variants continue as Strategy Lab strategies 4 and 5. */
+export const SHADOW_REGISTRATIONS_CLOSED=Object.freeze({closed:true,reason:'OWNER_DECISION_2026-12-21_STRATEGY_LAB',successor:'Strategy Lab strategies 4 (No pessimistic check) and 5 (Model 30%)'});
 export interface ShadowPosition extends Position{bookmaker:string;allocation?:PaperAllocation;pushProbability?:number;quote:unknown;terms:unknown;forecastInputHash:string;modelVersion:string;cohortId:string;comparisonProbability:number|null;}
 /** Independent prospective paper evidence. This module has no network,
  * Telegram, production-selection or mutable-bankroll capability. */
@@ -35,8 +38,11 @@ export class ShadowJournal{
   const transition=prior?(prior.policyHash===SHADOW_POLICY_HASH?COHORT_TRANSITION_REASON:VARIANT_TRANSITION_REASON):null,variant=SHADOW_POLICY_V3.variants[strategy];
   const body={strategy,at,allocation:SHADOW_ALLOCATION_V2,allocationHash:SHADOW_ALLOCATION_V2_HASH,policy:SHADOW_POLICY_V3,policyHash:SHADOW_POLICY_V3_HASH,variant,variantPolicyHash:SHADOW_POLICY_V3.variantPolicyHash,authorityHash,previousCohortId:prior?.id??null,transition,prospective:true,telegram:false,automaticPromotion:false},c={...body,id:hash(body)};
   this.db.exec('BEGIN IMMEDIATE');try{if(prior)this.event(prior.id,at,'COHORT_CLOSED',{reason:transition,successorCohortId:c.id,closedAt:at,positionsKept:true},hash([prior.id,'COHORT_CLOSED']));this.db.prepare('INSERT INTO shadow_cohorts VALUES(?,?,?,?)').run(c.id,strategy,at,JSON.stringify(c));this.fence();this.db.exec('COMMIT');}catch(e){this.db.exec('ROLLBACK');throw e;}return c;}
- /** The cohort accepting registrations for a strategy (policy 3), if opened. */
- openCohort(strategy:Strategy){const r=this.db.prepare('SELECT body FROM shadow_cohorts WHERE strategy=? ORDER BY at DESC LIMIT 1').get(strategy),c=r?JSON.parse(String(r.body)):null;return c?.policyHash===SHADOW_POLICY_V3_HASH?c:null;}
+ /** The cohort accepting registrations for a strategy (policy 3), if opened and not closed. */
+ openCohort(strategy:Strategy){const r=this.db.prepare('SELECT body FROM shadow_cohorts WHERE strategy=? ORDER BY at DESC LIMIT 1').get(strategy),c=r?JSON.parse(String(r.body)):null;return c?.policyHash===SHADOW_POLICY_V3_HASH&&!this.closed(c.id)?c:null;}
+ closed(cohortId:string){return!!this.db.prepare("SELECT id FROM shadow_events WHERE cohort_id=? AND kind='COHORT_CLOSED' LIMIT 1").get(cohortId);}
+ /** Closes a strategy's latest cohort to new registrations without opening a successor. Records are kept; idempotent. */
+ closeRegistrations(strategy:Strategy,at:string,reason:string){this.fence();const r=this.db.prepare('SELECT body FROM shadow_cohorts WHERE strategy=? ORDER BY at DESC LIMIT 1').get(strategy),c=r?JSON.parse(String(r.body)):null;if(!c||this.closed(c.id))return null;this.event(c.id,at,'COHORT_CLOSED',{reason,successorCohortId:null,closedAt:at,positionsKept:true},hash([c.id,'COHORT_CLOSED']));return c.id as string;}
  fixtureStakeCents(cohortId:string,fixture:string){return this.positions(cohortId).filter(p=>p.fixture===fixture).reduce((n,p)=>n+(p.stakeCents??0),0);}
  positions(cohortId:string):ShadowPosition[]{return this.db.prepare('SELECT body FROM shadow_positions WHERE cohort_id=? ORDER BY at,id').all(cohortId).map(r=>JSON.parse(String(r.body)));}
  revisions(cohortId:string):Revision[]{return this.db.prepare('SELECT g.body FROM shadow_grades g JOIN shadow_positions p ON p.id=g.position_id WHERE p.cohort_id=? ORDER BY g.at,g.rowid').all(cohortId).map(r=>JSON.parse(String(r.body)));}

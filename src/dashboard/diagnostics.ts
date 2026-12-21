@@ -1,6 +1,7 @@
 // Read-only selection diagnostics for one slate (Melbourne operating date): the market cycles that ran,
 // and how the slate's standard-line quote sides fared at each M2 gate. Read-only handles, short read
 // transactions in bounded batches, a row ceiling and a short cache. Nothing here writes, acquires or sends.
+import { labGateCounts } from '../strategy-lab/read';
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { DatabaseSync as CompactReader } from '../storage/database.mjs';
@@ -169,6 +170,8 @@ export function diagnosticsData(q: { slate?: string | null }, at = new Date().to
     scope: 'Standard lines only (alternates are suspended from qualification since M2 v2.2.1). Gate outcomes use the latest pre-tip evaluation of each unique quote side (game, player, prop, side, line, bookmaker) recorded by the paper study; EVs are after the E6 shrinkage.',
     cycles: cycles ? { count: cycles.slate.length, preTip: preTip.length, gamesCoveredPreTip: new Set(preTip.map(c => `${c.startsAt}|${c.game}`)).size, issued: cycles.slate.reduce((n, c) => n + c.issued, 0), slate: cycles.slate, latest: cycles.latest } : null,
     gates: sides ? { scanned: sides.scanned, ...gateSummary(sides.rows), heldAfterNumericGates: holdReasons(journal!, sides.rows) } : null,
+    /** Strategy Lab per-strategy gate counts for the slate (each evaluation counted once at its first failing check) and near misses (the only failing check). */
+    strategyLab: labGateCounts(slate),
     variants: sides ? (() => { const ids = latestPretip(sides.rows).map(r => r.id).filter((x): x is string => !!x), v = variantVerdicts(journal!, ids); return v ? variantGateSummary(sides.rows, v) : null; })() : null,
   };
   cache.set(slate, { until: Date.now() + CACHE_MS, value }); if (cache.size > 16) cache.delete(cache.keys().next().value!);

@@ -1,57 +1,69 @@
-import { liveData, pickRow, type LedgerQuery } from '../dashboard/tabs';
+import { labData, ledgerRow } from '../strategy-lab/read';
+import { LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, labStrategy } from '../strategy-lab/policy';
+import { livePause, LIVE_PAUSE_DECISION } from '../strategy-lab/pause';
 import { Heading, percent, time } from './ui';
-import { PicksTable, FlatVsStake, Reviews, Calibration, Breakdowns, Tile, units, pct, aud, SameQuoteTable, VariantReviews } from './tabs-view';
+import { Tile, units, pct, aud, ci } from './tabs-view';
+import { LabTable, type LabRowView } from './lab-view';
+import { EquityChart } from './equity-chart';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
 type Query = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => typeof v === 'string' ? v : undefined;
+const mb = (b: number | null) => b === null ? '—' : b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(2)} MB`;
+const pts = (n: number | null) => n === null ? '—' : `${n.toFixed(1)}%`;
+const tone = (n: number | null | undefined) => n === null || n === undefined ? '' : n > 0 ? 'positive' : n < 0 ? 'negative' : '';
+const resultText = (r: string | null) => r === null ? 'Pending' : r[0].toUpperCase() + r.slice(1);
 
-export default async function Live({ searchParams }: { searchParams: Promise<Query> }) {
-  const raw = await searchParams, q: LedgerQuery = { from: one(raw.from), to: one(raw.to), version: one(raw.version), prop: one(raw.prop), side: one(raw.side), book: one(raw.book), result: one(raw.result) };
-  const d = liveData(q), p = d.performance, r = d.rollback, csv = '/api/picks?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
-  const books = [...new Set(d.ledger.map(x => x.quote.bookmaker))].sort();
+export default async function StrategyLab({ searchParams }: { searchParams: Promise<Query> }) {
+  const raw = await searchParams, selected = labStrategy(one(raw.strategy) ?? '')?.id ?? null, d = labData(), pause = livePause();
   return <div className="analytics">
-    <Heading eyebrow="LIVE" title={d.versionLabel ? `${d.versionLabel} picks` : 'Live picks'} description={d.modelStack} tag={d.live ? 'LIVE' : 'Not active'} />
-    <p className="note">Strategy {d.strategy ?? '—'} · {d.version ?? '—'} · active since {time(d.activatedAt)}. Suggested stakes are an analytical record only: ¼ of the Kelly fraction on a fixed $2,000 notional, rounded to $5, between $10 and $100, at most $150 per game. Flat 1-unit results stay primary.</p>
-
-    <section className="panel padded"><h2>Today's picks</h2><PicksTable rows={d.todaysPicks.map(pickRow)} empty="No picks issued today yet." /></section>
-
-    <section className="panel padded"><h2>Performance: {d.versionLabel ?? 'current version'}</h2>
-      <div className="metrics">
-        <Tile label="Picks" value={p.n} sub={`${p.decided} decided · ${p.pending} pending`} />
-        <Tile label="Claimed vs realised" value={`${percent(p.claimed)} vs ${percent(p.realised)}`} sub={p.claimed !== null && p.realised !== null ? `gap ${((p.claimed - p.realised) * 100).toFixed(1)} points` : 'no decided picks yet'} />
-        <Tile label="CLV" value={p.meanCLV === null ? '—' : pct(p.meanCLV)} sub={`${p.clvN} picks with a closing price`} />
-      </div>
-      <FlatVsStake x={p.stakeVsFlat} drawdown={p.drawdowns} />
-      <Calibration bins={p.calibration} />
-      <h3>Breakdowns</h3><Breakdowns b={p.breakdowns} />
-      <h3>Suggested stake reviews</h3><Reviews reviews={p.reviews} />
-    </section>
-
-    <section className="panel padded"><h2>Same-quote comparison: live vs Shadow variants</h2>
-      {d.sameQuote.available ? <>
-        <p className="note">Every live v2.2.2 evaluation since {d.sameQuote.since.slice(0, 10)} is also judged by each Shadow variant on the same quote, without the Shadow A/B timing rules. Would-qualify picks are the first passing evaluation per game, player and prop, graded on flat units and CLV. Research only: nothing here is issued or delivered.</p>
-        <SameQuoteTable rows={d.sameQuote.table} />
-        {Object.entries(d.sameQuote.reviews).map(([v, cps]) => <div key={v}><h3>{v}: pre-registered review (same-quote picks vs live)</h3><VariantReviews checkpoints={cps as any[]} label="Checkpoint" /></div>)}
-      </> : <p className="note">The same-quote record is not available on this host yet.</p>}
-    </section>
-
-    <section className="panel padded"><h2>Rollback trigger</h2>
-      <p><strong className={r.state === 'TRIGGERED' ? 'negative' : ''}>{r.state === 'COLLECTING' ? `Collecting: ${r.gameDates} of ${r.minimumGameDates} game dates` : r.state === 'TRIGGERED' ? 'Triggered: owner review and rollback to v2.2.1' : 'Within limits'}</strong></p>
-      <p className="note">On flat results, after {r.minimumGameDates} game dates: roll back to {r.rollbackTo} if mean CLV is below 0 ({r.meanCLV === null ? 'no CLV yet' : pct(r.meanCLV)}), or if claimed minus realised exceeds {r.maximumGapPoints} points with at least {r.minimumDecided} decided picks ({r.gapPoints === null ? '—' : r.gapPoints.toFixed(1) + ' points'}, {r.decided} decided).</p>
-    </section>
-
-    <section className="panel padded"><h2>Issued picks</h2>
-      <form className="filters" method="get">
-        <label>From <input type="date" name="from" defaultValue={q.from} /></label><label>To <input type="date" name="to" defaultValue={q.to} /></label>
-        <label>Version <select name="version" defaultValue={q.version ?? ''}><option value="">All</option>{d.versions.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
-        <label>Prop <select name="prop" defaultValue={q.prop ?? ''}><option value="">All</option>{['points', 'rebounds', 'assists', 'threes'].map(v => <option key={v}>{v}</option>)}</select></label>
-        <label>Side <select name="side" defaultValue={q.side ?? ''}><option value="">Both</option><option>over</option><option>under</option></select></label>
-        <label>Book <select name="book" defaultValue={q.book ?? ''}><option value="">All</option>{books.map(v => <option key={v}>{v}</option>)}</select></label>
-        <label>Result <select name="result" defaultValue={q.result ?? ''}><option value="">All</option>{['won', 'lost', 'push', 'void', 'pending'].map(v => <option key={v}>{v}</option>)}</select></label>
-        <button type="submit">Apply</button> <a className="inline-link" href={csv}>Download CSV</a>
-      </form>
-      <p className="note muted">{d.ledger.length} picks shown (newest first, at most 500). Flat total {units(d.ledger.reduce((n, x) => n + (x.units ?? 0), 0))} · suggested-stake total {aud(d.ledger.reduce((n, x) => n + (x.stakeProfitAUD ?? 0), 0), 2)}.</p>
-      <PicksTable rows={d.ledger.map(pickRow)} empty="No issued picks match these filters." />
-    </section>
+    <div className="notice warning" role="status"><strong>PAUSED: no live picks or Telegram.</strong> Live issuance has been paused since the owner decision of {LIVE_PAUSE_DECISION.ownerDecision}. Every earlier pick, grade and record is kept, and the live rollback trigger is suspended while paused. Prices are still acquired on the existing schedule and every quote is still evaluated; the strategies below decide on those evaluations, on paper only.{pause?.source === 'decision-file-unreadable' ? ' (Pause file unreadable: failing closed.)' : ''}</div>
+    <Heading eyebrow="STRATEGY LAB" title="Strategy Lab" description="Fourteen fixed paper strategies, judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed." tag="Paper" />
+    {!d.available ? <p className="note muted">The Strategy Lab record is not available on this host yet. It starts with the first market evaluation after deployment.</p> : <>
+      <section className="panel padded"><h2>Strategies</h2>
+        <p className="note">Since {d.since.slice(0, 10)} · {d.slatesObserved} slate{d.slatesObserved === 1 ? '' : 's'} evaluated. Click a column to sort, or a strategy for its picks, equity curve and gate counts. Flat units are primary; the suggested stake is ¼ Kelly on the strategy’s own conservative EV at a fixed $2,000 notional, $10–$100, at most $150 per game. Legacy A and B also keep their original allocation as their paper balance.</p>
+        <LabTable rows={d.strategies.map(toView)} selected={selected} />
+        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across the 13 non-control strategies. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
+        <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
+      </section>
+      {selected && <Detail d={d} id={selected} />}
+    </>}
   </div>;
 }
+
+function toView(s: any): LabRowView {
+  return { id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, control: s.control, policyHash: s.policyHash, picks: s.picks, today: s.today, picksPerSlate: s.picksPerSlate, record: s.record, claimedPct: s.claimedPct, realisedPct: s.realisedPct, flatUnits: s.flatUnits, flatROI: s.flatROI, stakeProfitAUD: s.stakeProfitAUD, stakeROI: s.stakeROI, paperBalanceAUD: s.paperBalanceAUD, paperBalanceBasis: s.paperBalanceBasis, meanCLV: s.meanCLV, clvN: s.clvN, status: s.status };
+}
+
+function Detail({ d, id }: { d: Extract<ReturnType<typeof labData>, { available: true }>; id: string }) {
+  const s = d.strategies.find(x => x.id === id)!, picks = [...(d.picksByStrategy.get(s.id) ?? [])].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 500).map(ledgerRow);
+  const gates = Object.entries(s.gateCounts.gates).sort((a, b) => b[1] - a[1]), near = Object.entries(s.gateCounts.nearMiss).sort((a, b) => b[1] - a[1]);
+  return <section className="panel padded" id="detail"><h2>{s.n}. {s.name}</h2>
+    <p>{s.rule}</p><p className="note">Tests: {s.tests}{s.formerly ? ` Formerly ${s.formerly}.` : ''} Policy hash <code>{s.policyHash.slice(0, 16)}…</code></p>
+    <div className="metrics">
+      <Tile label="Picks" value={s.picks} sub={`${s.record.won}-${s.record.lost}-${s.record.push} · ${s.record.pending} pending`} />
+      <Tile label="Claimed vs actual" value={`${pts(s.claimedPct)} vs ${pts(s.realisedPct)}`} sub={s.claimedMinusRealisedPts === null ? 'no decided picks yet' : `gap ${s.claimedMinusRealisedPts.toFixed(1)} points`} />
+      <Tile label="Flat units" value={units(s.flatUnits)} sub={`${pct(s.flatROI)} per pick · 95% CI ${ci(s.flatCI95)}`} />
+      <Tile label="Mean CLV" value={pct(s.meanCLV)} sub={`${s.clvN} picks · 95% CI ${ci(s.clvCI95)}${s.holmAdjustedP === null ? '' : ` · Holm p ${s.holmAdjustedP.toFixed(3)}`}`} />
+      <Tile label="Paper balance" value={aud(s.paperBalanceAUD, 2)} sub={s.paperBalanceBasis} />
+      <Tile label="Max drawdown" value={units(-s.maxDrawdown.flatUnits)} sub={`suggested stake ${aud(-s.maxDrawdown.stakeAUD)}`} />
+    </div>
+    <EquityChart points={s.equity} start={LAB_STARTING_BALANCE_AUD} label={`${s.name}: ${s.paperBalanceBasis}`} />
+    <h3>Pre-registered checkpoints</h3>
+    <div className="table-scroll"><table><thead><tr><th>Decided picks</th><th>Through</th><th>Picks per slate</th><th>Claimed vs realised</th><th>Flat per pick (95% CI)</th><th>Mean CLV (95% CI)</th><th>Stake ROI vs flat ROI</th><th>Max drawdown</th><th>vs Strict (flat, CLV)</th><th>vs coin flip (flat, CLV)</th></tr></thead><tbody>
+      {s.checkpoints.map(c => c.reached ? <tr key={c.n}><td>{c.n}</td><td>{time(c.through)}</td><td>{c.metrics.picksPerSlate?.toFixed(1) ?? '—'}</td><td>{pts(c.metrics.claimedPct)} vs {pts(c.metrics.realisedPct)}</td><td>{pct(c.metrics.flatPerPick)} ({ci(c.metrics.flatCI95)})</td><td>{pct(c.metrics.meanCLV)} ({ci(c.metrics.clvCI95)})</td><td>{pct(c.metrics.stakeROI)} vs {pct(c.metrics.flatPerPick)}</td><td>{units(-c.metrics.maxDrawdown.flatUnits)}</td><td>{pct(c.vsStrict.flatPerPick.difference)}, {pct(c.vsStrict.meanCLV.difference)}</td><td>{pct(c.vsControl.flatPerPick.difference)}, {pct(c.vsControl.meanCLV.difference)}</td></tr>
+        : <tr key={c.n}><td>{c.n}</td><td colSpan={9} className="muted">Collecting: {c.decided} of {c.n} decided</td></tr>)}
+    </tbody></table></div>
+    {s.promotion && <p className="note">At 250: Holm-adjusted CLV above 0 {mark(s.promotion.criteria.holmAdjustedCLVAboveZero)} · claimed within 5 points {mark(s.promotion.criteria.claimedWithin5Points)} · flat beats the coin flip {mark(s.promotion.criteria.flatBeatsCoinFlip)}. {s.promotion.proposeForLive ? 'Flagged for the owner’s review. Nothing changes without approval.' : 'Not proposed: report only, live stays paused.'}</p>}
+    <h3>Gate counts{s.id === 'best-3' ? ' (Volume’s evaluations)' : ''}</h3>
+    <p className="note muted">{s.gateCounts.evaluations} evaluations counted · {s.gateCounts.passes} passed · {s.gateCounts.newPicks} first passes per family. Each evaluation is counted once at its first failing check.</p>
+    <div className="table-scroll"><table><thead><tr><th>First failing check</th><th>Evaluations</th><th>Only failing check (near misses)</th></tr></thead><tbody>
+      {gates.length ? gates.map(([g, n]) => <tr key={g}><td>{g}</td><td>{n}</td><td>{s.gateCounts.nearMiss[g] ?? 0}</td></tr>) : <tr><td colSpan={3} className="muted">No evaluations counted yet.</td></tr>}
+      {near.filter(([g]) => !(g in s.gateCounts.gates)).map(([g, n]) => <tr key={'n' + g}><td>{g}</td><td>0</td><td>{n}</td></tr>)}
+    </tbody></table></div>
+    <h3>Picks ledger</h3>
+    {picks.length ? <div className="table-scroll"><table><thead><tr><th>Taken</th><th>Player and game</th><th>Pick</th><th>Book and odds</th><th>Claimed</th><th>Shrunk EV</th><th>Result</th><th>Flat</th><th>CLV</th><th>Suggested stake</th><th>Stake P/L</th></tr></thead><tbody>
+      {picks.map(p => <tr key={p.id}><td>{time(p.at)}</td><td><strong>{p.player}</strong><small>{time(p.startsAt)}</small></td><td>{p.side.toUpperCase()} {p.line} {p.prop}{p.market.endsWith('_alternate') ? <small>alternate</small> : null}</td><td>{p.bookmaker}<small>{p.odds.toFixed(2)}</small></td><td>{percent(p.claimed)}</td><td>{pct(p.shrunkEV)}</td><td>{resultText(p.result)}</td><td className={tone(p.flatUnits)}>{units(p.flatUnits)}</td><td className={tone(p.clv)}>{pct(p.clv)}</td><td>{aud(p.suggestedStakeAUD)}</td><td className={tone(p.stakeProfitAUD)}>{aud(p.stakeProfitAUD, 2)}</td></tr>)}
+    </tbody></table></div> : <p className="note muted">No picks yet.</p>}
+  </section>;
+}
+const mark = (x: boolean | null) => x === null ? '(not yet measurable)' : x ? '✓' : '✗';

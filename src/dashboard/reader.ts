@@ -6,6 +6,9 @@ import { sameQuoteData } from './same-quote';
 import { liveData, shadowData, otherModelsData, forecastScoreboard, alternatesData, pickRow, READ_LIMIT } from './tabs';
 import type { Strategy } from '../shadow-models/ledger';
 import { diagnosticsData } from './diagnostics';
+import { labData, labLedger } from '../strategy-lab/read';
+import { labStrategy, LAB_IDS } from '../strategy-lab/policy';
+import { livePause, LIVE_PAUSE_DECISION } from '../strategy-lab/pause';
 
 export const READER_VERSION = 'edgelab-reader/1';
 export const RESPONSE_CAP_BYTES = 1024 * 1024;
@@ -36,7 +39,7 @@ export function readerJSON(request: Request, build: (params: URLSearchParams) =>
 export function readerSummary() {
   const live = liveData({ limit: 1 }), p = live.performance, shadows = (['A', 'B'] as Strategy[]).map(s => { const d = shadowData(s); return { cohort: s, open: d.available && d.open ? { openedAt: d.open.openedAt, coreStrategy: d.open.coreStrategy, paperBalanceAUD: d.open.account.balanceCents / 100, positions: d.open.account.total, pending: d.open.account.pending, flatUnits: d.open.account.flatUnits, stakeROI: d.open.account.roi } : null }; });
   const f = forecastScoreboard();
-  return { strategy: live.strategy, version: live.version, live: live.live, activatedAt: live.activatedAt, modelStack: live.modelStack, today: live.today, todaysPicks: live.todaysPicks.length, performance: { n: p.n, decided: p.decided, pending: p.pending, claimed: p.claimed, realised: p.realised, flatUnits: p.flatUnits, flatROI: p.flatROI, stakeROI: p.stakeROI, meanCLV: p.meanCLV, clvN: p.clvN }, rollback: live.rollback, shadows, forecastShadow: f.available ? { heartbeat: f.heartbeat, quickE2: f.quickE2 } : null };
+  return { paused: { ...LIVE_PAUSE_DECISION, active: livePause() !== null }, strategy: live.strategy, version: live.version, live: live.live, activatedAt: live.activatedAt, modelStack: live.modelStack, today: live.today, todaysPicks: live.todaysPicks.length, performance: { n: p.n, decided: p.decided, pending: p.pending, claimed: p.claimed, realised: p.realised, flatUnits: p.flatUnits, flatROI: p.flatROI, stakeROI: p.stakeROI, meanCLV: p.meanCLV, clvN: p.clvN }, rollback: live.rollback, shadows, forecastShadow: f.available ? { heartbeat: f.heartbeat, quickE2: f.quickE2 } : null };
 }
 export function readerPicks(params: URLSearchParams) {
   const { from, to } = readerRange(params), d = liveData({ from, to, limit: READ_LIMIT });
@@ -61,4 +64,19 @@ export function readerDiagnostics(params: URLSearchParams) {
   const slate = params.get('slate');
   if (slate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(slate)) throw new ReaderError(400, 'SLATE_MUST_BE_YYYY-MM-DD');
   return diagnosticsData({ slate });
+}
+
+/** Strategy Lab: every strategy's row and review (no picks), or with `?strategy=ID&from=&to=` one strategy's ledger (at most 500 picks, 62 days). */
+export function readerLab(params: URLSearchParams) {
+  const id = params.get('strategy');
+  if (id !== null) {
+    if (!labStrategy(id)) throw new ReaderError(400, 'STRATEGY_MUST_BE_ONE_OF:' + LAB_IDS.join(','));
+    const { from, to } = readerRange(params); return labLedger(id, from, to);
+  }
+  const d = labData(), paused = { ...LIVE_PAUSE_DECISION, active: livePause() !== null };
+  if (!d.available) return { paused, available: false, since: d.since, policyHash: d.policyHash };
+  return {
+    paused, available: true, since: d.since, policyHash: d.policyHash, slatesObserved: d.slatesObserved, storage: d.storage,
+    strategies: d.strategies.map(({ equity, gateCounts, ...s }) => ({ ...s, equity: equity.slice(-100), gateCounts: { evaluations: gateCounts.evaluations, passes: gateCounts.passes, newPicks: gateCounts.newPicks } })),
+  };
 }

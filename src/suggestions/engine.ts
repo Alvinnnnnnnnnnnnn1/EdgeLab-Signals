@@ -1,3 +1,4 @@
+import{livePause,LIVE_PAUSE_DECISION}from'../strategy-lab/pause';
 import type{VariantName}from'../alternate-policy/variants';
 import{stakeRecord,type StakeRecord}from'../alternate-policy/stake-policy';import{STAKED_STRATEGY_VERSIONS}from'../alternate-policy/shrinkage-policy';
 import{recordStandardExponents}from'../alternate-policy/shrinkage';
@@ -42,14 +43,16 @@ import {ensureSuggestionFamilies,duplicateFamilyDelivery} from './families';
 
 export interface Suggestion {suggestedStake?:StakeRecord|null;strategy?:StrategyLineage;acquisition?:{version:string;policyHash:string;cohortId:string;cutoverAt:string};recommendationExperiment?:{id:string;mode:'ALT_ONLY_PAPER'|'UNIFIED_PAPER';paperOnly:true};alternatePolicy?:ReturnType<typeof alternateNumerics>['report'];id:string;at:string;quote:Quote;forecastId:string;forecast:ExperimentalForecast;win:number;push:number;estimatedEV:number;conservativeEV:number;disagreement:number;score:number;reasoning:string;confidence:string;terms:Terms;hypotheticalStakeAUD:5;experimental:true;validated:false;supersedes:string|null;issueEvidence?:ReturnType<typeof currentPlayerEvidence>;marketComparison?:MultiEvidence;exposurePolicy?:{id:string;hash:string;maxPerFixture:number;maxPerPlayerFixture:number};}
 export function suggestions(store:Store):Suggestion[]{return(store.db.prepare('SELECT body FROM experimental_suggestions ORDER BY at,id').all() as {body:string}[]).map(r=>JSON.parse(r.body));}
-export function currentPlayerEvidence(store:Store,f:ExperimentalForecast,at:string){
-  assertTrialFreshness(store,f,at);if(injuryEvidence(f))assertInjuryCurrent(store,f,at);
+/** `ignoreInjuryHold` is only for the Strategy Lab's No injury holds strategy: it skips the injury-hold and injury-status
+ * checks and keeps every freshness, fixture, roster and context-change check. Issuance never passes it. */
+export function currentPlayerEvidence(store:Store,f:ExperimentalForecast,at:string,options:{ignoreInjuryHold?:boolean}={}){
+  assertTrialFreshness(store,f,at);if(injuryEvidence(f))assertInjuryCurrent(store,f,at,{ignoreHold:options.ignoreInjuryHold});
   const current=store.get<{event:Quote['event'];source:Quote['source'];status:string}>(`live:fixture:${f.event.id.split(':').at(-1)}`);
   if(!current||current.status!=='scheduled'||hash(current.event)!==hash(f.event))throw new Error('Fixture changed or canceled');fixtureProof(store,current.event,current.source,at);
   const p=store.get<{playerId:string;teamId:string;observedAt:string;source:Quote['source']}>(`live:roster:${f.playerId.split(':').at(-1)}`);if(!p||p.teamId!==f.teamId)throw new Error('Current roster identity changed');rosterProof(store,p,at);
   const frozenInjury=injuryEvidence(f),complete=store.get<{at:string;source:Quote['source']}>('live:injuries-complete');if(!complete||ms(complete.at)>ms(at)||!frozenInjury&&ms(at)-ms(complete.at)>4*3600000)throw new Error('Fresh completed injury source missing');retained(store,complete.source,at);
   const injury=frozenInjury?(frozenInjury.context.own?{status:frozenInjury.context.own.status,observedAt:frozenInjury.context.own.source.retrievedAt,source:frozenInjury.context.own.source}:null):store.get<{status:string;observedAt:string;source:Quote['source']}>(`live:injury:${f.playerId.split(':').at(-1)}`);
-  if(injury&&ms(injury.observedAt)<=ms(at)&&ms(at)-ms(injury.observedAt)<4*3600000){retained(store,injury.source,at);if(injury.status.toLowerCase()!=='available')throw new Error('Player listed on current injury evidence: '+injury.status);}
+  if(injury&&ms(injury.observedAt)<=ms(at)&&ms(at)-ms(injury.observedAt)<4*3600000){retained(store,injury.source,at);if(injury.status.toLowerCase()!=='available'&&!options.ignoreInjuryHold)throw new Error('Player listed on current injury evidence: '+injury.status);}
   return{fixture:current.source,roster:p.source,injurySnapshot:complete.source,availability:'unconfirmed_not_assumed',conditionalOnParticipating:true};
 }
 /** Synchronous diagnostic pass only. Every lookup checks the connection's own
@@ -99,6 +102,8 @@ export interface QualifiedSuggestion {quote:Quote;forecast:ExperimentalForecast;
 /** Shared original transaction/outbox/family path. New-book callers must carry
  * a valid immutable decision and current activation authority. */
 export function issueQualifiedSuggestions(store:Store,config:Config,eligible:QualifiedSuggestion[],at:string,clock=()=>at,scope?:{assertOwner:()=>void}){
+  /* Owner decision 21 Dec 2026: live issuance paused. Nothing is issued or queued; evaluation continues upstream for the Strategy Lab. */
+  const pause=livePause();if(pause){if(store.get<any>('live:issuance-pause')?.ownerDecision!==pause.ownerDecision)store.set('live:issuance-pause',{...LIVE_PAUSE_DECISION,since:at,source:pause.source});return{issued:0,ids:[] as string[],permanentlySuppressed:0,exposureSuppressed:[] as {family:string;reason:string}[],paused:true as const};}
   if(eligible.some(i=>i.marketComparison)&&!scope)throw new Error('MULTI_ISSUANCE_OWNERSHIP_REQUIRED');scope?.assertOwner();ensureSuggestionFamilies(store);
   const issued:Suggestion[]=[],families=new Set<string>();let permanentlySuppressed=0;const exposureSuppressed:{family:string;reason:string}[]=[];
   for(const item of (config.recommendationExposure.enabled||eligible.some(i=>'alternatePolicy'in i.assessment)?[...eligible].sort(qualificationRank):eligible)){const {quote:q,forecast:f}=item;assertCorePrice(store,q);if(!modeAllows(store,q))continue;assertPaperRoute(store,q,('alternatePolicy'in item.assessment?item.assessment.alternatePolicy:undefined));if(isPaperMode(store))assertInjuryCurrent(store,f,clock());const family=hash([q.event.id,q.playerId,q.prop]);if(families.has(family))continue;if(!config.liveSuggestionsEnabled)continue;
@@ -132,6 +137,7 @@ const labels={points:'Points',rebounds:'Rebounds',assists:'Assists',threes:'Made
 export function suggestionMessage(rows:Suggestion[]){return['EdgeLab Signals — NBA Picks',...(rows.some(s=>s.alternatePolicy?.paperOnly)?['PAPER ONLY · ALT VALUE · not proven profitable']:[]),'Experimental models · probabilities conditional on playing',...rows.map(s=>{const q=s.quote;return[`Player: ${q.player}`,`Market: ${selectionText(q,labels[q.prop])}`,s.marketComparison?marketMessage(s):`Sportsbet: ${q.decimalOdds.toFixed(2)}`,`${s.alternatePolicy?'Conservative paper probability':'Model probability'} (if plays): ${(s.win*100).toFixed(1)}%`,`Confidence: ${s.confidence}`,`Reasoning: ${s.reasoning}`,`Game: ${q.event.away} at ${q.event.home} · ${new Intl.DateTimeFormat('en-AU',{timeZone:MELBOURNE,dateStyle:'medium',timeStyle:'short'}).format(new Date(q.event.startsAt))} Melbourne`,`Quote: ${q.quotedAt}`,`Reference: ${s.id}${s.strategy?.name==='M2'?' · '+s.strategy.strategyVersion:''}`].join('\n');})].join('\n\n');}
 function enqueueSuggestionBatch(store:Store,rows:Suggestion[],at:string){const ids=rows.map(s=>s.id),id=hash(['suggestion-batch',ids]);let text=suggestionMessage(rows);try{text=compactExistingBatch(rows,ids).text;}catch{/* Preserve the original batch if compact text cannot safely fit. */}store.db.prepare("INSERT OR IGNORE INTO experimental_outbox(id,at,body,binding,state,next_at) VALUES (?,?,?,?,'pending',?)").run(id,at,JSON.stringify({ids,text}),telegramBinding(),at);store.db.prepare("UPDATE experimental_outbox SET state='pending',next_at=? WHERE id=? AND state='consolidated'").run(at,id);}
 export async function dispatchSuggestions(store:Store,config:Config,transport=new Telegram(config,store),clock=()=>new Date().toISOString()){
+  if(livePause())return{accepted:0,state:'paused'};
   if(!config.liveSuggestionsEnabled||!config.networkEnabled||config.operatingMode==='disabled')return{accepted:0,state:'disabled'};const lease=store.acquire('experimental-delivery',clock(),90);if(!lease)return{accepted:0,state:'busy'};let accepted=0;
   try{ensureSuggestionFamilies(store);store.db.prepare("UPDATE experimental_outbox SET state='uncertain',error='Interrupted submission; no blind resend' WHERE state='sending'").run();
     const records=new Map(suggestions(store).map(s=>[s.id,s]));const rows=store.db.prepare("SELECT * FROM experimental_outbox WHERE state IN ('pending','retryable_failed') AND next_at<=? ORDER BY at,id").all(clock()) as {id:string;at:string;body:string;binding:string;attempts:number}[];

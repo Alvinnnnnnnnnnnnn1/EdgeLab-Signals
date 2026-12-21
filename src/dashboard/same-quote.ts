@@ -108,10 +108,12 @@ export function outcomeReader(path: string, at: string) {
   const prices = has('au_prices') ? db.prepare('SELECT * FROM au_prices WHERE event_id=? AND player=? AND market=? AND side=? AND line=? ORDER BY julianday(observed_at) DESC,rowid DESC LIMIT 500') : null;
   const retained = (r: any) => { const row = receipt.get(r.hash) as { body: string } | undefined; return !r.simulated && !!row && hash(row.body) === r.hash && !!sourceReceipt.get(hash(r)) && ms(r.retrievedAt) <= ms(at); };
   return {
-    result(id: string, issuedAt: string, q: Quote): Result | null {
+    result(id: string, issuedAt: string, q: Quote): Result | null { return this.final(id, issuedAt, q)?.result ?? null; },
+    /** The graded result and when its official final was observed. */
+    final(id: string, issuedAt: string, q: Quote): { result: Result; observedAt: string } | null {
       if (!logs || ms(at) <= ms(q.event.startsAt)) return null;
       const row = logs.get(q.event.id, q.playerId, at) as { body: string } | undefined; if (!row) return null;
-      try { const g = JSON.parse(row.body); if (!g.final || hash(g.event) !== hash(q.event) || g.observedAt <= q.event.startsAt || ![g.source, ...(g.supportingSources ?? [])].every(retained)) return null; return grade({ id, issuedAt, simulated: false, decision: { quote: q } }, g, at).result; } catch { return null; }
+      try { const g = JSON.parse(row.body); if (!g.final || hash(g.event) !== hash(q.event) || g.observedAt <= q.event.startsAt || ![g.source, ...(g.supportingSources ?? [])].every(retained)) return null; return { result: grade({ id, issuedAt, simulated: false, decision: { quote: q } }, g, at).result, observedAt: String(g.observedAt) }; } catch { return null; }
     },
     clv(q: Quote): number | null {
       const m = (q as any)?.mappingProof; if (!prices || !m?.event?.oddsId || !m?.player?.description || ms(at) < ms(q.event.startsAt)) return null;
