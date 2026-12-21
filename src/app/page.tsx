@@ -1,6 +1,6 @@
 import { liveData, pickRow, type LedgerQuery } from '../dashboard/tabs';
 import { Heading, percent, time } from './ui';
-import { PicksTable, FlatVsStake, Reviews, Calibration, Breakdowns, Tile, units, pct, aud } from './tabs-view';
+import { PicksTable, FlatVsStake, Reviews, Calibration, Breakdowns, Tile, units, pct, aud, SameQuoteTable, VariantReviews } from './tabs-view';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
 type Query = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => typeof v === 'string' ? v : undefined;
@@ -25,6 +25,14 @@ export default async function Live({ searchParams }: { searchParams: Promise<Que
       <Calibration bins={p.calibration} />
       <h3>Breakdowns</h3><Breakdowns b={p.breakdowns} />
       <h3>Suggested stake reviews</h3><Reviews reviews={p.reviews} />
+    </section>
+
+    <section className="panel padded"><h2>Same-quote comparison: live vs Shadow variants</h2>
+      {d.sameQuote.available ? <>
+        <p className="note">Every live v2.2.2 evaluation since {d.sameQuote.since.slice(0, 10)} is also judged by each Shadow variant on the same quote, without the Shadow A/B timing rules. Would-qualify picks are the first passing evaluation per game, player and prop, graded on flat units and CLV. Research only: nothing here is issued or delivered.</p>
+        <SameQuoteTable rows={d.sameQuote.table} />
+        {Object.entries(d.sameQuote.reviews).map(([v, cps]) => <div key={v}><h3>{v}: pre-registered review (same-quote picks vs live)</h3><VariantReviews checkpoints={cps as any[]} label="Checkpoint" /></div>)}
+      </> : <p className="note">The same-quote record is not available on this host yet.</p>}
     </section>
 
     <section className="panel padded"><h2>Rollback trigger</h2>

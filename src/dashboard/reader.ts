@@ -2,6 +2,7 @@
 // (date range plus limit); 1 MB response cap; compact shapes with no player identifiers beyond names,
 // no source receipts, no file paths and no credentials.
 import { gzipSync } from 'node:zlib';
+import { sameQuoteData } from './same-quote';
 import { liveData, shadowData, otherModelsData, forecastScoreboard, alternatesData, pickRow, READ_LIMIT } from './tabs';
 import type { Strategy } from '../shadow-models/ledger';
 import { diagnosticsData } from './diagnostics';
@@ -44,12 +45,14 @@ export function readerPicks(params: URLSearchParams) {
 export function readerShadow(params: URLSearchParams) {
   const cohort = params.get('cohort'); if (cohort !== 'A' && cohort !== 'B') throw new ReaderError(400, 'COHORT_MUST_BE_A_OR_B');
   const { from, to } = readerRange(params), d = shadowData(cohort);
-  if (!d.available || !d.open) return { cohort, from, to, open: null, previous: d.available ? d.previous : [] };
+  if (!d.available || !d.open) return { cohort, from, to, open: null, previous: d.available ? d.previous : [], sameQuote: readerSameQuote() };
   const o = d.open, inRange = (at: string) => { const day = at.slice(0, 10); return day >= from && day <= to; };
-  return { cohort, from, to, open: { openedAt: o.openedAt, coreStrategy: o.coreStrategy, paperBalanceAUD: o.account.balanceCents / 100, startingAUD: o.account.startingCents / 100, positions: o.account.total, won: o.account.won, lost: o.account.lost, pending: o.account.pending, flatUnits: o.account.flatUnits, stakeROI: o.account.roi, stakeVsFlat: o.stakeVsFlat, reviews: o.reviews, equity: o.account.equity.filter(e => inRange(e.at)).slice(-READ_LIMIT) },
+  return { cohort, from, to, variant: o.variant, open: { openedAt: o.openedAt, coreStrategy: o.coreStrategy, variant: o.variant, variantReview: o.review, paperBalanceAUD: o.account.balanceCents / 100, startingAUD: o.account.startingCents / 100, positions: o.account.total, won: o.account.won, lost: o.account.lost, pending: o.account.pending, flatUnits: o.account.flatUnits, stakeROI: o.account.roi, stakeVsFlat: o.stakeVsFlat, reviews: o.reviews, equity: o.account.equity.filter(e => inRange(e.at)).slice(-READ_LIMIT) },
     positions: o.ledger.filter(r => inRange(r.at)).slice(0, READ_LIMIT).map(r => ({ id: r.id, registeredAt: r.at, player: r.player, startsAt: r.startsAt, market: r.market, side: r.side, line: r.line, bookmaker: r.bookmaker, odds: r.odds, claimed: r.probability / (1 - (r.pushProbability ?? 0)), result: r.result, flatUnits: r.flatUnits, suggestedStakeAUD: r.stakeAUD, stakeProfitAUD: r.stakeProfitAUD, stakeNote: (r.allocation as any)?.reason ?? null })),
-    previous: d.previous };
+    previous: d.previous, sameQuote: readerSameQuote() };
 }
+/** Same-quote comparison (live vs v2.2.2-noCons vs v2.2.2-w0.3): aggregates and reviews only. */
+function readerSameQuote() { const q = sameQuoteData(); return q.available ? { since: q.since, policyHash: q.policyHash, slatesObserved: q.slatesObserved, table: q.table, reviews: q.reviews } : null; }
 export function readerPerformance() { const d = liveData({ limit: 1 }); return { version: d.version, performance: d.performance, rollback: d.rollback }; }
 export function readerModels() { const d = otherModelsData(); return { forecastShadow: d.forecastShadow, retiredStrategies: d.strategies, earlierModels: d.earlierModels, earlierShadowCohorts: d.oldShadow }; }
 export function readerAlternates(params: URLSearchParams) { return alternatesData({ date: params.get('date') ?? undefined }); }

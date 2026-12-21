@@ -4,6 +4,8 @@
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { DatabaseSync as CompactReader } from '../storage/database.mjs';
+import { variantVerdicts } from './same-quote';
+import { SAME_QUOTE_COLUMNS, VARIANT_POLICY, type SameQuoteColumn } from '../alternate-policy/variants';
 import { localDay } from '../shadow-models/ledger';
 
 export const DIAGNOSTICS_MAX_ROWS = 200_000;
@@ -20,7 +22,7 @@ export function slateWindow(slate: string) {
   return { from: new Date(Date.parse(to) - DAY).toISOString(), to };
 }
 
-export interface QuoteSide { at: string; startsAt: string; eventId: string; game: string; playerId: string; player: string | null; prop: string; side: string; line: number; bookmaker: string; odds: number | null; ready: boolean; shrunkEV: number | null; conservativeEV: number | null; fair: number | null; qualified: boolean; issued: boolean; rejections?: string; }
+export interface QuoteSide { id?: string; at: string; startsAt: string; eventId: string; game: string; playerId: string; player: string | null; prop: string; side: string; line: number; bookmaker: string; odds: number | null; ready: boolean; shrunkEV: number | null; conservativeEV: number | null; fair: number | null; qualified: boolean; issued: boolean; rejections?: string; }
 
 /** Latest pre-tip evaluation of each unique standard-line quote side. */
 export function latestPretip(rows: readonly QuoteSide[]) {
@@ -68,10 +70,26 @@ export function gateSummary(rows: readonly QuoteSide[]) {
   };
 }
 
+/** Same-quote gate counts per column (live, v2.2.2-noCons, v2.2.2-w0.3) on the latest pre-tip quote sides, with the
+ * closest near-misses by the column's own shrunk EV. Sides evaluated before the variant table existed have no verdict. */
+export function variantGateSummary(sides: readonly QuoteSide[], verdicts: ReadonlyMap<string, Partial<Record<SameQuoteColumn, { pass: boolean; gate: string | null; shrunkEV: number | null; conservativeEV: number | null }>>>) {
+  const u = latestPretip(sides);
+  return Object.fromEntries(SAME_QUOTE_COLUMNS.map(c => {
+    const rows = u.map(r => ({ r, v: r.id ? verdicts.get(r.id)?.[c] : undefined })), judged = rows.filter(x => x.v), gates: Record<string, number> = {};
+    for (const { v } of judged) if (!v!.pass) gates[v!.gate ?? 'UNKNOWN'] = (gates[v!.gate ?? 'UNKNOWN'] ?? 0) + 1;
+    const near = judged.filter(x => !x.v!.pass && x.v!.shrunkEV !== null && x.r.fair !== null && x.r.odds !== null && x.r.odds >= 1.75).sort((a, b) => b.v!.shrunkEV! - a.v!.shrunkEV!).slice(0, 10);
+    return [c, {
+      difference: c === 'live' ? 'Live rules' : VARIANT_POLICY.variants[c].difference, uniqueQuoteSides: u.length, withVerdict: judged.length, withoutVerdict: u.length - judged.length,
+      passed: judged.filter(x => x.v!.pass).length, firstFailingGate: Object.fromEntries(Object.entries(gates).sort((a, b) => b[1] - a[1])),
+      nearMisses: near.map(({ r, v }) => ({ startsAt: r.startsAt, game: r.game, player: r.player, prop: r.prop, side: r.side, line: r.line, bookmaker: r.bookmaker, odds: r.odds, fair: r.fair, shrunkEV: v!.shrunkEV, conservativeEV: v!.conservativeEV, firstFailingGate: v!.gate })),
+    }];
+  }));
+}
+
 function quoteSide(at: string, body: any): QuoteSide | null {
   const q = body?.quote, e = body?.event;
   if (!q || !e || isRef(q) || isRef(e) || q.marketKey) return null;
-  return { at, startsAt: String(e.startsAt), eventId: String(e.id), game: `${e.away} @ ${e.home}`, playerId: String(body.playerId ?? q.playerId), player: typeof q.player === 'string' ? q.player : null, prop: String(body.prop ?? q.prop), side: String(q.side), line: Number(q.line), bookmaker: String(q.bookmaker), odds: num(q.decimalOdds), ready: body.sourceReady === true, shrunkEV: num(body.estimatedEV), conservativeEV: num(body.conservativeEV), fair: num(body.noVig), qualified: body.qualified === true, issued: !!body.actualIssuedId, rejections: body.rejections === undefined ? undefined : JSON.stringify(body.rejections) };
+  return { id: typeof body.id === 'string' ? body.id : undefined, at, startsAt: String(e.startsAt), eventId: String(e.id), game: `${e.away} @ ${e.home}`, playerId: String(body.playerId ?? q.playerId), player: typeof q.player === 'string' ? q.player : null, prop: String(body.prop ?? q.prop), side: String(q.side), line: Number(q.line), bookmaker: String(q.bookmaker), odds: num(q.decimalOdds), ready: body.sourceReady === true, shrunkEV: num(body.estimatedEV), conservativeEV: num(body.conservativeEV), fair: num(body.noVig), qualified: body.qualified === true, issued: !!body.actualIssuedId, rejections: body.rejections === undefined ? undefined : JSON.stringify(body.rejections) };
 }
 
 function readSides(path: string, window: { from: string; to: string }) {
@@ -151,6 +169,7 @@ export function diagnosticsData(q: { slate?: string | null }, at = new Date().to
     scope: 'Standard lines only (alternates are suspended from qualification since M2 v2.2.1). Gate outcomes use the latest pre-tip evaluation of each unique quote side (game, player, prop, side, line, bookmaker) recorded by the paper study; EVs are after the E6 shrinkage.',
     cycles: cycles ? { count: cycles.slate.length, preTip: preTip.length, gamesCoveredPreTip: new Set(preTip.map(c => `${c.startsAt}|${c.game}`)).size, issued: cycles.slate.reduce((n, c) => n + c.issued, 0), slate: cycles.slate, latest: cycles.latest } : null,
     gates: sides ? { scanned: sides.scanned, ...gateSummary(sides.rows), heldAfterNumericGates: holdReasons(journal!, sides.rows) } : null,
+    variants: sides ? (() => { const ids = latestPretip(sides.rows).map(r => r.id).filter((x): x is string => !!x), v = variantVerdicts(journal!, ids); return v ? variantGateSummary(sides.rows, v) : null; })() : null,
   };
   cache.set(slate, { until: Date.now() + CACHE_MS, value }); if (cache.size > 16) cache.delete(cache.keys().next().value!);
   return value;

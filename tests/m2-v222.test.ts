@@ -14,7 +14,7 @@ import { STAKED_STRATEGY_VERSIONS, ALT_SUSPENDED_STRATEGY_VERSIONS, SHRUNK_STRAT
 import { STAKED_STRATEGY, UNIFIED_STRATEGY_VERSIONS } from '../src/strategy/policy';
 import { liveStake } from '../src/suggestions/engine';
 import { ShadowJournal, COHORT_TRANSITION_REASON, type ShadowPosition } from '../src/shadow-models/journal';
-import { SHADOW_POLICY, SHADOW_POLICY_HASH, SHADOW_POLICY_V2, SHADOW_POLICY_V2_HASH, account } from '../src/shadow-models/ledger';
+import { SHADOW_POLICY, SHADOW_POLICY_HASH, SHADOW_POLICY_V2, SHADOW_POLICY_V3_HASH, account } from '../src/shadow-models/ledger';
 import { SHADOW_ALLOCATION, SHADOW_ALLOCATION_HASH, SHADOW_ALLOCATION_V2_HASH, paperAllocationV2 } from '../src/shadow-models/allocation';
 import { rollbackStatus, filterLedger } from '../src/dashboard/tabs';
 import { breakdowns, groupResult, ODDS_BANDS } from '../src/dashboard/performance';
@@ -75,7 +75,7 @@ test('Shadow A/B: v2.1.0 cohorts close (kept and still settling); new v2.2.2 coh
     const oldPos = { ...position(old.id, 0, 0.02, 'TEST-OLD', 0), at: '2026-12-16T01:00:00Z', startsAt: '2026-12-16T02:00:00Z', stakeCents: 500, allocation: undefined };
     j.db.prepare('INSERT INTO shadow_positions VALUES(?,?,?,?,?,?,?)').run(oldPos.id, old.id, oldPos.at, '2026-12-16', oldPos.fixture, oldPos.playerId, JSON.stringify(oldPos));
     const a = j.cohort('A', at, authority);
-    assert.notEqual(a.id, old.id); assert.equal(a.policyHash, SHADOW_POLICY_V2_HASH); assert.equal(a.allocationHash, SHADOW_ALLOCATION_V2_HASH); assert.equal(a.previousCohortId, old.id); assert.equal(a.transition, COHORT_TRANSITION_REASON);
+    assert.notEqual(a.id, old.id); assert.equal(a.policyHash, SHADOW_POLICY_V3_HASH, 'a policy-1 cohort is succeeded by the current policy (3)'); assert.equal(a.allocationHash, SHADOW_ALLOCATION_V2_HASH); assert.equal(a.previousCohortId, old.id); assert.equal(a.transition, COHORT_TRANSITION_REASON);
     assert.equal(j.cohort('A', at, authority).id, a.id, 'idempotent'); assert.throws(() => j.cohort('A', at, hash('other')), /FROZEN_SHADOW_COHORT_CHANGED/);
     const closed = j.db.prepare("SELECT body FROM shadow_events WHERE cohort_id=? AND kind='COHORT_CLOSED'").get(old.id) as { body: string }; assert.equal(JSON.parse(closed.body).body.successorCohortId, a.id);
     assert.equal(j.db.prepare('SELECT count(*) n FROM shadow_cohorts').get()!.n, 2); assert.equal(j.positions(old.id).length, 1, 'old positions kept');

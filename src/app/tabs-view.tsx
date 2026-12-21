@@ -55,3 +55,18 @@ export function Equity({ points, start }: { points: readonly { at: string; balan
   const vals = [start, ...points.map(p => p.balanceCents)], lo = Math.min(...vals), hi = Math.max(...vals), W = 520, H = 140, x = (i: number) => 10 + i * (W - 20) / Math.max(1, vals.length - 1), y = (v: number) => H - 10 - (hi === lo ? .5 : (v - lo) / (hi - lo)) * (H - 20);
   return <figure className="equity"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Paper balance over time"><polyline fill="none" stroke="currentColor" strokeWidth="2" points={vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')} /></svg><figcaption>Paper balance from {aud(start / 100)} to {aud(vals.at(-1)! / 100, 2)} (low {aud(lo / 100)}, high {aud(hi / 100)}).</figcaption></figure>;
 }
+
+/** Same-quote comparison (live vs v2.2.2-noCons vs v2.2.2-w0.3): every live evaluation, judged by each rule set. */
+export function SameQuoteTable({ rows }: { rows: readonly any[] }) {
+  return <div className="table-scroll"><table><thead><tr><th>Rule set</th><th>Difference from live</th><th>Would-qualify picks</th><th>Today</th><th>Per slate</th><th>Decided</th><th>Claimed vs realised</th><th>Flat result</th><th>Flat per pick (95% CI)</th><th>Mean CLV (95% CI)</th><th>Stake ROI</th></tr></thead><tbody>
+    {rows.map(r => <tr key={r.column}><td><strong>{r.label}</strong></td><td>{r.difference}</td><td>{r.picks}</td><td>{r.today}</td><td>{r.picksPerSlate === null ? '—' : r.picksPerSlate.toFixed(1)}</td><td>{r.decided}</td><td>{r.claimedPct === null ? '—' : `${r.claimedPct.toFixed(1)}% vs ${r.realisedPct.toFixed(1)}%`}</td><td className={tone(r.flatUnits)}>{units(r.flatUnits)}</td><td>{pct(r.flatPerPick)} ({ci(r.flatCI95)})</td><td>{pct(r.meanCLV)} ({ci(r.clvCI95)})</td><td>{pct(r.stakeROI)}</td></tr>)}
+  </tbody></table></div>;
+}
+
+/** The pre-registered variant review at 50 and 100 decided picks (never applied automatically). */
+export function VariantReviews({ checkpoints, label }: { checkpoints: readonly any[]; label: string }) {
+  const yes = (v: boolean | null) => v === null ? 'not measurable yet' : v ? 'yes' : 'no';
+  return <div className="table-scroll"><table><thead><tr><th>{label}</th><th>Progress</th><th>Mean CLV &gt; 0, CI excludes 0</th><th>|Claimed − realised| ≤ 5 pts</th><th>Flat not worse than live</th><th>Outcome</th></tr></thead><tbody>
+    {checkpoints.map(r => <tr key={r.n}><td>{r.n} decided picks</td><td>{r.reached ? `${r.n} / ${r.n}` : `${r.decided} / ${r.n}`}</td><td>{r.reached ? yes(r.criteria.meanCLVAboveZeroWithCIExcludingZero) : '—'}</td><td>{r.reached ? yes(r.criteria.claimedMinusRealisedWithin5Points) : '—'}</td><td>{r.reached ? yes(r.criteria.flatUnitsNotWorseThanLive) : '—'}</td><td>{!r.reached ? 'not reached' : r.proposePromotion ? <strong>Propose promotion to the owner (needs owner approval)</strong> : 'Report; live stays as is'}</td></tr>)}
+  </tbody></table></div>;
+}

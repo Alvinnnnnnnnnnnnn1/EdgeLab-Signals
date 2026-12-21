@@ -1,4 +1,4 @@
-# Current state — 20 December 2026 (M2 v2.2.2)
+# Current state — 21 December 2026 (M2 v2.2.2; Shadow variants)
 
 This page replaces the chain of release pointers at the top of `handoff.md` as the place to start. The per-release documents (`v11-…` to `v16-…`, `m2-…`, storage and evidence documents) remain as the detailed, dated record. Actual running releases, coverage and credentials live in the private deployment record on the owner's Mac, not in this repository.
 
@@ -19,7 +19,7 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
 | Challengers | Prequential rate/minutes, evidence-pooled and role-joint mixtures run in shadow only. The V1.5 three-point/minutes shadow was retired on 9–10 December; its 44,797 prospective forecasts are kept in `.local/historical-evidence/retired-models.sqlite` and are scored in the Phase 2 document. None has passed its release gate; there is no automatic promotion. The 19 December calibration check selected identity (no change). |
 | Delivery | Telegram, with Melbourne quiet hours from 23:00 to 07:00. Delivery confirmations are separate from issue records. |
 | Grading | Every issued recommendation is graded from official finals. Corrections append revisions. 25/50/100/200-result checkpoints are immutable. The Bet Log counts delivered recommendations only; all-issued evaluation is separate. |
-| Shadow strategies | Shadow A (9–10am Melbourne windows) and Shadow B (10 per day) run paper cohorts on M2 v2.2.2 selection with the same stake rule and fixture cap, each with its own A$5,000 paper balance (allocation `fixed-notional-quarter-kelly/2`, policy `shadow-strategies/2`). The v2.1.0 cohorts are closed to new registrations; every position, grade and checkpoint is kept, and open positions still settle. |
+| Shadow strategies | Shadow A (9–10am Melbourne windows) and Shadow B (10 per day) run paper cohorts on one loosened M2 v2.2.2 selection variant each, with the same stake rule and fixture cap and their own A$5,000 paper balance (allocation `fixed-notional-quarter-kelly/2`, policy `shadow-strategies/3`). Shadow A = `v2.2.2-noCons` (no conservative-EV gate); Shadow B = `v2.2.2-w0.3` (shrinkage weight 0.3). Every live evaluation also records a compact same-quote verdict for live and both variants. Pre-registration: `docs/forecasting-review/preregistrations/shadow-variants.md`. The v2.1.0 and v2.2.2 cohorts are closed to new registrations; every position, grade and checkpoint is kept, and open positions still settle. |
 | Storage | Authoritative SQLite databases with compact lossless storage, disk-space guards. Owner rule of 14 December: no automatic full-database copies, clones or snapshots (AGENTS.md). |
 | Dashboard | Loopback Next.js dashboard, read-only, with five tabs: Live, Shadow A, Shadow B, Other models, Status. Remote viewing goes through the Google-only ngrok gateway (`dashboard-ngrok.md`). A read-only machine feed under `/api/reader/` is open to one reader token (GET only, 300 requests a day). |
 | Services (macOS launchd) | Separate market, research/source, M1 trial, comparison and dashboard-gateway services. Each can be stopped independently. |
@@ -38,6 +38,13 @@ All current work is on one line. It contains every `codex/*` branch up to 19 Dec
   3. Shadow A and Shadow B continue as paper cohorts with their own paper balances, now on M2 v2.2.2 rules and the same stake rule. (AGENTS.md amendment; this resolves the earlier open decision on shadow paper capital.)
   4. The dashboard is simplified to five tabs: Live, Shadow A, Shadow B, Other models, Status. Opportunities, research history, WATCH, the standalone v16 page and the separate ledger/performance pages are removed from navigation and routing. Every stored record is kept.
   5. Market data may be used in the selection stage only, consistent with the 19 December decision; forecasts stay market-free. The multi-book consensus anchor was tested under this decision and not adopted (`docs/forecasting-review/m2-v222-backtest.md`).
+
+- **21 December 2026: Shadow selection variants (Shadow cohorts only; live M2 v2.2.2 unchanged).**
+  1. Two loosened rules, fixed now and never tuned. Shadow A `v2.2.2-noCons`: live v2.2.2 without the `PROJECTION_CONSERVATIVE_EV` gate (shrunk central EV > 0 still required; the stake still uses max(0, shrunk conservative EV), so the $10 minimum applies when it is ≤ 0). Shadow B `v2.2.2-w0.3`: live v2.2.2 with shrinkage weight 0.3 instead of 0.2, all gates kept. Everything else unchanged.
+  2. The v2.2.2 Shadow A and B cohorts are closed (0 positions; records kept). New cohorts open under `shadow-strategies/3` with A$5,000 paper balances. Earlier frozen allocations and cohorts are not altered.
+  3. Same-quote comparison: every live v2.2.2 evaluation appends, by reference, whether each variant would have qualified the quote (pass/fail, first failing gate, shrunk EV), independent of A/B timing. Would-qualify sides are graded on flat units and CLV.
+  4. Pre-registered review at 50 and 100 decided picks per variant (cohort and same-quote populations separately) against live. Promotion is only proposed, and needs owner approval, if mean CLV > 0 with its CI excluding 0, claimed minus realised is within 5 points, and flat units are not worse than live by a CI excluding 0. Otherwise report and keep live as is.
+  5. Dashboard: Shadow A/B tabs show the variant and its one-line difference; the Live tab, `/api/reader/shadow` and `/api/reader/diagnostics` show the same-quote comparison.
 
 ## Forecasting review
 

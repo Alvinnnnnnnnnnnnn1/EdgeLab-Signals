@@ -24,9 +24,9 @@ export function shrinkConditional(m: number, fair: number, w: number = SHRINKAGE
   const k = logit(fair); return sigmoid(k + w * (logit(m) - k));
 }
 /** Applies the shrinkage to P(win | no push) and keeps P(push) unchanged. */
-export function shrinkProbabilities<T extends { win: number; push: number; loss: number }>(v: T, fair: number): T {
+export function shrinkProbabilities<T extends { win: number; push: number; loss: number }>(v: T, fair: number, w: number = SHRINKAGE_POLICY.weight): T {
   if (v.push >= 1) return v;
-  const win = shrinkConditional(v.win / (1 - v.push), fair) * (1 - v.push);
+  const win = shrinkConditional(v.win / (1 - v.push), fair, w) * (1 - v.push);
   return { ...v, win, loss: Math.max(0, 1 - v.push - win) };
 }
 
@@ -129,13 +129,15 @@ export function marketReference(s: Store, q: Quote, paired: Quote | null): FairR
 }
 
 /** Shrinkage applies only to fixtures assigned to M2 v2.2.0; every other fixture keeps its original policy. */
-export function e6Context(s: Store, q: Quote, paired: Quote | null) {
+/** `weight` is the fixed policy weight (0.2) except for the owner-registered Shadow B variant (0.3, src/alternate-policy/variants.ts). */
+export function e6Context(s: Store, q: Quote, paired: Quote | null, weight: number = SHRINKAGE_POLICY.weight) {
   const assignment = fixtureStrategy(s, q.event.id), active = assignment?.strategy === 'M2' && SHRUNK_STRATEGY_VERSIONS.includes(assignment.strategyVersion);
-  if (!active) return { active: false as const, altSuspended: false, reference: null, apply: <T extends { win: number; push: number; loss: number }>(v: T) => v, summary: null };
+  if (!active) return { active: false as const, altSuspended: false, reference: null, apply: <T extends { win: number; push: number; loss: number }>(v: T) => v, applyWith: <T extends { win: number; push: number; loss: number }>(v: T, _w: number) => v, summary: null };
   const reference = marketReference(s, q, paired);
   return {
     active: true as const, altSuspended: ALT_SUSPENDED_STRATEGY_VERSIONS.includes(assignment!.strategyVersion), reference,
-    apply: <T extends { win: number; push: number; loss: number }>(v: T) => reference ? shrinkProbabilities(v, reference.fair) : v,
-    summary: { policyHash: SHRINKAGE_POLICY_HASH, version: SHRINKAGE_POLICY.version, weight: SHRINKAGE_POLICY.weight, reference },
+    apply: <T extends { win: number; push: number; loss: number }>(v: T) => reference ? shrinkProbabilities(v, reference.fair, weight) : v,
+    applyWith: <T extends { win: number; push: number; loss: number }>(v: T, w: number) => reference ? shrinkProbabilities(v, reference.fair, w) : v,
+    summary: { policyHash: SHRINKAGE_POLICY_HASH, version: SHRINKAGE_POLICY.version, weight, reference },
   };
 }
