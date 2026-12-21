@@ -12,7 +12,9 @@ import { localParts } from '../research/schedule';
 import { stakeVsFlat, stakeReviews, drawdowns, type StakedResult } from '../alternate-policy/stake-review';
 import { STAKE_POLICY } from '../alternate-policy/stake-policy';
 import { ShadowJournal } from '../shadow-models/journal';
-import { SHADOW_POLICY_V2_HASH, shadowPolicyFor, account, localDay, type Strategy } from '../shadow-models/ledger';
+import { CURRENT_SHADOW_POLICY_HASH, shadowPolicyFor, account, localDay, type Strategy } from '../shadow-models/ledger';
+import { VARIANT_POLICY, type VariantName } from '../alternate-policy/variants';
+import { sameQuoteData, variantReview, comparisonMetrics, outcomeReader, type ComparisonPick } from './same-quote';
 import { QUICK_E2_MODELS } from '../forecast-shadow/quick-e2';
 
 export const MODEL_STACK = 'Projection-first count model with frozen M1 minutes; each edge pulled 80% towards the bookmaker\'s margin-free price (w = 0.2); standard lines only';
@@ -70,8 +72,18 @@ export function liveData(q: LedgerQuery = {}, at = new Date().toISOString()) {
       modelStack: MODEL_STACK, stakePolicy: STAKE_POLICY, today, todaysPicks: current.filter(r => r.date === today).sort((a, b) => b.at.localeCompare(a.at)),
       ledger: filterLedger(live, q), versions: [...new Set(live.map(r => r.origin.strategy?.strategyVersion).filter(Boolean))].sort().reverse() as string[],
       performance: performanceBlock(current), rollback: rollbackStatus(current), accountingWarnings: perf.accountingWarnings.length,
+      sameQuote: sameQuoteData(at),
     };
   });
+}
+
+/** Live issued M2 picks of the active version as comparison picks (the comparator for the cohort reviews). */
+export function liveComparisonPicks(rows: readonly PerformanceRow[]): ComparisonPick[] {
+  return rows.map(r => ({ id: r.id, at: r.at, date: localDay(r.quote.event.startsAt), fixture: r.quote.event.id, odds: r.quote.decimalOdds, claimed: r.conditionalProbability ?? r.probability, result: (r.result as ComparisonPick['result']) ?? null, clv: r.closing?.priceCLV ?? null, stakeAUD: r.stakeAUD }));
+}
+/** One-line identity of a cohort's selection variant (policy 3), or null for earlier cohorts. */
+export function variantLabel(c: any) {
+  const name = c?.variant as VariantName | undefined; return name && VARIANT_POLICY.variants[name] ? { name, difference: VARIANT_POLICY.variants[name].difference } : null;
 }
 
 const units = (odds: number, result: string | undefined) => result === 'won' ? odds - 1 : result === 'lost' ? -1 : 0;
@@ -80,7 +92,7 @@ export function shadowCohortSummary(j: ShadowJournal, c: any) {
   const rows = positions.map(p => { const r = latest.get(p.id)?.result; return { ...p, result: r ?? null, flatUnits: r ? units(p.odds, r) : null, stakeAUD: p.stakeCents === null ? null : p.stakeCents / 100, stakeProfitAUD: r && p.stakeCents !== null ? Math.round(p.stakeCents * units(p.odds, r)) / 100 : null }; });
   const results: StakedResult[] = rows.map(r => ({ date: localDay(r.at), at: r.at, units: r.flatUnits ?? 0, stakeAUD: r.stakeAUD, decided: r.result === 'won' || r.result === 'lost' }));
   const closed = !!j.db.prepare("SELECT 1 FROM shadow_events WHERE cohort_id=? AND kind='COHORT_CLOSED' LIMIT 1").get(c.id);
-  return { cohortId: c.id, strategy: c.strategy as Strategy, policy: policy.version, coreStrategy: policy.coreStrategy, openedAt: c.at, closed, account: account(positions, revisions, policy), rows, results };
+  return { cohortId: c.id, strategy: c.strategy as Strategy, policy: policy.version, coreStrategy: policy.coreStrategy, variant: variantLabel(c), openedAt: c.at, closed, account: account(positions, revisions, policy), rows, results };
 }
 
 export function shadowData(strategy: Strategy, at = new Date().toISOString()) {
@@ -90,18 +102,28 @@ export function shadowData(strategy: Strategy, at = new Date().toISOString()) {
   try {
     if (!j.db.prepare("SELECT name FROM sqlite_schema WHERE name='shadow_cohorts'").get()) return { at, strategy, available: false as const };
     const cohorts = j.db.prepare('SELECT body FROM shadow_cohorts WHERE strategy=? ORDER BY at').all(strategy).map(r => JSON.parse(String(r.body)));
-    const open = cohorts.filter(c => c.policyHash === SHADOW_POLICY_V2_HASH).at(-1) ?? null, today = localDay(at);
+    const open = cohorts.filter(c => c.policyHash === CURRENT_SHADOW_POLICY_HASH).at(-1) ?? null, today = localDay(at);
     if (!open) return { at, strategy, available: true as const, open: null, previous: cohorts.map(c => compactCohort(shadowCohortSummary(j, c))) };
-    const x = shadowCohortSummary(j, open), policy = shadowPolicyFor(open.policyHash);
+    const x = shadowCohortSummary(j, open), policy = shadowPolicyFor(open.policyHash), review = cohortReview(x, at);
     return {
       at, strategy, available: true as const, schedule: strategy === 'A' ? 'Registers at the 9:00 and 10:00 Melbourne windows' : `Follows live M2 decisions, at most ${policy.dailyLimitB} per Melbourne day`,
-      open: { cohortId: x.cohortId, openedAt: x.openedAt, coreStrategy: x.coreStrategy, account: { ...x.account, equity: x.account.equity.slice(-500) }, today: x.rows.filter(r => localDay(r.at) === today), ledger: [...x.rows].reverse().slice(0, 500), stakeVsFlat: stakeVsFlat(x.results), drawdowns: drawdowns(x.results), reviews: stakeReviews(x.results) },
+      variant: x.variant, open: { cohortId: x.cohortId, openedAt: x.openedAt, coreStrategy: x.coreStrategy, variant: x.variant, review, account: { ...x.account, equity: x.account.equity.slice(-500) }, today: x.rows.filter(r => localDay(r.at) === today), ledger: [...x.rows].reverse().slice(0, 500), stakeVsFlat: stakeVsFlat(x.results), drawdowns: drawdowns(x.results), reviews: stakeReviews(x.results) },
       previous: cohorts.filter(c => c.id !== open.id).map(c => compactCohort(shadowCohortSummary(j, c))),
     };
   } finally { j.close(); }
 }
+/** The cohort's pre-registered variant review (50 and 100 decided picks) against live issued picks over the same period. */
+function cohortReview(x: ReturnType<typeof shadowCohortSummary>, at: string) {
+  if (!x.variant) return null;
+  const signals = process.env.EDGELAB_DB, reader = signals && existsSync(signals) ? outcomeReader(signals, at) : null;
+  try {
+    const picks: ComparisonPick[] = x.rows.map(p => ({ id: p.id, at: p.at, date: localDay(p.startsAt), fixture: p.fixture, odds: p.odds, claimed: p.probability, result: p.result, clv: reader?.clv(p.quote as any) ?? null, stakeAUD: p.stakeAUD }));
+    const live = withStore(s => liveComparisonPicks(readPerformance(s, at, 'research').rows.filter(r => r.origin.strategy?.strategyVersion === VARIANT_POLICY.baseStrategy && r.at >= x.openedAt)));
+    return { variant: x.variant.name, metrics: comparisonMetrics(picks), live: comparisonMetrics(live), checkpoints: variantReview('cohort', picks, live) };
+  } finally { reader?.close(); }
+}
 function compactCohort(x: ReturnType<typeof shadowCohortSummary>) {
-  const a = x.account; return { cohortId: x.cohortId, strategy: x.strategy, policy: x.policy, coreStrategy: x.coreStrategy, openedAt: x.openedAt, closed: x.closed, positions: a.total, won: a.won, lost: a.lost, pending: a.pending, paperBalanceAUD: a.balanceCents / 100, stakeROI: a.roi, flatUnits: a.flatUnits };
+  const a = x.account; return { cohortId: x.cohortId, strategy: x.strategy, policy: x.policy, coreStrategy: x.coreStrategy, variant: x.variant?.name ?? null, openedAt: x.openedAt, closed: x.closed, positions: a.total, won: a.won, lost: a.lost, pending: a.pending, paperBalanceAUD: a.balanceCents / 100, stakeROI: a.roi, flatUnits: a.flatUnits };
 }
 
 /** Forecast-shadow scoreboard: each model against M1 on identical graded targets, per prop. */
@@ -136,7 +158,7 @@ export function otherModelsData(at = new Date().toISOString()) {
     return { strategies, earlierModels: names.map(n => ({ model: n, ...groupResult(earlier.filter(r => modelName(r.origin.version) === n)) })) };
   });
   const path = shadowJournalPath(); let oldShadow: ReturnType<typeof compactCohort>[] = [];
-  if (path && existsSync(path)) { const j = new ShadowJournal(path, () => {}, true); try { if (j.db.prepare("SELECT name FROM sqlite_schema WHERE name='shadow_cohorts'").get()) oldShadow = j.db.prepare('SELECT body FROM shadow_cohorts WHERE json_extract(body,\'$.policyHash\')!=? ORDER BY strategy, at').all(SHADOW_POLICY_V2_HASH).map(r => compactCohort(shadowCohortSummary(j, JSON.parse(String(r.body))))); } finally { j.close(); } }
+  if (path && existsSync(path)) { const j = new ShadowJournal(path, () => {}, true); try { if (j.db.prepare("SELECT name FROM sqlite_schema WHERE name='shadow_cohorts'").get()) oldShadow = j.db.prepare('SELECT body FROM shadow_cohorts WHERE json_extract(body,\'$.policyHash\')!=? ORDER BY strategy, at').all(CURRENT_SHADOW_POLICY_HASH).map(r => compactCohort(shadowCohortSummary(j, JSON.parse(String(r.body))))); } finally { j.close(); } }
   return { at, forecastShadow: forecastScoreboard(), oldShadow, ...history };
 }
 

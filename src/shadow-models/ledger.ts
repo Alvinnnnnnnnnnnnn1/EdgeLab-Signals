@@ -1,3 +1,4 @@
+import{VARIANT_POLICY,VARIANT_POLICY_HASH,variantFor}from'../alternate-policy/variants';
 import {hash, ms} from '../core/domain';
 import {STAKE_POLICY, STAKE_POLICY_HASH} from '../alternate-policy/stake-policy';
 export type Strategy = 'A'|'B';
@@ -8,9 +9,16 @@ export const SHADOW_POLICY_HASH=hash(SHADOW_POLICY);
  * A null stake (fixture cap left less than $10) counts in flat results only. */
 export const SHADOW_POLICY_V2 = Object.freeze({version:'shadow-strategies/2',startingCents:500000,coreStrategy:'M2/2.2.2',stakePolicy:STAKE_POLICY.version,stakePolicyHash:STAKE_POLICY_HASH,minimumStakeCents:1000,maximumStakeCents:10000,fixtureCapCents:15000,flatUnitCents:500,dailyLimitB:10,timezone:'Australia/Melbourne',hoursA:[9,10],minimumOdds:1.75,reviews:[100,250],previousPolicyHash:SHADOW_POLICY_HASH,telegram:false,automaticPromotion:false});
 export const SHADOW_POLICY_V2_HASH=hash(SHADOW_POLICY_V2);
-export type ShadowPolicy=typeof SHADOW_POLICY|typeof SHADOW_POLICY_V2;
-export function shadowPolicyFor(policyHash:string):ShadowPolicy{if(policyHash===SHADOW_POLICY_HASH)return SHADOW_POLICY;if(policyHash===SHADOW_POLICY_V2_HASH)return SHADOW_POLICY_V2;throw Error('UNKNOWN_SHADOW_POLICY');}
-const v2=(policy:ShadowPolicy)=>policy.version==='shadow-strategies/2';
+/** Policy 3 (owner decision 21 Dec 2026): policy 2 with one loosened selection variant per cohort, tested in the
+ * Shadow cohorts only (src/alternate-policy/variants.ts). Live M2 v2.2.2 is unchanged. */
+export const SHADOW_POLICY_V3 = Object.freeze({...SHADOW_POLICY_V2,version:'shadow-strategies/3',variants:Object.freeze({A:variantFor('A'),B:variantFor('B')}),variantPolicyHash:VARIANT_POLICY_HASH,variantReviews:VARIANT_POLICY.review.checkpoints,previousPolicyHash:SHADOW_POLICY_V2_HASH});
+export const SHADOW_POLICY_V3_HASH=hash(SHADOW_POLICY_V3);
+/** The policy accepting new registrations. */
+export const CURRENT_SHADOW_POLICY=SHADOW_POLICY_V3,CURRENT_SHADOW_POLICY_HASH=SHADOW_POLICY_V3_HASH;
+export type ShadowPolicy=typeof SHADOW_POLICY|typeof SHADOW_POLICY_V2|typeof SHADOW_POLICY_V3;
+export function shadowPolicyFor(policyHash:string):ShadowPolicy{if(policyHash===SHADOW_POLICY_HASH)return SHADOW_POLICY;if(policyHash===SHADOW_POLICY_V2_HASH)return SHADOW_POLICY_V2;if(policyHash===SHADOW_POLICY_V3_HASH)return SHADOW_POLICY_V3;throw Error('UNKNOWN_SHADOW_POLICY');}
+/** Policies 2 and 3 use the suggested-stake rule (null stake = flat only). */
+const v2=(policy:ShadowPolicy)=>policy.version!=='shadow-strategies/1';
 const validStake=(policy:ShadowPolicy,stake:number|null)=>v2(policy)?stake===null||Number.isSafeInteger(stake)&&stake>=SHADOW_POLICY_V2.minimumStakeCents&&stake<=policy.maximumStakeCents:Number.isInteger(stake)&&stake!>0&&stake!<=policy.maximumStakeCents;
 export function localDay(at:string){return new Intl.DateTimeFormat('en-CA',{timeZone:SHADOW_POLICY.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms(at)));}
 export function nextWindow(at:string){const start=Math.floor(ms(at)/60000)*60000;for(let t=start;t<=start+72*3600000;t+=60000){if(t<=ms(at))continue;const p=Object.fromEntries(new Intl.DateTimeFormat('en-AU',{timeZone:SHADOW_POLICY.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));if(['09','10'].includes(p.hour)&&p.minute==='00')return new Date(t).toISOString();}throw Error('NO_LOCAL_WINDOW');}
