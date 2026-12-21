@@ -4,7 +4,8 @@
 import { existsSync } from 'node:fs';
 import { DatabaseSync as CompactReader } from '../storage/database.mjs';
 import { ms, type Quote } from '../core/domain';
-import { outcomeReader, assignStakes, type ComparisonPick, type Result } from '../dashboard/same-quote';
+import { labAssignStakes, LAB_STAKE_POLICY, LAB_STAKE_POLICY_HASH } from './stake';
+import { outcomeReader, type ComparisonPick, type Result } from '../dashboard/same-quote';
 import { paperAllocation } from '../shadow-models/allocation';
 import { stakeProfitAUD } from '../alternate-policy/stake-policy';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
@@ -111,7 +112,7 @@ const thin = <T,>(x: T[], n = 400) => x.length <= n ? x : x.filter((_, i) => i %
 /** Uncached computation of the whole lab. */
 export function computeLab(at = new Date().toISOString(), since = LAB_START) {
   const journal = process.env.EDGELAB_V16_JOURNAL, signals = process.env.EDGELAB_DB;
-  const base = { at, version: 'strategy-lab/1', policyHash: LAB_POLICY_HASH, since, paused: true as const };
+  const base = { at, version: 'strategy-lab/1', policyHash: LAB_POLICY_HASH, stakePolicy: LAB_STAKE_POLICY.version, stakePolicyHash: LAB_STAKE_POLICY_HASH, since, paused: true as const };
   if (!journal || !existsSync(journal)) return { ...base, available: false as const };
   const data = readJournal(journal, ms(since), ms(at) + 2 * 86400000);
   if (!data) return { ...base, available: false as const };
@@ -138,7 +139,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         const o = outcome(r, q), at = new Date(r.atMs).toISOString();
         list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop });
       }
-      const staked = assignStakes(list);
+      const staked = labAssignStakes(list);
       picks.set(s.id, staked.map(p => ({ ...p, stakeProfitAUD: stakeProfitAUD(p.stakeAUD, p.units) })));
     }
     // Holm family: each non-control strategy's CLV p-value over all its graded picks (at its 250 checkpoint once reached).
@@ -155,7 +156,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         picks: list.length, today: list.filter(p => p.slate === today).length, picksPerSlate: slates.length ? list.length / slates.length : null,
         record: { won: m.won, lost: m.lost, push: m.pushes, void: m.voids, pending: m.pending }, claimedPct: m.claimedPct, realisedPct: m.realisedPct, claimedMinusRealisedPts: m.claimedMinusRealisedPts,
         flatUnits: m.flatUnits, flatROI: m.flatROI, flatCI95: m.flatCI95, stakeProfitAUD: m.stakeProfitAUD, stakeROI: m.stakeROI,
-        paperBalanceAUD: legacy ? legacy.balanceAUD : eq.balanceAUD, paperBalanceBasis: legacy ? 'original bounded-paper-allocation/1 on its own balance' : 'A$5,000 plus suggested-stake P/L (fixed $2,000 notional, $150 fixture cap)',
+        paperBalanceAUD: legacy ? legacy.balanceAUD : eq.balanceAUD, paperBalanceBasis: legacy ? 'original bounded-paper-allocation/1 on its own balance' : 'A$5,000 plus suggested-stake P/L ($10–$150 per pick, no game or day limit)',
         suggestedStakeBalanceAUD: eq.balanceAUD, meanCLV: m.meanCLV, clvN: m.clvN, clvCI95: m.clvCI95, clvP: m.clvTest.p, holmAdjustedP: s.control ? null : adjusted[s.id] ?? null, maxDrawdown: m.maxDrawdown,
         status: s.control ? (cps.some(c => c.reached) ? `${Math.max(...cps.filter(c => c.reached).map(c => c.n))} reached` : 'collecting') : reviewStatus(cps, promotion),
         checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
