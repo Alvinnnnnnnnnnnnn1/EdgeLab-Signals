@@ -1,6 +1,7 @@
 // Read models for the five dashboard tabs (Live, Shadow A, Shadow B, Other models, Status) and the
 // read-only machine feed. Every handle is read-only; every query is bounded. Nothing here writes,
 // acquires, sends or changes a stored record.
+import { livePause } from '../strategy-lab/pause';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,7 +72,7 @@ export function liveData(q: LedgerQuery = {}, at = new Date().toISOString()) {
       at, live: active?.name === 'M2', strategy: active?.name ?? null, version, versionLabel: version ? modelName(version) : null, cohortId: active?.cohortId ?? null, activatedAt: active?.activatedAt ?? null,
       modelStack: MODEL_STACK, stakePolicy: STAKE_POLICY, today, todaysPicks: current.filter(r => r.date === today).sort((a, b) => b.at.localeCompare(a.at)),
       ledger: filterLedger(live, q), versions: [...new Set(live.map(r => r.origin.strategy?.strategyVersion).filter(Boolean))].sort().reverse() as string[],
-      performance: performanceBlock(current), rollback: rollbackStatus(current), accountingWarnings: perf.accountingWarnings.length,
+      performance: performanceBlock(current), rollback: livePause() ? { ...rollbackStatus(current), state: 'SUSPENDED_WHILE_PAUSED' as const } : rollbackStatus(current), accountingWarnings: perf.accountingWarnings.length,
       sameQuote: sameQuoteData(at),
     };
   });
@@ -153,12 +154,13 @@ export const RETIRED_VERSIONS = ['M2/2.2.1', 'M2/2.2.0', 'M2/2.1.0', 'M2/2.0.1',
 export function otherModelsData(at = new Date().toISOString()) {
   const history = withStore(s => {
     const rows = readPerformance(s, at, 'research').rows, active = s.get<any>('strategy:active')?.strategyVersion ?? null;
-    const strategies = RETIRED_VERSIONS.filter(v => v !== active).map(v => ({ version: v, label: modelName(v), ...groupResult(rows.filter(r => r.origin.strategy?.strategyVersion === v)) }));
+    // Live issuance is paused (owner decision 21 Dec 2026): the last live version is listed here with the retired ones, read-only.
+    const strategies = [...(active && !(RETIRED_VERSIONS as readonly string[]).includes(active) ? [active] : []), ...RETIRED_VERSIONS].map(v => ({ version: v, label: modelName(v) + (v === active ? ' (live, paused)' : ''), ...groupResult(rows.filter(r => r.origin.strategy?.strategyVersion === v)) }));
     const earlier = rows.filter(r => r.origin.strategy?.name !== 'M2'), names = [...new Set(earlier.map(r => modelName(r.origin.version)))].sort();
     return { strategies, earlierModels: names.map(n => ({ model: n, ...groupResult(earlier.filter(r => modelName(r.origin.version) === n)) })) };
   });
   const path = shadowJournalPath(); let oldShadow: ReturnType<typeof compactCohort>[] = [];
-  if (path && existsSync(path)) { const j = new ShadowJournal(path, () => {}, true); try { if (j.db.prepare("SELECT name FROM sqlite_schema WHERE name='shadow_cohorts'").get()) oldShadow = j.db.prepare('SELECT body FROM shadow_cohorts WHERE json_extract(body,\'$.policyHash\')!=? ORDER BY strategy, at').all(CURRENT_SHADOW_POLICY_HASH).map(r => compactCohort(shadowCohortSummary(j, JSON.parse(String(r.body))))); } finally { j.close(); } }
+  if (path && existsSync(path)) { const j = new ShadowJournal(path, () => {}, true); try { if (j.db.prepare("SELECT name FROM sqlite_schema WHERE name='shadow_cohorts'").get()) oldShadow = j.db.prepare('SELECT body FROM shadow_cohorts ORDER BY strategy, at').all().map(r => compactCohort(shadowCohortSummary(j, JSON.parse(String(r.body))))); } finally { j.close(); } }
   return { at, forecastShadow: forecastScoreboard(), oldShadow, ...history };
 }
 

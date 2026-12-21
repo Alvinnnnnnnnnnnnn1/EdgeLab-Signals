@@ -1,3 +1,4 @@
+import{livePause}from'../strategy-lab/pause';
 import { z } from 'zod';
 import type { Config } from './config';
 import { Store,type Signal } from './store';
@@ -56,7 +57,7 @@ export class Telegram implements NotificationTransport{
   }
   deliveryWindow(signal:Signal,at:string){const q=signal.decision.quote,w=notificationWindow(at,new Date(Math.min(ms(q.expiresAt),ms(q.event.startsAt)-120000,ms(q.quotedAt)+this.config.screen.maxQuoteAgeSeconds*1000)).toISOString());return{...w,state:w.quiet||notificationWindow(signal.issuedAt).quiet?'expired' as const:w.state,...(w.quiet||notificationWindow(signal.issuedAt).quiet?{reason:'MELBOURNE_QUIET_HOURS_SUPPRESSED'}:{})};}
   async status(){return{deliveredAt:null,failed:false};} // Bot API has no device delivery/read receipt.
-  async sendSuggestions(text:string){if(!this.config.liveSuggestionsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_suggestions_disabled',false);return this.submit(text,'core');}
+  async sendSuggestions(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.liveSuggestionsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_suggestions_disabled',false);return this.submit(text,'core');}
   async sendResearch(text:string,canary=false){if(!canary&&!this.config.telegram.statusEnabled)throw new TelegramFailure('research_status_delivery_disabled',false);return this.submit(text,canary?'system':'research');}
 }
 

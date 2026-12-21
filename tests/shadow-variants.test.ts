@@ -2,7 +2,7 @@
 // the same-quote record on live evaluations, policy-3 cohorts and the pre-registered review. Isolated test databases only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { hash, type Quote } from '../src/core/domain';
@@ -22,11 +22,16 @@ import { VARIANT_POLICY, VARIANT_POLICY_HASH, VARIANT_NAMES, SAME_QUOTE_COLUMNS,
 import { evaluateOpportunities } from '../src/opportunities/engine';
 import { recordPaperQuotes } from '../src/v16/paper-study';
 import { V16Journal } from '../src/v16/journal';
-import { ShadowJournal, COHORT_TRANSITION_REASON, VARIANT_TRANSITION_REASON } from '../src/shadow-models/journal';
+import { ShadowJournal, COHORT_TRANSITION_REASON, VARIANT_TRANSITION_REASON, SHADOW_REGISTRATIONS_CLOSED } from '../src/shadow-models/journal';
+import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_IDS, PER_EVALUATION_IDS } from '../src/strategy-lab/policy';
+import { computeLab } from '../src/strategy-lab/read';
+import { livePause, liveIssuancePaused, LIVE_PAUSE_DECISION } from '../src/strategy-lab/pause';
+import { issueQualifiedSuggestions, dispatchSuggestions } from '../src/suggestions/engine';
+import { Telegram } from '../src/core/telegram';
 import { SHADOW_POLICY_V2, SHADOW_POLICY_V2_HASH, SHADOW_POLICY_V3, SHADOW_POLICY_V3_HASH, CURRENT_SHADOW_POLICY_HASH, shadowPolicyFor, account } from '../src/shadow-models/ledger';
 import { SHADOW_ALLOCATION_V2, SHADOW_ALLOCATION_V2_HASH, paperAllocationV2 } from '../src/shadow-models/allocation';
 import { registerShadowDecision } from '../src/shadow-models/runtime';
-import { computeSameQuote, clusteredMean, pairedFlatDifference, comparisonMetrics, variantReview, assignStakes, type ComparisonPick } from '../src/dashboard/same-quote';
+import { clusteredMean, pairedFlatDifference, comparisonMetrics, variantReview, assignStakes, type ComparisonPick } from '../src/dashboard/same-quote';
 import { variantGateSummary, type QuoteSide } from '../src/dashboard/diagnostics';
 
 const at0 = '2026-12-21T05:00:00.000Z', authority = hash('TEST-ONLY authority');
@@ -115,38 +120,91 @@ test('variant numerics: noCons waives only the conservative gate; w0.3 re-shrink
   } finally { x.close(); }
 });
 
-test('same-quote record: one compact row per evaluation and column, by reference only, immutable and idempotent; journals unchanged', () => {
-  const x = v222(); mkdirSync('.local', { recursive: true }); const dir = mkdtempSync(resolve('.local/TEST-ONLY-same-quote-')), j = new V16Journal(dir + '/study.sqlite');
+test('Strategy Lab record: verdicts from the same evaluation, a pick row only on a pass (first per family), per-slate gate counts; immutable, idempotent, journals unchanged', () => {
+  const x = v222(); mkdirSync('.local', { recursive: true }); const dir = mkdtempSync(resolve('.local/TEST-ONLY-strategy-lab-')), j = new V16Journal(dir + '/study.sqlite');
   try {
     const token = x.d.store.acquire('experimental-cycle', x.at, 150)!, owner = { name: 'experimental-cycle', token };
-    const rows = evaluateOpportunities(x.d.store, x.d.config, x.normal.quotes.filter(q => !q.marketKey), x.terms, x.at, x.fs, true, true).rows;
-    assert.ok(rows.some(r => r.sameQuote)); for (const r of rows) assert.equal(JSON.stringify(r).includes('sameQuote'), false, 'not persisted with the evaluation row');
-    recordPaperQuotes(x.d.store, owner, x.at, rows, x.fs, [], x.d.config, j);
-    const evaluations = j.db.prepare('SELECT id, body FROM paper_quote_evaluations').all() as { id: string; body: string }[], variants = j.db.prepare('SELECT * FROM paper_variant_evaluations').all() as any[];
-    assert.ok(evaluations.length > 0); const withVerdict = new Set(variants.map(v => v.evaluation_id)); assert.equal(variants.length, withVerdict.size * 3);
-    for (const e of evaluations) assert.equal(e.body.includes('sameQuote'), false);
-    for (const v of variants) {
-      const e = JSON.parse(evaluations.find(e => e.id === v.evaluation_id)!.body); assert.equal(Object.keys(v).length, 9, 'compact columns only');
-      if (v.variant === 'live') assert.equal(v.pass === 1, e.qualified, 'live verdict equals the recorded decision');
-      assert.equal(v.pass === 1, v.first_failing_gate === null); assert.equal(v.starts_ms, Date.parse(e.event.startsAt)); assert.equal(v.at_ms, Date.parse(x.at));
-      if (v.pass === 1) assert.ok(Number.isFinite(v.conservative_ev) && Number.isFinite(v.claimed)); else assert.equal(v.claimed, null); if (!(v.shrunk_ev > 0)) assert.equal(v.conservative_ev, null, 'conservative EV kept only where shrunk central EV > 0');
-      if (v.variant === 'live' && Number.isFinite(e.estimatedEV)) assert.equal(v.shrunk_ev, e.estimatedEV);
+    const rows = evaluateOpportunities(x.d.store, x.d.config, x.normal.quotes, x.terms, x.at, x.fs, true, true).rows;
+    const labRows = rows.filter(r => r.lab); assert.ok(labRows.length > 0);
+    for (const r of rows) { const json = JSON.stringify(r); assert.equal(json.includes('"lab"') || json.includes('labHoldOnly'), false, 'not persisted with the evaluation row'); }
+    for (const r of labRows) {
+      const lab = r.lab!, sq = r.sameQuote;
+      assert.deepEqual(Object.keys(lab).sort(), PER_EVALUATION_IDS.slice().sort());
+      if (!r.quote.marketKey) {
+        assert.equal(lab.strict!.pass, r.alternateQualification!.pass, 'Strict equals the live decision on the same evaluation');
+        assert.equal(lab.strict!.shrunkEV, (r.metrics as any).estimatedEV);
+        if (sq) { assert.equal(lab['no-pessimistic']!.pass, sq['v2.2.2-noCons'].pass); assert.equal(lab['model-30']!.pass, sq['v2.2.2-w0.3'].pass); assert.ok(Math.abs(lab['model-30']!.shrunkEV - sq['v2.2.2-w0.3'].shrunkEV) < 1e-12); }
+      } else for (const id of PER_EVALUATION_IDS) if (id !== 'alt-lines') assert.equal(lab[id]!.pass, false, id + ' is standard-only');
     }
-    assert.equal(j.db.prepare('SELECT count(*) n FROM paper_variant_policies WHERE id=?').get(VARIANT_POLICY_HASH)!.n, 1);
-    recordPaperQuotes(x.d.store, owner, x.at, rows, x.fs, [], x.d.config, j); assert.equal(j.db.prepare('SELECT count(*) n FROM paper_variant_evaluations').get()!.n, variants.length, 'idempotent');
-    // Read model: would-qualify picks per column, first passing evaluation per family; ungraded before tip.
+    recordPaperQuotes(x.d.store, owner, x.at, rows, x.fs, [], x.d.config, j);
+    const evaluations = j.db.prepare('SELECT id, body FROM paper_quote_evaluations').all() as { id: string; body: string }[], picks = j.db.prepare('SELECT * FROM lab_picks').all() as any[];
+    assert.ok(evaluations.length > 0);
+    assert.equal(j.db.prepare('SELECT count(*) n FROM paper_variant_evaluations').get()!.n, 0, 'per-column same-quote rows are no longer written');
+    assert.equal(j.db.prepare('SELECT count(*) n FROM lab_policies').get()!.n, LAB_STRATEGIES.length);
+    const byId = new Map(evaluations.map(e => [e.id, JSON.parse(e.body)]));
+    assert.equal(new Set(picks.map(p => p.strategy + '|' + p.family_key)).size, picks.length, 'one pick per strategy and family');
+    for (const p of picks) {
+      const e = byId.get(p.evaluation_id); assert.ok(e, 'picks reference a recorded evaluation'); assert.equal(Object.keys(p).length, 13, 'compact columns only');
+      assert.equal(p.odds, e.quote.decimalOdds); assert.equal(p.side, e.quote.side); assert.equal(p.starts_ms, Date.parse(e.event.startsAt)); assert.equal(p.policy_hash, LAB_POLICY_HASHES[p.strategy as keyof typeof LAB_POLICY_HASHES]);
+      if (p.strategy === 'strict') assert.equal(e.qualified, true, 'a Strict pick is a live-qualifying evaluation');
+      if (p.strategy !== 'alt-lines') assert.equal(e.quote.marketKey ?? null, null);
+      assert.ok(e.sourceReady || p.strategy === 'no-injury-holds');
+    }
+    const counts = j.db.prepare('SELECT * FROM lab_gate_counts').all() as any[];
+    assert.deepEqual([...new Set(counts.map(c => c.strategy))].sort(), PER_EVALUATION_IDS.slice().sort(), 'one aggregate per strategy per slate');
+    const strictCounts = JSON.parse(counts.find(c => c.strategy === 'strict').body), standard = evaluations.filter(e => !JSON.parse(e.body).quote.marketKey).length;
+    assert.equal(strictCounts.evaluations, standard, 'every standard evaluation counted once'); assert.equal(strictCounts.passes + Object.values(strictCounts.gates as Record<string, number>).reduce((a, b) => a + b, 0), standard);
+    assert.equal(strictCounts.newPicks, picks.filter(p => p.strategy === 'strict').length);
+    const before = { picks: picks.length, counts: JSON.stringify(j.db.prepare('SELECT * FROM lab_gate_counts ORDER BY strategy').all()) };
+    recordPaperQuotes(x.d.store, owner, x.at, rows, x.fs, [], x.d.config, j);
+    assert.equal(j.db.prepare('SELECT count(*) n FROM lab_picks').get()!.n, before.picks, 'idempotent'); assert.equal(JSON.stringify(j.db.prepare('SELECT * FROM lab_gate_counts ORDER BY strategy').all()), before.counts, 'repeated evaluations are not recounted');
+    assert.throws(() => j.db.prepare('UPDATE lab_picks SET odds=odds+1').run()); assert.throws(() => j.db.prepare('DELETE FROM lab_picks').run()); assert.throws(() => j.db.prepare('DELETE FROM lab_gate_counts').run());
+    // Read model: every strategy present, pending before tip, stake and balance at the start.
     const env = { j: process.env.EDGELAB_V16_JOURNAL, db: process.env.EDGELAB_DB };
     try {
       process.env.EDGELAB_V16_JOURNAL = dir + '/study.sqlite'; delete process.env.EDGELAB_DB;
-      const view = computeSameQuote(x.at, '2000-01-01T00:00:00.000Z'); assert.equal(view.available, true); if (!view.available) throw Error('unavailable');
-      assert.deepEqual(view.table.map(r => r.column), [...SAME_QUOTE_COLUMNS]);
-      const families = (column: string) => new Set(variants.filter(v => v.variant === column && v.pass === 1).map(v => { const e = JSON.parse(evaluations.find(e => e.id === v.evaluation_id)!.body); return [e.event.id, e.playerId, e.prop].join('|'); })).size;
-      for (const r of view.table) { assert.equal(r.picks, families(r.column), r.column); assert.equal(r.decided, 0); assert.equal(r.pending, r.picks); }
-      assert.deepEqual(Object.keys(view.reviews), ['v2.2.2-noCons', 'v2.2.2-w0.3']);
+      const view = computeLab(x.at, '2000-01-01T00:00:00.000Z'); assert.equal(view.available, true); if (!view.available) throw Error('unavailable');
+      assert.deepEqual(view.strategies.map(s => s.id), [...LAB_IDS]);
+      for (const s of view.strategies) { assert.equal(s.record.pending, s.picks); assert.equal(s.paperBalanceAUD, 5000); assert.equal(s.status, 'collecting'); }
+      assert.equal(view.strategies.find(s => s.id === 'strict')!.picks, picks.filter(p => p.strategy === 'strict').length);
+      assert.ok(view.storage.latestBytes! > 0 && !view.storage.alert);
     } finally { for (const [k, v] of [['EDGELAB_V16_JOURNAL', env.j], ['EDGELAB_DB', env.db]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-    assert.throws(() => j.db.prepare('UPDATE paper_variant_evaluations SET pass=1-pass').run()); assert.throws(() => j.db.prepare('DELETE FROM paper_variant_evaluations').run());
     assert.equal(x.d.sends(), 0);
   } finally { j.close(); x.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('pause: with the decision file set nothing is issued, queued or sent, and evaluation still runs; unreadable file fails closed', async () => {
+  const x = v222(); mkdirSync('.local', { recursive: true }); const dir = mkdtempSync(resolve('.local/TEST-ONLY-pause-')), env = process.env.EDGELAB_LIVE_PAUSE;
+  try {
+    writeFileSync(dir + '/pause.json', JSON.stringify(LIVE_PAUSE_DECISION));
+    const count = (t: string) => Number(x.d.store.db.prepare(`SELECT count(*) n FROM ${t}`).get()!.n), before = { s: count('experimental_suggestions'), o: count('experimental_outbox') };
+    process.env.EDGELAB_LIVE_PAUSE = dir + '/pause.json';
+    const funnel = evaluateOpportunities(x.d.store, x.d.config, x.normal.quotes, x.terms, x.at, x.fs, true, true);
+    assert.ok(funnel.rows.some(r => r.lab), 'evaluation continues while paused');
+    const r = issueQualifiedSuggestions(x.d.store, x.d.config, funnel.eligible, x.at);
+    assert.equal(r.issued, 0); assert.equal((r as any).paused, true); assert.equal(count('experimental_suggestions'), before.s); assert.equal(count('experimental_outbox'), before.o);
+    assert.equal(x.d.store.get<any>('live:issuance-pause').ownerDecision, '2026-12-21');
+    assert.deepEqual(await dispatchSuggestions(x.d.store, x.d.config), { accepted: 0, state: 'paused' });
+    await assert.rejects(() => new Telegram(x.d.config, x.d.store).sendSuggestions('TEST-ONLY'), /live_issuance_paused/);
+    writeFileSync(dir + '/pause.json', 'not json'); assert.equal(livePause()!.source, 'decision-file-unreadable'); assert.equal(liveIssuancePaused(), true);
+    delete process.env.EDGELAB_LIVE_PAUSE; assert.equal(livePause(), null);
+    assert.equal(x.d.sends(), 0);
+  } finally { if (env === undefined) delete process.env.EDGELAB_LIVE_PAUSE; else process.env.EDGELAB_LIVE_PAUSE = env; x.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Shadow A and B close to new registrations without a successor; records kept; idempotent', () => {
+  const j = new ShadowJournal(':memory:');
+  try {
+    const a = j.cohort('A', at0, authority); assert.equal(j.openCohort('A')!.id, a.id);
+    assert.equal(j.closeRegistrations('A', at0, SHADOW_REGISTRATIONS_CLOSED.reason), a.id); assert.equal(j.closeRegistrations('A', at0, SHADOW_REGISTRATIONS_CLOSED.reason), null, 'idempotent');
+    assert.equal(j.openCohort('A'), null); assert.equal(j.db.prepare('SELECT count(*) n FROM shadow_cohorts').get()!.n, 1, 'no successor opened');
+    const closed = JSON.parse((j.db.prepare("SELECT body FROM shadow_events WHERE cohort_id=? AND kind='COHORT_CLOSED'").get(a.id) as { body: string }).body).body;
+    assert.deepEqual({ ...closed }, { reason: 'OWNER_DECISION_2026-12-21_STRATEGY_LAB', successorCohortId: null, closedAt: at0, positionsKept: true });
+    const allocation = paperAllocationV2(2, 0.02, 0), p = { id: hash('TEST-p2'), at: at0, fixture: 'TEST-G', playerId: 'TEST-P', player: 'TEST', market: 'points', side: 'over' as const, line: 10.5, odds: 2, probability: 0.52, stakeCents: allocation.stakeCents, allocation, decisionId: 'TEST-d', forecastId: 'TEST-f', receiptHash: 'TEST-r', startsAt: '2026-12-21T09:00:00.000Z', bookmaker: 'sportsbet', quote: {}, terms: {}, forecastInputHash: 'TEST-i', modelVersion: 'TEST', cohortId: a.id, comparisonProbability: null };
+    assert.throws(() => j.register(a.id, p, at0), /PROSPECTIVE_OPEN_SHADOW_COHORT_ONLY/);
+    assert.equal(j.closeRegistrations('B', at0, SHADOW_REGISTRATIONS_CLOSED.reason), null, 'nothing to close');
+    assert.equal(SHADOW_REGISTRATIONS_CLOSED.closed, true);
+  } finally { j.close(); }
 });
 
 test('Shadow B registers its own w0.3 decision; Shadow A and B assessments re-check under their own variant only', () => {

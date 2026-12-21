@@ -1,0 +1,77 @@
+# Pre-registration: Strategy Lab
+
+Owner decision: 21 December 2026. Frozen before the first Lab evaluation. Policy `strategy-lab/1`.
+
+Live issuance is paused. The markets service keeps acquiring prices on its existing schedule and allowance, and keeps evaluating every quote. Fourteen fixed paper strategies decide on those same evaluations. They are paper only: nothing is issued, delivered or executed. This document fixes the rules, the measures and the only route to a live proposal before any result is seen. Any change needs a dated amendment below, made before the next look.
+
+## 1. Population and grading
+
+- **Evaluations.** Every standard-line quote the markets service evaluates under M2. Alternates count only for strategy 13. Each strategy decides from the evaluation's own intermediates: the raw projection-first probability, the same-book fair price, the 64 rate-posterior scenario draws, the M1 probability, the holds, the odds and the side. No extra forecast or history work is done. Each evaluation is counted once.
+- **One pick per family.** A family is a game, player and prop. Each strategy takes at most one pick per family: the first qualifying evaluation before tip, unless its rule says otherwise.
+- **Slate.** The Melbourne date of the game start.
+- **Grading.** From the official final box score:
+  - flat units: won = odds − 1, lost = −1, push or void = 0;
+  - CLV = the pick's odds ÷ the same book's last pre-tip price for the same line − 1.
+  - "Decided" means won or lost.
+- **Balances.** Each strategy has an A$5,000 paper balance with an equity curve.
+  - Suggested stake: the `m2-suggested-stake/1` rule. That is ¼ Kelly on the strategy's own conservative EV, floored at 0, on a fixed $2,000 notional; rounded to $5; between $10 and $100; at most $150 per game per strategy. For the M2 v2.1.0 rules the conservative EV is unshrunk; for the coin flip it is the w = 0.2 value.
+  - Legacy A and B also keep their original `bounded-paper-allocation/1` sizing on their own balance, and that is their labelled paper balance.
+  - Flat units stay primary.
+
+## 2. Strategies
+
+Each strategy has one frozen policy hash. Shared definitions have hash `91ef32570a668e92a9e67c0d0d26af38debc25b236371446726be59be2e07a4b`; the whole policy has hash `4ec99d2cf789ebcbf53273140ac571b1f4904a56828bfbdb4e3c3a1ae9923268`. "Strict gates" means the live M2 v2.2.2 gates: minimum odds 1.75, current history, team continuity, a real price, median support, central EV > 0, conservative EV > 0, a same-book fair price, standard lines only, and injury and context holds.
+
+| # | Strategy | Rule | Policy hash |
+|---|---|---|---|
+| 1 | Legacy A | M2 v2.1.0 rules: no shrinkage and no fair-price gate. First qualifying evaluation in the 09:00–11:00 Melbourne window. Original allocation. | `bc28d23d68e2dd15acf0da775198b0ba874d09be1779382bdafbc7076dd50725` |
+| 2 | Legacy B | M2 v2.1.0 rules. Up to 10 picks per Melbourne day (of the evaluation), in time order. Original allocation. | `8bbd9fc1ee9a1adf2520fc2c5bc2c0f4e3a6f800335fd48c1c34451aeb4e22d6` |
+| 3 | Strict | M2 v2.2.2 exactly (w = 0.2, all gates). | `37ce2ad6a70dc7fced6a5de334f54a45a76bd8da37e8128a3e7fbac7c0e634e5` |
+| 4 | No pessimistic check | #3 without PROJECTION_CONSERVATIVE_EV. Shrunk central EV > 0 is still required. Continues Shadow A (v2.2.2-noCons). | `3618d8b12fa1c507e337a75b3e87fcfe983551c30b61ef87aa2bed6aa934d909` |
+| 5 | Model 30% | #3 with w = 0.3. Continues Shadow B (v2.2.2-w0.3). | `e0231a4e5c4bcc12fa444636a5f6df84e7cb180a6b3771895b51899b80806b66` |
+| 6 | Volume | w = 0.5, no conservative gate, other gates kept. | `1cf216fd27cd4618eebd0545964179b6000e2cfd825b28e0933c3d51b7be3eca` |
+| 7 | Best 3 | #6's picks. At the slate's cut-off (its earliest evaluated tip minus 15 minutes), keep the 3 with the largest shrunk EV whose first qualifying evaluation came at or before the cut-off. Each is taken at the odds of that first evaluation. | `05e161819d93ba29a723214597697af014a9f09050ab9d941d93bac9e9d2ed76` |
+| 8 | Big edge | w = 0.3, all gates, and shrunk EV ≥ 0.05. | `b41fa184f8a2a42f015add599e8c1949b6cebe5bc40948a6bcfce0dbd5bc652b` |
+| 9 | No injury holds | #4, with injury and context holds ignored. Every data-freshness and identity check is kept, as are context-change checks. | `c8d534b287049463febb2adc86bc8e593228194c76f5912d03163f389a912c28` |
+| 10 | Unders only | #4, under sides only. | `0e331842596ecff58788eb8c1c5a789878996baa5fe14c5442b06957b0601a58` |
+| 11 | Agreement | Both the projection-first probability and the M1 probability are above break-even (1/odds, given no push) on the same side. Their average, scenario by scenario, is the raw probability; w = 0.3; all gates. | `33777e41b08ece2eafb13934890993bfcfe341e5fe0b8e570a2b1281f2041c20` |
+| 12 | Late price | #4, counting only evaluations within 45 minutes before tip. | `65dbbbd7a1ffb3abc621406080c658244da28e985338b7a40324142389ce42f9` |
+| 13 | Alt lines | #5 with alternates allowed. An alternate needs a fair price from the same-book standard exponent or the 14-day median; otherwise it is ineligible. | `da188491ec21dd9c3c6a367acfcfe32a54e3ad1d7b5b297fc013022a58adcc89` |
+| 14 | Coin flip (control) | Context-ready standard quotes with a fair price and odds ≥ 1.75. The side is chosen by `hash(slate, family)`. Among a slate's eligible families, the 5 with the lowest hash rank are kept, each at its first eligible evaluation. Flat units. | `eccb0a9ad21030dacbc997a412db8066861fbd8db11386c3a873b8e6f38ef443` |
+
+The rules and review maths are pinned by content: `src/strategy-lab/verdicts.ts` and `src/strategy-lab/review.ts`, sha256 `eb4053cef88fc3eda4869bd7cd383bfa709161b97fd267b6395ee778d53ebc87`.
+
+## 3. Review
+
+Checkpoints are at 50, 100 and 250 decided picks per strategy: the first n decided picks in time order, and every pick taken up to the n-th. At each checkpoint the measures are:
+
+- picks per slate;
+- claimed vs realised hit rate, with their gap in points;
+- flat units per decided pick, with a date-clustered 95% bootstrap interval (2,000 draws; none below 5 dates);
+- mean CLV, with a date-clustered 95% interval;
+- stake ROI vs flat ROI;
+- maximum drawdown, flat and staked.
+
+Each strategy is reported against Strict and against the coin-flip control over the same period: the difference in flat units per pick and in mean CLV, with paired date-clustered intervals.
+
+- **Primary measure:** mean CLV.
+- **Test:** one-sided, mean CLV > 0. It uses a date-cluster-robust (CR1) standard error with G − 1 degrees of freedom; with fewer than 2 dates the p-value counts as 1.
+- **Multiple comparisons:** a Holm step-down correction across the 13 non-control strategies (1–13). Each strategy enters with its p-value at its 250 checkpoint once reached, otherwise over all its graded picks so far.
+
+## 4. The only route to live
+
+A strategy is **proposed** to the owner, and shown as "flagged", only if all three hold at 250 decided picks:
+
+1. its Holm-adjusted CLV p-value is below 0.05, with mean CLV above 0;
+2. |claimed − realised| ≤ 5 percentage points;
+3. its flat units per decided pick are above the coin-flip control's over the same period (point estimate; the paired interval is reported).
+
+The owner's approval is required in every case; nothing is promoted automatically. Otherwise the result is reported and live stays paused.
+
+## 5. Storage
+
+The Lab writes a pick row only when a strategy passes and has no pick yet for the family, plus one gate-count aggregate per strategy per slate. It never writes one row per strategy per evaluation. The measured bytes per day are reported after the first slate, and the dashboard alerts if a day exceeds 50 MB.
+
+## 6. Amendments
+
+None.
