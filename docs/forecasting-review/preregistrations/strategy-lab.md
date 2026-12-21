@@ -74,4 +74,9 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 
 ## 6. Amendments
 
-None.
+**Amendment 1 (22 December 2026, owner decision): suggested stake.** From the Lab's start, the suggested stake follows `lab-suggested-stake/2` (`src/strategy-lab/stake.ts`) instead of `m2-suggested-stake/1`. It uses the same ¼ Kelly formula on the strategy's own conservative EV at a fixed $2,000 notional, rounded to $5. Each pick is sized on its own between **$10 and $150**, with **no per-game or per-day limit**. The $150-per-game cap in §1 no longer applies. Strategies may take as many picks as their rules allow.
+
+- What this changes: suggested stakes, stake P/L, stake ROI and the A$5,000 paper balances of strategies 3–14. These are recomputed from the start, because stakes are derived when the record is read and are never stored.
+- What it does not change: the strategy rules and their policy hashes, the picks taken, flat units, CLV, the review checkpoints, the Holm family and the route to a live proposal. Flat units stay primary.
+- Legacy A and B keep their original `bounded-paper-allocation/1` balances.
+- Made after the first slate's picks were taken and before any of them were settled.
