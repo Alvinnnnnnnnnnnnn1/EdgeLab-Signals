@@ -32,9 +32,9 @@ export function LabTable({ rows, selected }: { rows: LabRowView[]; selected: str
   const header = (c: { key: Key; label: string }) => <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
     <button type="button" className="sort" onClick={() => setSort(s => ({ key: c.key, dir: s.key === c.key ? (s.dir === 1 ? -1 : 1) : (c.key === 'n' || c.key === 'name' ? 1 : -1) }))}>{c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>;
   return <div className="table-scroll"><table className="lab-table"><thead><tr>{columns.map(header)}<th>Record (W-L-P)</th></tr></thead><tbody>
-    {sorted.map(r => <tr key={r.id} className={selected === r.id ? 'selected' : ''}>
-      <td>{r.n}</td>
-      <td><a className="inline-link" href={`/?strategy=${r.id}#detail`}><strong>{r.name}</strong></a><small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
+    {sorted.map(r => <tr key={r.id} className={[selected === r.id ? 'selected' : '', r.control ? 'control' : ''].filter(Boolean).join(' ') || undefined}>
+      <td className="rank">{r.n}</td>
+      <td><a className="inline-link" href={`/?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
       <td>{r.picks}<small>{r.today} today</small></td>
       <td>{num(r.picksPerSlate, 1)}</td>
       <td>{pctPts(r.claimedPct)} vs {pctPts(r.realisedPct)}</td>
@@ -44,7 +44,7 @@ export function LabTable({ rows, selected }: { rows: LabRowView[]; selected: str
       <td className={tone(r.stakeROI)}>{signedPct(r.stakeROI)}</td>
       <td title={r.paperBalanceBasis}>{aud(r.paperBalanceAUD)}{r.paperBalanceBasis.startsWith('original') && <small>original allocation</small>}</td>
       <td className={tone(r.meanCLV)}>{signedPct(r.meanCLV)}<small>{r.clvN} with a close</small></td>
-      <td><span className={`badge ${r.status === 'flagged' ? 'good' : ''}`}>{r.status}</span></td>
+      <td><span className={`badge status-${r.status.replace(/[^a-z0-9]+/gi, '-').toLowerCase()} ${r.status === 'flagged' ? 'good' : ''}`}>{r.status}</span></td>
       <td>{r.record.won}-{r.record.lost}-{r.record.push}{r.record.void ? <small>{r.record.void} void</small> : null}{r.record.pending ? <small>{r.record.pending} pending</small> : null}</td>
     </tr>)}
   </tbody></table></div>;
