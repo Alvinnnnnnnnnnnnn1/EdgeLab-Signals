@@ -1,5 +1,5 @@
 import { labData, ledgerRow } from '../strategy-lab/read';
-import { LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_STRATEGIES, labStrategy } from '../strategy-lab/policy';
+import { LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_STRATEGIES, LAB_RETIRED, labStrategy } from '../strategy-lab/policy';
 import { livePause, LIVE_PAUSE_DECISION } from '../strategy-lab/pause';
 import { Heading, percent, time } from './ui';
 import { Tile, units, pct, aud, ci } from './tabs-view';
@@ -20,7 +20,7 @@ export default async function StrategyLab({ searchParams }: { searchParams: Prom
     <Heading eyebrow="STRATEGY LAB" title="Strategy Lab" description="Fourteen fixed paper strategies, judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed." tag="Paper" />
     {!d.available ? <section className="panel padded"><div className="section-title"><h2>The 14 strategies</h2><span>Waiting for the first slate</span></div>
       <p className="note muted">No picks yet. Results appear after the first market evaluation since deployment. Each strategy below decides on the same prices.</p>
-      <div className="strategy-grid">{LAB_STRATEGIES.map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
+      <div className="strategy-grid">{LAB_STRATEGIES.map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}{LAB_RETIRED[s.id] && <span className="tag">Retired</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
     </section> : <>
       <Summary d={d} />
       <section className="panel padded"><h2>Strategies</h2>
@@ -47,7 +47,7 @@ function Summary({ d }: { d: Extract<ReturnType<typeof labData>, { available: tr
 }
 
 function toView(s: any): LabRowView {
-  return { id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, control: s.control, policyHash: s.policyHash, picks: s.picks, today: s.today, picksPerSlate: s.picksPerSlate, record: s.record, claimedPct: s.claimedPct, realisedPct: s.realisedPct, flatUnits: s.flatUnits, flatROI: s.flatROI, stakeProfitAUD: s.stakeProfitAUD, stakeROI: s.stakeROI, paperBalanceAUD: s.paperBalanceAUD, paperBalanceBasis: s.paperBalanceBasis, meanCLV: s.meanCLV, clvN: s.clvN, status: s.status };
+  return { id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, control: s.control, retired: s.retired, policyHash: s.policyHash, picks: s.picks, today: s.today, picksPerSlate: s.picksPerSlate, record: s.record, claimedPct: s.claimedPct, realisedPct: s.realisedPct, flatUnits: s.flatUnits, flatROI: s.flatROI, stakeProfitAUD: s.stakeProfitAUD, stakeROI: s.stakeROI, paperBalanceAUD: s.paperBalanceAUD, paperBalanceBasis: s.paperBalanceBasis, meanCLV: s.meanCLV, clvN: s.clvN, status: s.status };
 }
 
 function Detail({ d, id }: { d: Extract<ReturnType<typeof labData>, { available: true }>; id: string }) {

@@ -8,7 +8,7 @@ import { labAssignStakes, LAB_STAKE_POLICY, LAB_STAKE_POLICY_HASH } from './stak
 import { outcomeReader, type ComparisonPick, type Result } from '../dashboard/same-quote';
 import { paperAllocation } from '../shadow-models/allocation';
 import { stakeProfitAUD } from '../alternate-policy/stake-policy';
-import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
+import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
 
@@ -149,10 +149,10 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
     const adjusted = holm(pValues);
     const strategies = LAB_STRATEGIES.map(s => {
       const list = picks.get(s.id) ?? [], m = labMetrics(list, slates.length), cps = reviews.get(s.id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT)!;
-      const promotion = s.control ? null : promotionTest(at250, adjusted[s.id] ?? null), legacy = s.sizing === 'bounded-paper-allocation/1' ? legacyAllocation(list) : null, eq = stakeEquity(list);
+      const promotion = s.control || LAB_RETIRED[s.id] ? null : promotionTest(at250, adjusted[s.id] ?? null), legacy = s.sizing === 'bounded-paper-allocation/1' ? legacyAllocation(list) : null, eq = stakeEquity(list);
       const gates = mergeAll([...(perStrategy.get(s.topNFrom ?? s.id)?.values() ?? [])]);
       return {
-        id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, formerly: s.formerly, control: s.control, policyHash: LAB_POLICY_HASHES[s.id], sizing: s.sizing,
+        id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, formerly: s.formerly, control: s.control, retired: LAB_RETIRED[s.id] ?? null, policyHash: LAB_POLICY_HASHES[s.id], sizing: s.sizing,
         picks: list.length, today: list.filter(p => p.slate === today).length, picksPerSlate: slates.length ? list.length / slates.length : null,
         record: { won: m.won, lost: m.lost, push: m.pushes, void: m.voids, pending: m.pending }, claimedPct: m.claimedPct, realisedPct: m.realisedPct, claimedMinusRealisedPts: m.claimedMinusRealisedPts,
         flatUnits: m.flatUnits, flatROI: m.flatROI, flatCI95: m.flatCI95, stakeProfitAUD: m.stakeProfitAUD, stakeROI: m.stakeROI,

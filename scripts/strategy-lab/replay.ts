@@ -33,7 +33,7 @@ const BATCH = 2500, MIN_ODDS = 1.75;
 
 interface Cand {
   id: string; atMs: number; startsMs: number; q: Quote; alt: boolean; ready: boolean; holdOnly: boolean; dataGate: string | null;
-  fixed: { code: string; pass: boolean }[]; raw: P; scen: Float32Array; legacyWin: number; fair: number | null; fairMethod: string | null;
+  fixed: { code: string; pass: boolean }[]; raw: P; scen: Float32Array; legacyWin: number; fair: number | null; fairMethod: string | null; consensus: number | null; consensusBooks: number;
 }
 const counts: Record<string, number> = {};
 const bump = (k: string, n = 1) => { counts[k] = (counts[k] ?? 0) + n; };
@@ -100,7 +100,7 @@ function readJournal(): Promise<Cand[]> {
           { code: 'CORE_MINIMUM_PRICE', pass: true }, { code: 'PROJECTION_CURRENT_HISTORY', pass: true }, { code: 'PROJECTION_TEAM_CONTINUITY', pass: true },
           { code: 'PROJECTION_ACTUAL_PRICE', pass: true }, { code: 'PROJECTION_ACHIEVABLE_THRESHOLD', pass: true },
         ];
-        out.push({ id: r.id, atMs, startsMs, q, alt, ready, holdOnly, dataGate: ready ? null : dataFails[0]?.code ?? null, fixed, raw, scen, legacyWin, fair: null, fairMethod: null });
+        out.push({ id: r.id, atMs, startsMs, q, alt, ready, holdOnly, dataGate: ready ? null : dataFails[0]?.code ?? null, fixed, raw, scen, legacyWin, fair: null, fairMethod: null, consensus: null, consensusBooks: 0 });
         s.candidates++; bump('candidates');
       }
       if (((lo - a) / BATCH) % 40 === 0) log('read', Math.min(lo + BATCH, b), 'of', b, 'candidates', out.length, 'rss', Math.round(process.memoryUsage().rss / 1e6) + 'MB');
@@ -125,10 +125,25 @@ function attachFair(cands: Cand[]) {
     }
   }
   for (const l of exps.values()) l.sort((a, b) => a.t - b.t);
+  // Consensus (Lab amendment 2): per line, each book's two-sided power de-vigged P(over) by time.
+  const byLine = new Map<string, Map<string, { t: number; fo: number }[]>>();
+  for (const [key, l] of prices) {
+    const [event, player, prop, book, line] = key.split('|'), lk = [event, player, prop, line].join('|');
+    for (const o of l) {
+      if (o.side !== 'over') continue;
+      const u = l.filter(x => x.side === 'under' && x.terms === o.terms && Math.abs(x.t - o.t) <= 30000).sort((a, b) => Math.abs(a.t - o.t) - Math.abs(b.t - o.t))[0];
+      if (!u) continue;
+      const m = byLine.get(lk) ?? (byLine.set(lk, new Map()), byLine.get(lk)!), arr = m.get(book) ?? (m.set(book, []), m.get(book)!);
+      arr.push({ t: Math.max(o.t, u.t), fo: powerFair(o.odds, powerExponent(o.odds, u.odds)) });
+    }
+  }
   const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2; };
   for (const c of cands) {
     const q = c.q, t = ms(q.quotedAt);
     if (!c.alt) {
+      const books = byLine.get([q.event.id, q.playerId, q.prop, q.line].join('|')), fos: number[] = [];
+      if (books) for (const [book, arr] of books) { if (book === q.bookmaker) continue; const e = arr.filter(x => x.t <= t && t - x.t <= 15 * 60000).sort((a, b) => a.t - b.t).at(-1); if (e) fos.push(e.fo); }
+      if (fos.length >= 2) { const over = median(fos); c.consensus = q.side === 'over' ? over : 1 - over; c.consensusBooks = fos.length; }
       const l = prices.get(priceKey(q)) ?? [], opp = l.filter(x => x.side !== q.side && x.terms === String(q.termsId) && Math.abs(x.t - t) <= 30000).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
       if (opp) { const over = q.side === 'over' ? q.decimalOdds : opp.odds, under = q.side === 'over' ? opp.odds : q.decimalOdds; c.fair = powerFair(q.decimalOdds, powerExponent(over, under)); c.fairMethod = 'STANDARD_TWO_SIDED_POWER'; }
       continue;
@@ -151,7 +166,7 @@ function decide(cands: Cand[]) {
     const scen: P[] = []; for (let i = 0; i < c.scen.length; i += 2) { const win = c.scen[i], push = c.scen[i + 1]; scen.push({ win, push, loss: Math.max(0, 1 - win - push) }); }
     const legacy: P = { win: c.legacyWin, push: c.raw.push, loss: Math.max(0, 1 - c.legacyWin - c.raw.push) };
     const gates = [...c.fixed, { code: 'ALT_MODEL_EV', pass: true }, { code: 'PROJECTION_CONSERVATIVE_EV', pass: true }, { code: 'MARKET_FAIR_REFERENCE', pass: fair !== null }, { code: 'ALT_LINES_SUSPENDED', pass: !c.alt }];
-    const v = labVerdicts({ odds: q.decimalOdds, side: q.side, alternate: c.alt, gates, raw: c.raw, rawScenarios: scen, legacy, applyWith: (x, w) => fair === null ? x : shrinkProbabilities(x, fair, w) });
+    const v = labVerdicts({ odds: q.decimalOdds, side: q.side, alternate: c.alt, gates, raw: c.raw, rawScenarios: scen, legacy, applyWith: (x, w) => fair === null ? x : shrinkProbabilities(x, fair, w), consensus: c.consensus });
     const slate = melbourneDay(c.startsMs), family = familyKey(q);
     for (const s of LAB_STRATEGIES) {
       const x = v[s.id]; if (!x || c.alt && !s.alternates) continue;
@@ -246,5 +261,6 @@ attachFair(cands); log('fair prices attached', cands.filter(c => c.fair !== null
 const { out: selected, gateCounts } = decide(cands); log('decided');
 const strategies = grade(selected); log('graded');
 const validation = validate(selected);
-const report = { at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), retrospectiveOnly: true, journal: JOURNAL, counts, byDay, fairCoverage: cands.filter(c => c.fair !== null).length, strategies, gateCounts, validation };
+const consensusCoverage = cands.filter(c => !c.alt && c.consensus !== null).length, standardCandidates = cands.filter(c => !c.alt).length;
+const report = { consensusCoverage, standardCandidates, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), retrospectiveOnly: true, journal: JOURNAL, counts, byDay, fairCoverage: cands.filter(c => c.fair !== null).length, strategies, gateCounts, validation };
 writeFileSync(OUT, JSON.stringify(report, null, 1)); log('wrote', OUT);

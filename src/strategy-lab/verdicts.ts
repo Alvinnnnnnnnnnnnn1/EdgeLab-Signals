@@ -1,5 +1,5 @@
 import { unitReturn } from '../alternate-policy/returns';
-import { LAB_STRATEGIES, type LabStrategyId } from './policy';
+import { LAB_STRATEGIES, LAB_RETIRED, type LabStrategyId } from './policy';
 
 /** Win/push/loss probabilities of one quote side. */
 export interface P { win: number; push: number; loss: number }
@@ -17,6 +17,8 @@ export interface LabInputs {
   legacy: P;
   /** Same-book fair-price shrinkage at weight w (identity when no fair price exists). */
   applyWith: (v: P, w: number) => P;
+  /** The other bookmakers' consensus P(win | no push) for this side (Lab amendment 2); null when fewer than two other books. */
+  consensus?: number | null;
 }
 /** One strategy's numeric decision on one evaluation. `single` names the gate when it is the only one failing. */
 export interface LabVerdict { pass: boolean; gate: string | null; single: string | null; shrunkEV: number; conservativeEV: number; claimed: number }
@@ -24,6 +26,9 @@ export type LabVerdicts = Partial<Record<LabStrategyId, LabVerdict>>;
 
 const conditional = (p: P) => p.push < 1 ? p.win / (1 - p.push) : 0;
 const average = (a: P, b: P): P => ({ win: (a.win + b.win) / 2, push: (a.push + b.push) / 2, loss: (a.loss + b.loss) / 2 });
+// Same logit shrinkage as src/alternate-policy/shrinkage.ts (kept local: importing it here would be circular).
+const logit = (p: number) => { const x = Math.min(1 - 1e-6, Math.max(1e-6, p)); return Math.log(x / (1 - x)); };
+const towards = (v: P, fair: number, w: number): P => { if (v.push >= 1) return v; const k = logit(fair), win = 1 / (1 + Math.exp(-(k + w * (logit(conditional(v)) - k)))) * (1 - v.push); return { win, push: v.push, loss: Math.max(0, 1 - v.push - win) }; };
 const quartile = (x: number[]) => { const y = x.slice().sort((a, b) => a - b); return y[Math.floor((y.length - 1) * .25)]; };
 
 /** Every per-evaluation strategy's verdict from one evaluation's intermediates. Best 3 is selected later from
@@ -42,7 +47,20 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
     return m;
   };
   for (const s of LAB_STRATEGIES) {
-    if (s.topNFrom) continue;
+    if (s.topNFrom || LAB_RETIRED[s.id]) continue;
+    if (s.probability === 'consensus' || s.probability === 'consensus-model') {
+      const c = x.consensus ?? null, checks: { code: string; pass: boolean }[] = [];
+      if (x.alternate) checks.push({ code: 'LAB_STANDARD_ONLY', pass: false });
+      for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE'].includes(g.code)) checks.push(g);
+      const edge = c === null ? NaN : c * x.odds - 1;
+      checks.push({ code: 'LAB_CONSENSUS_PRICE', pass: c !== null }, { code: 'LAB_CONSENSUS_EDGE', pass: c !== null && edge >= s.minConsensusEV! });
+      let ev = edge, claimed = c ?? NaN, cons = edge;
+      if (s.probability === 'consensus') checks.push({ code: 'LAB_MODEL_VETO', pass: c !== null && conditional(x.raw) >= c - s.modelVeto! });
+      else { const p = c === null ? x.raw : towards(x.raw, c, s.weight!); ev = unitReturn(x.odds, p).expected; claimed = conditional(p); cons = Math.min(edge, ev); checks.push({ code: 'ALT_MODEL_EV', pass: c !== null && ev > 0 }); }
+      const fails = checks.filter(k => !k.pass).map(k => k.code);
+      out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: ev, conservativeEV: cons, claimed };
+      continue;
+    }
     if (s.control) {
       const fails = x.gates.filter(g => ['CORE_MINIMUM_PRICE', 'PROJECTION_ACTUAL_PRICE', 'MARKET_FAIR_REFERENCE'].includes(g.code) && !g.pass).map(g => g.code);
       if (x.alternate) fails.unshift('LAB_STANDARD_ONLY');

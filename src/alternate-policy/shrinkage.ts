@@ -38,7 +38,8 @@ const day = (at: string) => new Date(ms(at)).toISOString().slice(0, 10);
 const eventKey = (eventId: string) => 'm2:std-exp:' + eventId;
 const dayKey = (d: string) => 'm2:std-exp-day:' + d;
 const round = (x: number) => Math.round(x * 1e5) / 1e5;
-interface EventEntry { quotedAt: string; line: number; k: number }
+/** `fo`: power de-vigged P(over) of the pair (added 22 Dec 2026 for the Lab's consensus price; absent on older entries). */
+interface EventEntry { quotedAt: string; line: number; k: number; fo?: number }
 type EventRecord = Record<string, EventEntry[]>;
 type DayRecord = Record<string, { ids: string[]; k: number[] }>;
 const PER_TARGET = 24, PER_DAY = 200;
@@ -63,11 +64,11 @@ export function recordStandardExponents(s: Store, quotes: readonly Quote[]) {
   for (const p of pairs) { (byEvent.get(p.over.event.id) ?? byEvent.set(p.over.event.id, []).get(p.over.event.id)!).push(p); const d = day(p.over.quotedAt); (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(p); }
   let added = 0;
   for (const [eventId, ps] of byEvent) {
-    const record = s.get<EventRecord>(eventKey(eventId)) ?? {}; let changed = false;
+    const record = s.get<EventRecord>(eventKey(eventId)) ?? {}; let changed = false; consensusMemo.delete(eventId);
     for (const p of ps) {
       const target = `${p.over.playerId}|${p.over.prop}|${p.over.bookmaker}`, list = record[target] ?? [], quotedAt = p.over.quotedAt;
       if (list.some(e => e.quotedAt === quotedAt && e.line === p.over.line)) continue;
-      list.push({ quotedAt, line: p.over.line, k: round(p.k) }); list.sort((a, b) => ms(a.quotedAt) - ms(b.quotedAt) || a.line - b.line);
+      list.push({ quotedAt, line: p.over.line, k: round(p.k), fo: round(powerFair(p.over.decimalOdds, p.k)) }); list.sort((a, b) => ms(a.quotedAt) - ms(b.quotedAt) || a.line - b.line);
       record[target] = list.slice(-PER_TARGET); changed = true; added++;
     }
     if (changed) s.set(eventKey(eventId), record);
@@ -82,6 +83,29 @@ export function recordStandardExponents(s: Store, quotes: readonly Quote[]) {
     if (changed) s.set(dayKey(d), record);
   }
   return added;
+}
+
+/** Strategy Lab consensus price (Lab amendment 2, 22 Dec 2026): the median over the OTHER bookmakers of each one's latest
+ * power de-vigged probability for the quote's side, at the same line, quoted at or up to 15 minutes before the quote.
+ * Needs at least two other books; null otherwise and for alternates. Reads the same additive records as the exponents. */
+export const CONSENSUS_POLICY = Object.freeze({ version: 'lab-consensus/1', windowMinutes: 15, minimumOtherBooks: 2, method: 'median of other books\' latest two-sided power de-vig at the same line' });
+const consensusMemo = new Map<string, EventRecord | null>();
+export function consensusFair(s: Store, q: Quote): { fair: number; books: number } | null {
+  if (!isStandard(q)) return null;
+  let record = consensusMemo.get(q.event.id);
+  if (record === undefined) { record = s.get<EventRecord>(eventKey(q.event.id)) ?? null; if (consensusMemo.size >= 64) consensusMemo.delete(consensusMemo.keys().next().value!); consensusMemo.set(q.event.id, record); }
+  return consensusFromRecord(record, q);
+}
+export function consensusFromRecord(record: EventRecord | null, q: Quote) {
+  if (!record) return null;
+  const t = ms(q.quotedAt), window = CONSENSUS_POLICY.windowMinutes * 60000, prefix = `${q.playerId}|${q.prop}|`, fairs: number[] = [];
+  for (const [target, list] of Object.entries(record)) {
+    if (!target.startsWith(prefix) || target === prefix + q.bookmaker) continue;
+    const eligible = list.filter(e => e.line === q.line && typeof e.fo === 'number' && ms(e.quotedAt) <= t && t - ms(e.quotedAt) <= window);
+    if (eligible.length) fairs.push(eligible.at(-1)!.fo!);
+  }
+  if (fairs.length < CONSENSUS_POLICY.minimumOtherBooks) return null;
+  const over = median(fairs); return { fair: q.side === 'over' ? over : 1 - over, books: fairs.length };
 }
 
 /** Read-only seed of standard-line exponents for days before the release, from stored quotes. */
