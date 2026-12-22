@@ -68,3 +68,24 @@ test('finals job wakes at the earliest due game, not at the highest-priority one
     assert.equal((s.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get() as { next_at: string }).next_at, '2026-12-22T01:45:00.000Z');
   } finally { s.close(); }
 });
+
+test('finals/2: a saved statistics batch resumes when more games are due than one batch holds', async () => {
+  const previous = process.env.BALLDONTLIE_API_KEY; process.env.BALLDONTLIE_API_KEY = 'TEST-ONLY';
+  const s = new Store(':memory:');
+  try {
+    const ids = Array.from({ length: 12 }, (_, i) => 401 + i);
+    for (const id of ids) { const e = bdlEvent(game(id, 'Scheduled')); s.db.prepare('INSERT INTO experimental_forecasts VALUES (?,?,?,?,?,?)').run('f' + id, '2026-12-21', e.id, 'p', 'points', JSON.stringify({ event: e })); }
+    let at = '2026-12-22T02:00:00.000Z'; const calls: URL[] = [];
+    const http = new JsonHTTP(s, configSchema.parse({ networkEnabled: true, providers: { balldontlie: { enabled: true, tier: 'all-star', dailyLimit: 100, minIntervalSeconds: 1 } } }), async input => {
+      const u = new URL(input); calls.push(u);
+      if (u.pathname.endsWith('/games')) return Response.json({ data: ids.map(id => game(id, 'Final')), meta: {} });
+      const wanted = u.searchParams.getAll('game_ids[]').map(Number); assert.ok(wanted.length <= FINAL_BATCH.maxStatsGames);
+      const rows = wanted.flatMap(id => [row(game(id, 'Final'), 1), row(game(id, 'Final'), 2)]), half = rows.length / 2;
+      return Response.json({ data: u.searchParams.has('cursor') ? rows.slice(half) : rows.slice(0, half), meta: { next_cursor: u.searchParams.has('cursor') ? null : 700 } });
+    }, () => at);
+    for (let i = 0; i < 12 && ids.some(id => !s.get<{ lastCompleteAt?: string }>(`reliable:final:bdl:nba:game:${id}`)?.lastCompleteAt); i++) { await finalStep(s, http, at); at = new Date(Date.parse(at) + 2000).toISOString(); }
+    for (const id of ids) assert.ok(s.get<{ lastCompleteAt: string }>(`reliable:final:bdl:nba:game:${id}`)?.lastCompleteAt, 'game ' + id + ' completed');
+    assert.equal(calls.length, 5, 'one fixture request, then two pages for each of the two batches: no restart at page 1');
+    assert.equal(s.logs().length, 24);
+  } finally { s.close(); if (previous === undefined) delete process.env.BALLDONTLIE_API_KEY; else process.env.BALLDONTLIE_API_KEY = previous; }
+});

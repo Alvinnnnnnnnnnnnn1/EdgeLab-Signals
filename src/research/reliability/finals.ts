@@ -64,7 +64,7 @@ type Target=ReturnType<typeof finalSchedule>[number];
 const nativeId=(t:Target)=>{const n=t.event.id.split(':').at(-1)!;if(!/^[1-9]\d*$/.test(n))throw new Error('EXACT_FINAL_FIXTURE_ID_REQUIRED');return n;};
 function batchTargets(all:Target[],at:string):{kind:'stats'|'fixtures'|'single';targets:Target[]}{
  const due=all.filter(t=>ms(t.nextAt)<=ms(at)),stats=due.filter(t=>t.progress?.phase==='stats'),fresh=stats.filter(t=>!t.progress?.cursor);
- if(stats.length>=2&&fresh.length>=2)return{kind:'stats',targets:fresh.slice(0,FINAL_BATCH.maxStatsGames)};
+ if(stats.length>=2&&fresh.length>=2)return{kind:'stats',targets:fresh};
  if(stats.length)return{kind:'single',targets:[]};
  const fixtures=due.filter(t=>(t.progress?.phase??'fixture')==='fixture');return fixtures.length>=2?{kind:'fixtures',targets:fixtures.slice(0,FINAL_BATCH.maxFixtures)}:{kind:'single',targets:[]};
 }
@@ -86,7 +86,8 @@ async function batchFixtureStep(store:Store,http:JsonHTTP,at:string,targets:Targ
 }
 async function batchStatsStep(store:Store,http:JsonHTTP,at:string,eligible:Target[]){
  const saved=store.get<{ids:string[];cursor?:number;seen:number[]}>(FINAL_BATCH.key),byId=new Map(eligible.map(t=>[t.event.id,t]));
- const resume=saved&&saved.ids.length&&saved.ids.every(id=>byId.has(id))?saved:null,targets=resume?resume.ids.map(id=>byId.get(id)!):eligible,batch=resume??{ids:targets.map(t=>t.event.id),cursor:undefined,seen:[]as number[]};
+ // A saved batch resumes while every game in it is still due in the statistics phase, judged against all such games (not a slice).
+ const resume=saved&&saved.ids.length&&saved.ids.length<=FINAL_BATCH.maxStatsGames&&saved.ids.every(id=>byId.has(id))?saved:null,targets=resume?resume.ids.map(id=>byId.get(id)!):eligible.slice(0,FINAL_BATCH.maxStatsGames),batch=resume??{ids:targets.map(t=>t.event.id),cursor:undefined,seen:[]as number[]};
  for(const t of targets){const p=t.progress!;if(!p.fixture||!p.source||!store.hasReceipt(p.source))throw new Error('FINAL_FIXTURE_SOURCE_MISSING');}
  const natives=targets.map(nativeId),allowed=new Set(natives.map(Number));
  const page=await http.get('balldontlie','/nba/v1/stats',{'game_ids[]':natives,per_page:String(FINAL_BATCH.statsPerPage),...(batch.cursor?{cursor:String(batch.cursor)}:{})},FINAL_POLLING.statsTtlSeconds,0),parsed=z.object({data:z.array(z.object({game:z.object({id:z.number().int()})}).passthrough()),meta:z.object({next_cursor:z.number().int().positive().nullable().optional()})}).parse(page.body);
@@ -95,7 +96,7 @@ async function batchStatsStep(store:Store,http:JsonHTTP,at:string,eligible:Targe
  if(cursor&&(cursor===batch.cursor||batch.seen.includes(cursor)))throw new Error('FINAL_STATS_CURSOR_CYCLE');
  // Immutable inserts precede cursor movement, as on the per-game path.
  const observedAt=[at,page.receipt.retrievedAt].sort().at(-1)!;const inserted=store.ingest(normalized.logs,observedAt);try{settleAvailableShadows(store,at);}catch(e){store.set('shadow:settlement-hold',{at,reason:(e as Error).message});}
- if(cursor){store.set(FINAL_BATCH.key,{ids:batch.ids,cursor,seen:[...batch.seen,cursor]});for(const t of targets)store.set(t.key,{...t.progress!,nextAt:at,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});}
+ if(cursor){store.set(FINAL_BATCH.key,{ids:batch.ids,cursor,seen:[...batch.seen,cursor]});for(const t of targets)store.set(t.key,{...t.progress!,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});}/* due time held while the batch is in progress */
  else{store.set(FINAL_BATCH.key,null);for(const t of targets){const p=t.progress!;store.set(t.key,{phase:'fixture',finalStatusObservedAt:p.finalStatusObservedAt??p.source!.retrievedAt,finalEvidenceObservedAt:page.receipt.retrievedAt,nextAt:new Date(ms(at)+(normalized.exclusions.length?6:24)*3600000).toISOString(),lastCompleteAt:at,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});}}
  store.set('reliable:last-final-collection',{at,batch:batch.ids,inserted,exclusions:normalized.exclusions.length,complete:!cursor,sourceHash:page.receipt.hash});
  return nextOf(store,at);
