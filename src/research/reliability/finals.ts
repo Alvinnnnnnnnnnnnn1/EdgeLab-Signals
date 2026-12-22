@@ -24,9 +24,13 @@ export function registeredEvents(store:Store,at=new Date().toISOString()){
 export function finalSchedule(store:Store,at:string){const pending=new Set((store.db.prepare('SELECT json_extract(body,\'$.quote.event.id\') AS event FROM experimental_suggestions WHERE id NOT IN (SELECT signal_id FROM experimental_grades)').all()as{event:string}[]).map(r=>r.event));for(const event of pendingShadowEvents())pending.add(event.id);return registeredEvents(store,at).filter(e=>e.league==='NBA').map(event=>{
  const key=`reliable:final:${event.id}`,saved=store.get<Progress>(key),nextAt=saved?.nextAt??new Date(ms(event.startsAt)+FINAL_POLLING.firstAfterMinutes*60000).toISOString();return{event,key,progress:saved,nextAt};
 }).filter(t=>ms(at)-ms(t.event.startsAt)<=4*86400000||!t.progress?.lastCompleteAt||t.progress.phase==='stats'||pending.has(t.event.id)).sort((a,b)=>Number(pending.has(b.event.id))-Number(pending.has(a.event.id))||Number(b.progress?.phase==='stats')-Number(a.progress?.phase==='stats')||ms(a.nextAt)-ms(b.nextAt)||a.event.id.localeCompare(b.event.id));}
-export function ensureFinalJob(store:Store,at:string){const next=finalSchedule(store,at)[0];if(!next)return;const existing=store.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get()as{next_at:string}|undefined;if(!existing)store.db.prepare("INSERT INTO research_jobs(id,kind,next_at,state,body) VALUES ('finals','finals',?,'queued','{}')").run(next.nextAt);else if(ms(existing.next_at)>ms(next.nextAt))store.db.prepare("UPDATE research_jobs SET next_at=?,state='queued',error='REGISTERED_RESULTS_REQUIRE_RECONCILIATION' WHERE id='finals'").run(next.nextAt);}
+/** When the finals job must next wake: the EARLIEST time any registered game is due. The schedule's first entry is the
+ * highest-priority game, not the soonest; waking on it let one ungraded pick re-checked once a day hold back every other
+ * game (22 Dec 2026: ten Strategy Lab games waited behind a pick due at 12:53Z). */
+export const earliestFinalAt=(schedule:{nextAt:string}[])=>schedule.length?schedule.reduce((a,t)=>ms(t.nextAt)<ms(a)?t.nextAt:a,schedule[0].nextAt):null;
+export function ensureFinalJob(store:Store,at:string){const schedule=finalSchedule(store,at),soonest=earliestFinalAt(schedule);if(soonest===null)return;const next={nextAt:soonest};const existing=store.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get()as{next_at:string}|undefined;if(!existing)store.db.prepare("INSERT INTO research_jobs(id,kind,next_at,state,body) VALUES ('finals','finals',?,'queued','{}')").run(next.nextAt);else if(ms(existing.next_at)>ms(next.nextAt))store.db.prepare("UPDATE research_jobs SET next_at=?,state='queued',error='REGISTERED_RESULTS_REQUIRE_RECONCILIATION' WHERE id='finals'").run(next.nextAt);}
 export async function finalStep(store:Store,http:JsonHTTP,at:string){
- const all=finalSchedule(store,at),target=all.find(t=>ms(t.nextAt)<=ms(at));if(!target)return{nextAt:all[0]?.nextAt??new Date(ms(at)+6*3600000).toISOString(),reason:'NO_REGISTERED_FINAL_DUE'};
+ const all=finalSchedule(store,at),target=all.find(t=>ms(t.nextAt)<=ms(at));if(!target)return{nextAt:earliestFinalAt(all)??new Date(ms(at)+6*3600000).toISOString(),reason:'NO_REGISTERED_FINAL_DUE'};
  // Several games due at once: one request checks every fixture, or fetches statistics for several games. One request per step either way.
  const batch=batchTargets(all,at);if(batch.kind==='stats')return batchStatsStep(store,http,at,batch.targets);if(batch.kind==='fixtures')return batchFixtureStep(store,http,at,batch.targets);
  const{event,key}=target,native=event.id.split(':').at(-1)!;if(!/^[1-9]\d*$/.test(native))throw new Error('EXACT_FINAL_FIXTURE_ID_REQUIRED');
@@ -49,7 +53,7 @@ export async function finalStep(store:Store,http:JsonHTTP,at:string){
   else store.set(key,{phase:'fixture',finalStatusObservedAt:p.finalStatusObservedAt??p.source.retrievedAt,finalEvidenceObservedAt:page.receipt.retrievedAt,nextAt:new Date(ms(at)+(normalized.exclusions.length?6:24)*3600000).toISOString(),lastCompleteAt:at,reason:normalized.exclusions.length?'SOURCE_ROWS_EXCLUDED':null});
   store.set('reliable:last-final-collection',{at,finalStatusObservedAt:p.finalStatusObservedAt??p.source.retrievedAt,providerCompletedAt:null,finalEvidenceObservedAt:page.receipt.retrievedAt,eventId:event.id,inserted,exclusions:normalized.exclusions.length,complete:!cursor,sourceHash:page.receipt.hash});
  }
- const next=finalSchedule(store,at)[0]?.nextAt??new Date(ms(at)+6*3600000).toISOString();return{nextAt:next,reason:null};
+ const next=earliestFinalAt(finalSchedule(store,at))??new Date(ms(at)+6*3600000).toISOString();return{nextAt:next,reason:null};
 }
 export function gradingVersion(store:Store){return hash(['hypothetical-grading/1.4.8.1',...['logs','experimental_suggestions','source_receipts','receipts'].map(t=>store.db.prepare(`SELECT count(*) AS n,max(rowid) AS last FROM ${t}`).get())]);}
 
@@ -64,7 +68,7 @@ function batchTargets(all:Target[],at:string):{kind:'stats'|'fixtures'|'single';
  if(stats.length)return{kind:'single',targets:[]};
  const fixtures=due.filter(t=>(t.progress?.phase??'fixture')==='fixture');return fixtures.length>=2?{kind:'fixtures',targets:fixtures.slice(0,FINAL_BATCH.maxFixtures)}:{kind:'single',targets:[]};
 }
-const nextOf=(store:Store,at:string)=>({nextAt:finalSchedule(store,at)[0]?.nextAt??new Date(ms(at)+6*3600000).toISOString(),reason:null});
+const nextOf=(store:Store,at:string)=>({nextAt:earliestFinalAt(finalSchedule(store,at))??new Date(ms(at)+6*3600000).toISOString(),reason:null});
 async function batchFixtureStep(store:Store,http:JsonHTTP,at:string,targets:Target[]){
  for(const t of targets)nativeId(t);
  const day=(x:number)=>new Date(x).toISOString().slice(0,10),starts=targets.map(t=>ms(t.event.startsAt));
