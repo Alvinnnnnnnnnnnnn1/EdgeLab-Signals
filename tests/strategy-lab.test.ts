@@ -172,7 +172,7 @@ test('reader: /api/reader/lab validates the strategy and range, GET only, and th
   assert.throws(() => readerLab(new URLSearchParams('strategy=strict&from=2026-01-01&to=2026-12-31')), /RANGE_OVER_62_DAYS/);
   const env = process.env.EDGELAB_V16_JOURNAL; delete process.env.EDGELAB_V16_JOURNAL;
   try {
-    const all = readerLab(new URLSearchParams()) as any; assert.equal(all.available, false); assert.equal(all.paused.ownerDecision, '2026-12-21');
+    const all = readerLab(new URLSearchParams()) as any; assert.equal(all.available, false); assert.equal(all.paused.ownerDecision, '2026-12-21'); assert.equal(all.stakePolicy, 'lab-suggested-stake/2'); assert.match(all.stakePolicyHash, /^[a-f0-9]{64}$/);
     assert.deepEqual(readerLab(new URLSearchParams('strategy=strict&from=2026-12-21&to=2026-12-22')), { strategy: 'strict', available: false });
   } finally { if (env !== undefined) process.env.EDGELAB_V16_JOURNAL = env; }
   assert.equal(readerJSON(new Request('http://x/api/reader/lab?strategy=nope'), p => readerLab(p)).status, 400);

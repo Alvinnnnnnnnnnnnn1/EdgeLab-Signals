@@ -74,9 +74,10 @@ export function readerLab(params: URLSearchParams) {
     const { from, to } = readerRange(params); return labLedger(id, from, to);
   }
   const d = labData(), paused = { ...LIVE_PAUSE_DECISION, active: livePause() !== null };
-  if (!d.available) return { paused, available: false, since: d.since, policyHash: d.policyHash };
+  const stake = { stakePolicy: d.stakePolicy, stakePolicyHash: d.stakePolicyHash };
+  if (!d.available) return { paused, available: false, since: d.since, policyHash: d.policyHash, ...stake };
   return {
-    paused, available: true, since: d.since, policyHash: d.policyHash, slatesObserved: d.slatesObserved, storage: d.storage,
+    paused, available: true, since: d.since, policyHash: d.policyHash, ...stake, slatesObserved: d.slatesObserved, storage: d.storage,
     strategies: d.strategies.map(({ equity, gateCounts, ...s }) => ({ ...s, equity: equity.slice(-100), gateCounts: { evaluations: gateCounts.evaluations, passes: gateCounts.passes, newPicks: gateCounts.newPicks } })),
   };
 }
