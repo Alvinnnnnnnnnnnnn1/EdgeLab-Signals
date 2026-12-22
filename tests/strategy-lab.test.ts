@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { unitReturn } from '../src/alternate-policy/returns';
 import { shrinkProbabilities } from '../src/alternate-policy/shrinkage';
 import { ALTERNATE_POLICY } from '../src/alternate-policy/policy';
-import { LAB_STRATEGIES, LAB_IDS, LAB_POLICY_HASHES, LAB_COMMON, HOLM_FAMILY, PER_EVALUATION_IDS, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_PREREGISTRATION_PATH, LAB_PREREGISTRATION_HASH, LAB_ANALYSIS_CODE, LAB_ANALYSIS_CODE_HASH, LAB_POLICY_HASH } from '../src/strategy-lab/policy';
+import { LAB_STRATEGIES, LAB_IDS, LAB_POLICY_HASHES, LAB_COMMON, HOLM_FAMILY, PER_EVALUATION_IDS, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_RETIRED, LAB_PREREGISTRATION_PATH, LAB_PREREGISTRATION_HASH, LAB_ANALYSIS_CODE, LAB_ANALYSIS_CODE_HASH, LAB_POLICY_HASH } from '../src/strategy-lab/policy';
 import { labVerdicts, type LabInputs, type P } from '../src/strategy-lab/verdicts';
 import { labWriter, coinDraw, melbourneDay, inMorningWindow, familyKey, type LabRecord } from '../src/strategy-lab/writer';
 import { selectPicks, legacyAllocation, type LabPick } from '../src/strategy-lab/read';
@@ -28,15 +28,19 @@ function inputs(x: Partial<LabInputs> = {}): LabInputs {
 const ev = (v: P) => unitReturn(ODDS, v).expected;
 const consAt = (s: P[], f: (v: P) => P) => { const e = s.map(v => ev(f(v))).sort((a, b) => a - b); return e[Math.floor((e.length - 1) * .25)]; };
 
-test('policy: fourteen fixed strategies, one frozen hash each, never fitted, thirteen in the Holm family', () => {
-  assert.equal(LAB_STRATEGIES.length, 14); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 14 }, (_, i) => i + 1));
-  assert.equal(new Set(LAB_IDS).size, 14); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 14);
+test('policy: sixteen fixed strategies (two retired), one frozen hash each, never fitted, thirteen in the Holm family', () => {
+  assert.equal(LAB_STRATEGIES.length, 16); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 16 }, (_, i) => i + 1));
+  assert.equal(new Set(LAB_IDS).size, 16); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 16);
+  assert.deepEqual(Object.keys(LAB_RETIRED).sort(), ['best-3', 'volume']);
+  // Amendment 2 left the original fourteen hashes unchanged.
+  assert.equal(LAB_POLICY_HASHES.volume, '1cf216fd27cd4618eebd0545964179b6000e2cfd825b28e093' + LAB_POLICY_HASHES.volume.slice(50));
+  assert.ok(readFileSync(LAB_PREREGISTRATION_PATH, 'utf8').split('## 3. Review')[0].includes(LAB_POLICY_HASHES.strict), 'original table hash still current');
   for (const h of Object.values(LAB_POLICY_HASHES)) assert.match(h, /^[a-f0-9]{64}$/);
   assert.equal(LAB_COMMON.alternatePolicy, ALTERNATE_POLICY.version, 'bound alternate policy version'); assert.equal(LAB_COMMON.fittedToOutcomes, false); assert.equal(LAB_COMMON.automaticPromotion, false);
-  assert.deepEqual(HOLM_FAMILY, LAB_IDS.filter(id => id !== 'coin-flip')); assert.equal(HOLM_FAMILY.length, 13);
+  assert.deepEqual(HOLM_FAMILY, LAB_IDS.filter(id => !['coin-flip', 'volume', 'best-3'].includes(id))); assert.equal(HOLM_FAMILY.length, 13);
   const spec = Object.fromEntries(LAB_STRATEGIES.map(s => [s.id, [s.weight, s.conservativeGate]]));
-  assert.deepEqual(spec, { 'legacy-a': [null, true], 'legacy-b': [null, true], strict: [0.2, true], 'no-pessimistic': [0.2, false], 'model-30': [0.3, true], volume: [0.5, false], 'best-3': [0.5, false], 'big-edge': [0.3, true], 'no-injury-holds': [0.2, false], 'unders-only': [0.2, false], agreement: [0.3, true], 'late-price': [0.2, false], 'alt-lines': [0.3, true], 'coin-flip': [null, false] });
-  assert.deepEqual(PER_EVALUATION_IDS, LAB_IDS.filter(id => id !== 'best-3'));
+  assert.deepEqual(spec, { 'legacy-a': [null, true], 'legacy-b': [null, true], strict: [0.2, true], 'no-pessimistic': [0.2, false], 'model-30': [0.3, true], volume: [0.5, false], 'best-3': [0.5, false], 'big-edge': [0.3, true], 'no-injury-holds': [0.2, false], 'unders-only': [0.2, false], agreement: [0.3, true], 'late-price': [0.2, false], 'alt-lines': [0.3, true], 'coin-flip': [null, false], 'price-edge': [null, false], 'price-model': [0.2, false] });
+  assert.deepEqual(PER_EVALUATION_IDS, LAB_IDS.filter(id => !['best-3', 'volume'].includes(id)));
 });
 
 test('pre-registration and review code are pinned by content', () => {
@@ -48,13 +52,12 @@ test('pre-registration and review code are pinned by content', () => {
 test('strategy rules: shrinkage weights, conservative gate, legacy without shrinkage, big edge, side and agreement', () => {
   const x = inputs(), v = labVerdicts(x), at = (w: number) => (u: P) => shrinkProbabilities(u, FAIR, w);
   // Central EVs at each weight from the same raw probability.
-  assert.ok(Math.abs(v.strict!.shrunkEV - ev(at(0.2)(x.raw))) < 1e-12); assert.ok(Math.abs(v['model-30']!.shrunkEV - ev(at(0.3)(x.raw))) < 1e-12); assert.ok(Math.abs(v.volume!.shrunkEV - ev(at(0.5)(x.raw))) < 1e-12);
+  assert.ok(Math.abs(v.strict!.shrunkEV - ev(at(0.2)(x.raw))) < 1e-12); assert.ok(Math.abs(v['model-30']!.shrunkEV - ev(at(0.3)(x.raw))) < 1e-12); assert.equal(v.volume, undefined, 'retired: no verdict');
   assert.ok(Math.abs(v['legacy-a']!.shrunkEV - ev(x.raw)) < 1e-12, 'M2 v2.1.0: no shrinkage');
   assert.ok(Math.abs(v['model-30']!.conservativeEV - consAt(x.rawScenarios as P[], at(0.3))) < 1e-12);
   // raw 0.60 at 1.90 against a 0.50 fair price: w 0.2 central EV < 0, w 0.3 and 0.5 > 0.
-  assert.ok(v.strict!.shrunkEV < 0 && v['model-30']!.shrunkEV > 0 && v.volume!.shrunkEV > 0);
+  assert.ok(v.strict!.shrunkEV < 0 && v['model-30']!.shrunkEV > 0);
   assert.equal(v.strict!.pass, false); assert.equal(v.strict!.gate, 'ALT_MODEL_EV'); assert.equal(v['no-pessimistic']!.gate, 'ALT_MODEL_EV', 'central EV > 0 still required');
-  assert.equal(v.volume!.pass, true, 'w 0.5 without the conservative gate');
   assert.equal(v['model-30']!.pass, v['model-30']!.conservativeEV > 0);
   assert.equal(v['big-edge']!.pass, false); assert.ok(['LAB_MIN_SHRUNK_EV', 'PROJECTION_CONSERVATIVE_EV'].includes(v['big-edge']!.gate!));
   assert.equal(v['legacy-a']!.pass, true); assert.equal(v['legacy-b']!.pass, true);
@@ -66,7 +69,7 @@ test('strategy rules: shrinkage weights, conservative gate, legacy without shrin
   assert.ok(Math.abs(agree.shrunkEV - ev(at(0.3)(p(0.70)))) < 1e-12, 'average of 0.75 and 0.65, shrunk with w 0.3'); assert.equal(agree.pass, agree.conservativeEV > 0);
   // Without a fair price: shrunk strategies fail MARKET_FAIR_REFERENCE; v2.1.0 rules do not use one.
   const nofair = labVerdicts(inputs({ gates: gates({ MARKET_FAIR_REFERENCE: false }), applyWith: u => u }));
-  assert.equal(nofair.strict!.pass, false); assert.equal(nofair.volume!.gate, 'MARKET_FAIR_REFERENCE'); assert.equal(nofair['legacy-a']!.pass, true); assert.equal(nofair['coin-flip']!.gate, 'MARKET_FAIR_REFERENCE');
+  assert.equal(nofair.strict!.pass, false); assert.equal(nofair['no-pessimistic']!.gate, 'MARKET_FAIR_REFERENCE'); assert.equal(nofair['legacy-a']!.pass, true); assert.equal(nofair['coin-flip']!.gate, 'MARKET_FAIR_REFERENCE');
   // Near misses name the only failing gate.
   assert.equal(v.strict!.single, v.strict!.conservativeEV > 0 ? 'ALT_MODEL_EV' : null);
 });

@@ -16,7 +16,8 @@ export const MORNING_WINDOW = Object.freeze({ timezone: 'Australia/Melbourne', f
 
 export type LabStrategyId =
   | 'legacy-a' | 'legacy-b' | 'strict' | 'no-pessimistic' | 'model-30' | 'volume' | 'best-3'
-  | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip';
+  | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
+  | 'price-edge' | 'price-model';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -27,7 +28,8 @@ export interface LabStrategy {
   /** Shrinkage weight on the model; null = no market shrinkage (M2 v2.1.0). */
   readonly weight: number | null;
   readonly conservativeGate: boolean;
-  readonly probability: 'projection' | 'agreement';
+  /** 'consensus': the other bookmakers' median fair price decides (Lab amendment 2); 'consensus-model': the model shrunk towards it. */
+  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model';
   readonly minShrunkEV: number | null;
   readonly side: 'under' | null;
   readonly ignoreInjuryHolds: boolean;
@@ -41,6 +43,9 @@ export interface LabStrategy {
   readonly perSlate: number | null;
   readonly sizing: 'suggested-stake' | 'bounded-paper-allocation/1';
   readonly formerly: string | null;
+  /** Amendment 2 strategies only (absent on the original fourteen, so their frozen hashes are unchanged). */
+  readonly minConsensusEV?: number;
+  readonly modelVeto?: number;
 }
 
 const base = {
@@ -92,14 +97,27 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'coin-flip', n: 14, name: 'Coin flip (control)', weight: null, conservativeGate: false, control: true, perSlate: 5,
     rule: 'Control: up to 5 context-ready quotes per slate with a fair price and odds of at least 1.75, chosen and sided by a fixed hash of the slate and the game, player and prop. Flat units.',
     tests: 'What no skill looks like, for comparison.' },
+  { ...base, id: 'price-edge', n: 15, name: 'Price edge', weight: null, conservativeGate: false, probability: 'consensus', minConsensusEV: 0.03, modelVeto: 0.05,
+    rule: 'Bet when one bookmaker’s price beats the consensus of the other bookmakers: the median of their de-vigged two-sided prices at the same line (at least two other books, quoted within 15 minutes) gives an EV of at least 3% at this price. The model only vetoes: its median must be on the bet’s side and its probability no more than 5 points below the consensus. Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
+    tests: 'Whether out-of-line prices at one bookmaker are profitable without relying on the model’s own forecast.' },
+  { ...base, id: 'price-model', n: 16, name: 'Price + model', weight: 0.2, conservativeGate: false, probability: 'consensus-model', minConsensusEV: 0.01,
+    rule: 'Replaces Volume. The model pulled 80% towards the other bookmakers’ consensus (w = 0.2) must still show EV above 0, and the price must beat that consensus by at least 1%. Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
+    tests: 'Whether a price edge the model agrees with does better than either alone.' },
 ] satisfies LabStrategy[]);
+
+/** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
+export const LAB_RETIRED: Readonly<Partial<Record<LabStrategyId, { at: string; reason: string }>>> = Object.freeze({
+  volume: { at: '2026-12-22', reason: 'Replaced by Price + model: −20.3 units over 111 graded picks in the retrospective replay, the only strategy whose whole interval was below zero.' },
+  'best-3': { at: '2026-12-22', reason: 'Selected from Volume’s candidates, which are no longer produced.' },
+});
+export const labRetired = (id: LabStrategyId) => LAB_RETIRED[id] ?? null;
 
 export const LAB_IDS = LAB_STRATEGIES.map(s => s.id);
 export const labStrategy = (id: string) => LAB_STRATEGIES.find(s => s.id === id) ?? null;
 /** Strategies whose qualification is decided per evaluation (Best 3 is selected from Volume's picks at read time). */
-export const PER_EVALUATION_IDS = LAB_STRATEGIES.filter(s => !s.topNFrom).map(s => s.id);
+export const PER_EVALUATION_IDS = LAB_STRATEGIES.filter(s => !s.topNFrom && !LAB_RETIRED[s.id]).map(s => s.id);
 /** The thirteen non-control strategies of the Holm family. */
-export const HOLM_FAMILY = LAB_STRATEGIES.filter(s => !s.control).map(s => s.id);
+export const HOLM_FAMILY = LAB_STRATEGIES.filter(s => !s.control && !LAB_RETIRED[s.id]).map(s => s.id);
 
 export const LAB_COMMON = Object.freeze({
   version: LAB_VERSION,
@@ -131,6 +149,6 @@ export const LAB_POLICY_HASH = hash(LAB_POLICY);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '2521778e08fee1db2bf2dfcd2ffb0827c02550480745a1e03bcf7ab5b8b61cf1';
+export const LAB_PREREGISTRATION_HASH = '4cc11bc3b8566cca5c2c4846939fa467d34774ea206c97aad579915bf574eed6';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = 'eb4053cef88fc3eda4869bd7cd383bfa709161b97fd267b6395ee778d53ebc87';
+export const LAB_ANALYSIS_CODE_HASH = '9b8aed6229a372e2e4723ffaac59f443951d4b5da576ce54beb2b71a7b2c17ab';

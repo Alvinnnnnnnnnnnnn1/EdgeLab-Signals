@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 
 export interface LabRowView {
-  id: string; n: number; name: string; rule: string; tests: string; control: boolean; policyHash: string;
+  id: string; n: number; name: string; rule: string; tests: string; control: boolean; retired: { at: string; reason: string } | null; policyHash: string;
   picks: number; today: number; picksPerSlate: number | null; record: { won: number; lost: number; push: number; void: number; pending: number };
   claimedPct: number | null; realisedPct: number | null; flatUnits: number; flatROI: number | null; stakeProfitAUD: number; stakeROI: number | null;
   paperBalanceAUD: number; paperBalanceBasis: string; meanCLV: number | null; clvN: number; status: string;
@@ -34,7 +34,7 @@ export function LabTable({ rows, selected }: { rows: LabRowView[]; selected: str
   return <div className="table-scroll"><table className="lab-table"><thead><tr>{columns.map(header)}<th>Record (W-L-P)</th></tr></thead><tbody>
     {sorted.map(r => <tr key={r.id} className={[selected === r.id ? 'selected' : '', r.control ? 'control' : ''].filter(Boolean).join(' ') || undefined}>
       <td className="rank">{r.n}</td>
-      <td><a className="inline-link" href={`/?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
+      <td><a className="inline-link" href={`/?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}{r.retired && <span className="tag" title={r.retired.reason}>Retired {r.retired.at}</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
       <td>{r.picks}<small>{r.today} today</small></td>
       <td>{num(r.picksPerSlate, 1)}</td>
       <td>{pctPts(r.claimedPct)} vs {pctPts(r.realisedPct)}</td>
