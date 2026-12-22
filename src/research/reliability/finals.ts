@@ -4,10 +4,11 @@ import {Store} from '../../core/store';
 import {ms,hash,type Event,type Receipt} from '../../core/domain';
 import {JsonHTTP} from '../../providers/http';
 import {bdlEvent,normalizeBDLStats} from '../../providers/balldontlie';
+import {labFinalEvents} from './lab-events';
 
 export const FINAL_POLLING={firstAfterMinutes:105,fixtureTtlSeconds:60,statsTtlSeconds:30,activeRetrySeconds:90,longGameRetrySeconds:300}as const;
 interface Progress {finalStatusObservedAt?:string;finalEvidenceObservedAt?:string;phase:'fixture'|'stats';nextAt:string;cursor?:number;seen?:number[];fixture?:unknown;source?:Receipt;lastCompleteAt?:string;reason?:string;}
-export function registeredEvents(store:Store){
+export function registeredEvents(store:Store,at=new Date().toISOString()){
  // GROUP BY must sort identities, never multi-megabyte forecast bodies. Read
  // one canonical registration per event by rowid after the bounded grouping.
  const result=new Map<string,Event>();for(const t of ['shadow_forecasts','prospective_forecasts','experimental_forecasts']){
@@ -16,9 +17,11 @@ export function registeredEvents(store:Store){
    const record=body.get(r.first_row!)as{event:string}|undefined;if(record?.event)result.set(String(r.event_id),JSON.parse(record.event));
   }
  }
- for(const r of store.db.prepare("SELECT json_extract(body,'$.quote.event') AS event FROM experimental_suggestions").all()as{event:string}[])if(r.event){const e=JSON.parse(r.event)as Event;result.set(e.id,e);}for(const event of pendingShadowEvents())result.set(event.id,event);return[...result.values()];
+ for(const r of store.db.prepare("SELECT json_extract(body,'$.quote.event') AS event FROM experimental_suggestions").all()as{event:string}[])if(r.event){const e=JSON.parse(r.event)as Event;result.set(e.id,e);}for(const event of pendingShadowEvents())result.set(event.id,event);
+ // Strategy Lab games (paper only): registered so their finals are collected while live issuance is paused.
+ for(const event of labFinalEvents(at))if(!result.has(event.id))result.set(event.id,event);return[...result.values()];
 }
-export function finalSchedule(store:Store,at:string){const pending=new Set((store.db.prepare('SELECT json_extract(body,\'$.quote.event.id\') AS event FROM experimental_suggestions WHERE id NOT IN (SELECT signal_id FROM experimental_grades)').all()as{event:string}[]).map(r=>r.event));for(const event of pendingShadowEvents())pending.add(event.id);return registeredEvents(store).filter(e=>e.league==='NBA').map(event=>{
+export function finalSchedule(store:Store,at:string){const pending=new Set((store.db.prepare('SELECT json_extract(body,\'$.quote.event.id\') AS event FROM experimental_suggestions WHERE id NOT IN (SELECT signal_id FROM experimental_grades)').all()as{event:string}[]).map(r=>r.event));for(const event of pendingShadowEvents())pending.add(event.id);return registeredEvents(store,at).filter(e=>e.league==='NBA').map(event=>{
  const key=`reliable:final:${event.id}`,saved=store.get<Progress>(key),nextAt=saved?.nextAt??new Date(ms(event.startsAt)+FINAL_POLLING.firstAfterMinutes*60000).toISOString();return{event,key,progress:saved,nextAt};
 }).filter(t=>ms(at)-ms(t.event.startsAt)<=4*86400000||!t.progress?.lastCompleteAt||t.progress.phase==='stats'||pending.has(t.event.id)).sort((a,b)=>Number(pending.has(b.event.id))-Number(pending.has(a.event.id))||Number(b.progress?.phase==='stats')-Number(a.progress?.phase==='stats')||ms(a.nextAt)-ms(b.nextAt)||a.event.id.localeCompare(b.event.id));}
 export function ensureFinalJob(store:Store,at:string){const next=finalSchedule(store,at)[0];if(!next)return;const existing=store.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get()as{next_at:string}|undefined;if(!existing)store.db.prepare("INSERT INTO research_jobs(id,kind,next_at,state,body) VALUES ('finals','finals',?,'queued','{}')").run(next.nextAt);else if(ms(existing.next_at)>ms(next.nextAt))store.db.prepare("UPDATE research_jobs SET next_at=?,state='queued',error='REGISTERED_RESULTS_REQUIRE_RECONCILIATION' WHERE id='finals'").run(next.nextAt);}
