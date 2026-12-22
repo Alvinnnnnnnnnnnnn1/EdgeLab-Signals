@@ -49,3 +49,22 @@ test('finals/2: statistics outside the batch fail before anything is stored', as
     await assert.rejects(finalStep(s, http, at), /OUTSIDE_EXACT_FIXTURE/); assert.equal(s.logs().length, 0);
   } finally { s.close(); if (previous === undefined) delete process.env.BALLDONTLIE_API_KEY; else process.env.BALLDONTLIE_API_KEY = previous; }
 });
+
+test('finals job wakes at the earliest due game, not at the highest-priority one', async () => {
+  const { ensureFinalJob, earliestFinalAt } = await import('../src/research/reliability/finals');
+  const s = new Store(':memory:');
+  try {
+    const pendingEvent = bdlEvent(game(301, 'Scheduled')), labEvent = bdlEvent(game(302, 'Scheduled'));
+    // An ungraded issued pick (scheduled first by priority) whose re-check is far away...
+    s.db.prepare('INSERT INTO experimental_suggestions VALUES (?,?,?,?)').run('TEST-ONLY-s', START, 'TEST-ONLY', JSON.stringify({ quote: { event: pendingEvent } }));
+    s.set(`reliable:final:${pendingEvent.id}`, { phase: 'fixture', nextAt: '2026-12-22T12:53:41.754Z', lastCompleteAt: '2026-12-21T12:53:41.754Z' });
+    // ...and another registered game that has been due since tip + 105 minutes.
+    s.db.prepare('INSERT INTO experimental_forecasts VALUES (?,?,?,?,?,?)').run('f302', '2026-12-21', labEvent.id, 'p', 'points', JSON.stringify({ event: labEvent }));
+    s.db.prepare("INSERT INTO research_jobs(id,kind,next_at,state,body) VALUES ('finals','finals','2026-12-22T12:53:41.754Z','queued','{}')").run();
+    const at = '2026-12-22T05:35:00.000Z', schedule = finalSchedule(s, at);
+    assert.equal(schedule[0].event.id, pendingEvent.id, 'the pending pick keeps its priority');
+    assert.equal(earliestFinalAt(schedule), '2026-12-22T01:45:00.000Z');
+    ensureFinalJob(s, at);
+    assert.equal((s.db.prepare("SELECT next_at FROM research_jobs WHERE id='finals'").get() as { next_at: string }).next_at, '2026-12-22T01:45:00.000Z');
+  } finally { s.close(); }
+});
