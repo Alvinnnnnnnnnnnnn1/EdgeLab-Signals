@@ -96,12 +96,11 @@ function readJournal(): Promise<Cand[]> {
           const pm = scenarioPMFs(p); scen = new Float32Array(pm.length * 2);
           pm.forEach((d, i) => { const x = probs(d, q.line, q.side); scen[2 * i] = x.win; scen[2 * i + 1] = x.push; });
         } catch { bump('skip:model-error'); continue; }
-        const { mappingProof, source, ...lean } = q as any;
         const fixed = [
           { code: 'CORE_MINIMUM_PRICE', pass: true }, { code: 'PROJECTION_CURRENT_HISTORY', pass: true }, { code: 'PROJECTION_TEAM_CONTINUITY', pass: true },
           { code: 'PROJECTION_ACTUAL_PRICE', pass: true }, { code: 'PROJECTION_ACHIEVABLE_THRESHOLD', pass: true },
         ];
-        out.push({ id: r.id, atMs, startsMs, q: lean, alt, ready, holdOnly, dataGate: ready ? null : dataFails[0]?.code ?? null, fixed, raw, scen, legacyWin, fair: null, fairMethod: null });
+        out.push({ id: r.id, atMs, startsMs, q, alt, ready, holdOnly, dataGate: ready ? null : dataFails[0]?.code ?? null, fixed, raw, scen, legacyWin, fair: null, fairMethod: null });
         s.candidates++; bump('candidates');
       }
       if (((lo - a) / BATCH) % 40 === 0) log('read', Math.min(lo + BATCH, b), 'of', b, 'candidates', out.length, 'rss', Math.round(process.memoryUsage().rss / 1e6) + 'MB');
@@ -228,15 +227,16 @@ function validate(selected: Map<LabStrategyId, Pick[]>) {
   try {
     if (!db.prepare("SELECT name FROM sqlite_schema WHERE name='lab_picks'").get()) return null;
     const rows = db.prepare('SELECT strategy,family_key family,slate FROM lab_picks').all() as { strategy: string; family: string; slate: string }[];
-    const slates = [...new Set(rows.map(r => r.slate))].sort(), full = slates.slice(1); // the first slate began mid-day
+    // Families the replay picked from evaluations at or after the Lab's first pick, on the slates the Lab covers.
+    const start = Number((db.prepare('SELECT min(at_ms) t FROM lab_picks').get() as { t: number }).t), full = [...new Set(rows.map(r => r.slate))].sort();
     const out: Record<string, { live: number; replay: number; both: number }> = {};
     for (const s of LAB_STRATEGIES) {
       if (s.topNFrom || s.perSlate !== null || s.dailyCap !== null) continue;
       const live = new Set(rows.filter(r => r.strategy === s.id && full.includes(r.slate)).map(r => r.family));
-      const rep = new Set((selected.get(s.id) ?? []).filter(p => full.includes(p.slate)).map(p => p.family));
+      const rep = new Set((selected.get(s.id) ?? []).filter(p => full.includes(p.slate) && p.c.atMs >= start).map(p => p.family));
       out[s.id] = { live: live.size, replay: rep.size, both: [...live].filter(f => rep.has(f)).length };
     }
-    return { slates: full, perStrategy: out };
+    return { slates: full, labStart: new Date(start).toISOString(), perStrategy: out };
   } finally { db.close(); }
 }
 
