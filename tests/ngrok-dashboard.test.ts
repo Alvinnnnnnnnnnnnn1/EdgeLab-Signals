@@ -1,4 +1,4 @@
-import test from'node:test';import assert from'node:assert/strict';import{request}from'node:http';import{once}from'node:events';import{gunzipSync}from'node:zlib';import{ngrokConfiguration,ngrokPolicy,policyTokenVerifier,ngrokGateway,readerExpression}from'../scripts/ngrok-dashboard.mjs';import{refreshInterval}from'../src/app/refresh';
+import test from'node:test';import assert from'node:assert/strict';import{request}from'node:http';import{once}from'node:events';import{gunzipSync}from'node:zlib';import{ngrokConfiguration,ngrokPolicy,policyTokenVerifier,ngrokGateway,readerExpression}from'../scripts/ngrok-dashboard.mjs';import{refreshInterval,probeVerdict}from'../src/app/refresh';import{allowReload,AUTO_RELOAD}from'../src/app/reload-policy';
 const config=ngrokConfiguration({hostname:'test-only.ngrok-free.dev',ownerEmail:'test-owner@example.test',gatewayToken:'ab'.repeat(32)});
 test('ngrok policy authenticates all requests with Google, denies every other email BEFORE adding the private origin credential',()=>{const p=ngrokPolicy(config),rules=p.on_http_request;assert.deepEqual(rules[0].actions[0],{type:'oauth',config:{provider:'google',max_session_duration:'1h',idle_session_timeout:'1h',userinfo_refresh_interval:'5m'}});assert.equal(rules[1].expressions![0],'!(actions.ngrok.oauth.identity.email in ["test-owner@example.test"])');assert.equal(rules[1].actions[0].type,'deny');assert.equal(rules[2].actions[0].type,'remove-headers');assert.deepEqual((rules[2].actions[1].config as any).headers,{host:config.hostname,'x-edgelab-gateway-token':config.gatewayToken});});
 test('missing/invalid assigned hostname or private credential fails closed; email headers cannot replace the policy-bound secret',async()=>{for(const change of [{hostname:'public.example.test'},{hostname:'test-only.ngrok-free.dev.attacker.test'},{gatewayToken:'short'},{ownerEmail:''}])assert.throws(()=>ngrokConfiguration({...config,...change}));const auth=policyTokenVerifier(config);for(const t of [undefined,'','fake', 'bc'.repeat(32),config.gatewayToken+',forged'])await assert.rejects(()=>auth(t as any));assert.equal(await auth(config.gatewayToken),config.ownerEmail);});
@@ -32,4 +32,13 @@ test('gateway: the reader token opens only GET /api/reader/*; wrong, duplicate o
   assert.equal((await get('/api/reader/models',ok)).status,429,'daily cap');
   assert.equal((await get('/models',gw)).status,200,'owner reads are not counted against the reader cap');
   assert.deepEqual(seen,['http://127.0.0.1:3000/api/reader/summary','http://127.0.0.1:3000/api/reader/picks?from=2026-12-01','http://127.0.0.1:3000/api/reader/models','http://127.0.0.1:3000/models']);
+});
+test('remote refresh probe: busy skips, expired sign-in stops, anything else refreshes',()=>{
+ assert.equal(probeVerdict(null),'busy');assert.equal(probeVerdict({type:'basic',status:503}),'busy');assert.equal(probeVerdict({type:'basic',status:429}),'busy');
+ assert.equal(probeVerdict({type:'opaqueredirect',status:0}),'signed-out');assert.equal(probeVerdict({type:'basic',status:401}),'signed-out');assert.equal(probeVerdict({type:'basic',status:302}),'signed-out');
+ assert.equal(probeVerdict({type:'basic',status:404}),'refresh','missing favicon still proves the dashboard is reachable');assert.equal(probeVerdict({type:'basic',status:200}),'refresh');
+});
+test('root error page reloads by itself at most 3 times in 10 minutes',()=>{
+ const now=1_000_000_000;assert.equal(allowReload([],now).allowed,true);assert.equal(allowReload([now-1000,now-2000],now).allowed,true);
+ assert.equal(allowReload([now-1000,now-2000,now-3000],now).allowed,false);assert.deepEqual(allowReload([now-AUTO_RELOAD.windowMs-1,now-5],now).history,[now-5]);
 });
