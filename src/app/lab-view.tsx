@@ -22,7 +22,7 @@ const units = (n: number | null) => n === null || !Number.isFinite(n) ? '—' : 
 const aud = (n: number | null) => n === null || !Number.isFinite(n) ? '—' : `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(0)}`;
 const tone = (n: number | null) => n === null ? '' : n > 0 ? 'positive' : n < 0 ? 'negative' : '';
 
-export function LabTable({ rows, selected }: { rows: LabRowView[]; selected: string | null }) {
+export function LabTable({ rows, selected, base = '/' }: { rows: LabRowView[]; selected: string | null; base?: string }) {
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'n', dir: 1 });
   const sorted = useMemo(() => [...rows].sort((a, b) => {
     const x = a[sort.key], y = b[sort.key];
@@ -34,7 +34,7 @@ export function LabTable({ rows, selected }: { rows: LabRowView[]; selected: str
   return <div className="table-scroll"><table className="lab-table"><thead><tr>{columns.map(header)}<th>Record (W-L-P)</th></tr></thead><tbody>
     {sorted.map(r => <tr key={r.id} className={[selected === r.id ? 'selected' : '', r.control ? 'control' : ''].filter(Boolean).join(' ') || undefined}>
       <td className="rank">{r.n}</td>
-      <td><a className="inline-link" href={`/?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}{r.retired && <span className="tag" title={r.retired.reason}>Retired {r.retired.at}</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
+      <td><a className="inline-link" href={`${base}?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}{r.retired && <span className="tag" title={r.retired.reason}>Retired {r.retired.at}</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
       <td>{r.picks}<small>{r.today} today</small></td>
       <td>{num(r.picksPerSlate, 1)}</td>
       <td>{pctPts(r.claimedPct)} vs {pctPts(r.realisedPct)}</td>

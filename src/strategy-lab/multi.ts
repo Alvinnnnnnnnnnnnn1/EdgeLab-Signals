@@ -24,6 +24,16 @@ export const MULTI_POLICY = Object.freeze({
   maxStakeAUD: 50,
 });
 export const MULTI_POLICY_HASH = hash(MULTI_POLICY);
+/** Amendment 6: the same multi on the Opus v2 challengers' legs, one per tab. Its own A$5,000 balance; first slate 25 Dec 2026. */
+export const OPUS_MULTI_POLICY = Object.freeze({
+  ...MULTI_POLICY,
+  version: 'opus-multi/1',
+  name: 'Opus 3-leg multi',
+  legsFrom: ['opus-no-injury-holds', 'opus-unders-only', 'opus-legacy-a-v2', 'opus-no-pessimistic', 'opus-model-30'] as const,
+  firstSlate: '2026-12-25',
+});
+export const OPUS_MULTI_POLICY_HASH = hash(OPUS_MULTI_POLICY);
+type MultiPolicy = Omit<typeof MULTI_POLICY, 'version' | 'name' | 'legsFrom'> & { version: string; name: string; legsFrom: readonly string[] };
 
 /** The fields of a graded Lab pick that a leg needs. */
 export interface LegInput {
@@ -49,18 +59,18 @@ export function legPool(picks: readonly LegInput[]) {
 }
 
 /** The slate's multi, chosen at the first moment one is possible, or why there is none. */
-export function chooseMulti(pool: readonly LegInput[]): { legs: LegInput[]; placedAt: string; bookmaker: string } | { reason: string } {
-  const times = [...new Set(pool.map(p => p.at))].sort(), buffer = MULTI_POLICY.tipBufferMinutes * 60000;
+export function chooseMulti(pool: readonly LegInput[], P: MultiPolicy = MULTI_POLICY): { legs: LegInput[]; placedAt: string; bookmaker: string } | { reason: string } {
+  const times = [...new Set(pool.map(p => p.at))].sort(), buffer = P.tipBufferMinutes * 60000;
   for (const t of times) {
     const available = pool.filter(p => p.at <= t && ms(p.startsAt) - ms(t) >= buffer), books = new Map<string, Map<string, LegInput>>();
     for (const p of [...available].sort(byLeg)) { const games = books.get(p.bookmaker) ?? books.set(p.bookmaker, new Map()).get(p.bookmaker)!; if (!games.has(p.fixture)) games.set(p.fixture, p); }
-    const options = [...books.entries()].filter(([, g]) => g.size >= MULTI_POLICY.legs).map(([book, g]) => { const legs = [...g.values()].sort(byLeg).slice(0, MULTI_POLICY.legs); return { book, legs, score: legs.reduce((s, l) => s + Math.log1p(Math.max(-0.99, l.shrunkEV ?? -0.99)), 0) }; });
+    const options = [...books.entries()].filter(([, g]) => g.size >= P.legs).map(([book, g]) => { const legs = [...g.values()].sort(byLeg).slice(0, P.legs); return { book, legs, score: legs.reduce((s, l) => s + Math.log1p(Math.max(-0.99, l.shrunkEV ?? -0.99)), 0) }; });
     if (!options.length) continue;
     options.sort((a, b) => b.score - a.score || a.book.localeCompare(b.book));
     return { legs: options[0].legs, placedAt: t, bookmaker: options[0].book };
   }
   const games = new Set(pool.map(p => p.fixture)).size;
-  return { reason: !pool.length ? 'No Legacy A or B legs' : games < MULTI_POLICY.legs ? `Legs in only ${games} game${games === 1 ? '' : 's'}` : 'No bookmaker had legs in three different games before their tips' };
+  return { reason: !pool.length ? `No ${P.name === MULTI_POLICY.name ? 'Legacy A or B' : 'Opus'} legs` : games < P.legs ? `Legs in only ${games} game${games === 1 ? '' : 's'}` : 'No bookmaker had legs in three different games before their tips' };
 }
 
 /** The multi's result from its legs' official grades, under the bookmaker's multi rules. */
@@ -75,37 +85,37 @@ export function gradeMulti(legs: readonly LegInput[], bookmaker: string): { resu
 }
 
 /** Quarter Kelly, capped at 1% of the balance, rounded down to $1, between $10 and $50. Null when there is no edge. */
-export function multiStake(balanceAUD: number, claimed: number | null, odds: number) {
+export function multiStake(balanceAUD: number, claimed: number | null, odds: number, P: MultiPolicy = MULTI_POLICY) {
   if (claimed === null || !(odds > 1)) return null;
   const kelly = (claimed * odds - 1) / (odds - 1); if (!(kelly > 0)) return null;
-  return Math.min(MULTI_POLICY.maxStakeAUD, Math.max(MULTI_POLICY.minStakeAUD, Math.floor(Math.min(0.01, kelly / 4) * balanceAUD)));
+  return Math.min(P.maxStakeAUD, Math.max(P.minStakeAUD, Math.floor(Math.min(0.01, kelly / 4) * balanceAUD)));
 }
 const singleUnits = (l: LegInput) => l.result === 'won' ? l.odds - 1 : l.result === 'lost' ? -1 : l.result ? 0 : null;
 
 /** Every slate from the first, with its multi (or the reason there is none), stakes, P/L and the running balance. */
-export function labMulti(picks: readonly LegInput[], slates: readonly string[]) {
-  const pool = legPool(picks.filter(p => (MULTI_POLICY.legsFrom as readonly string[]).includes(p.strategy) && p.slate >= MULTI_POLICY.firstSlate));
+export function labMulti(picks: readonly LegInput[], slates: readonly string[], P: MultiPolicy = MULTI_POLICY) {
+  const pool = legPool(picks.filter(p => P.legsFrom.includes(p.strategy) && p.slate >= P.firstSlate));
   const days: MultiDay[] = [], placed: Multi[] = [];
-  for (const slate of [...new Set([...slates.filter(s => s >= MULTI_POLICY.firstSlate), ...pool.map(p => p.slate)])].sort()) {
-    const c = chooseMulti(pool.filter(p => p.slate === slate));
+  for (const slate of [...new Set([...slates.filter(s => s >= P.firstSlate), ...pool.map(p => p.slate)])].sort()) {
+    const c = chooseMulti(pool.filter(p => p.slate === slate), P);
     if ('reason' in c) { days.push({ slate, multi: null, reason: c.reason }); continue; }
     const odds = r2(c.legs.reduce((o, l) => o * l.odds, 1)), claimed = c.legs.every(l => l.claimed !== null) ? c.legs.reduce((p, l) => p * l.claimed!, 1) : null;
     // The balance a stake is sized on: the start plus every multi settled before this one was placed.
-    const balance = MULTI_POLICY.startingBalanceAUD + placed.filter(m => m.settledAt && m.settledAt <= c.placedAt && m.profitAUD !== null).reduce((s, m) => s + m.profitAUD!, 0);
-    const stake = multiStake(balance, claimed, odds);
+    const balance = P.startingBalanceAUD + placed.filter(m => m.settledAt && m.settledAt <= c.placedAt && m.profitAUD !== null).reduce((s, m) => s + m.profitAUD!, 0);
+    const stake = multiStake(balance, claimed, odds, P);
     if (stake === null) { days.push({ slate, multi: null, reason: 'No edge on the combined price' }); continue; }
     const g = gradeMulti(c.legs, c.bookmaker), units = g.result === 'won' ? r2(g.settledOdds! - 1) : g.result === 'lost' ? -1 : g.result === 'void' ? 0 : null;
     const legUnits = c.legs.map(singleUnits), singles = legUnits.every(u => u !== null) ? r2(legUnits.reduce((s, u) => s! + u!, 0)!) : null;
     const m: Multi = { slate, placedAt: c.placedAt, bookmaker: c.bookmaker, legs: c.legs, odds, claimed, stakeAUD: stake, result: g.result, settledOdds: g.settledOdds, settledAt: g.settledAt, units, profitAUD: units === null ? null : r2(units * stake), balanceAfterAUD: null, singles: { units: singles, profitAUD: singles === null ? null : r2(singles * stake / 3) } };
     placed.push(m); days.push({ slate, multi: m, reason: null });
   }
-  let balance: number = MULTI_POLICY.startingBalanceAUD, peak = balance, drawdown = 0;
+  let balance: number = P.startingBalanceAUD, peak = balance, drawdown = 0;
   for (const m of [...placed].filter(m => m.profitAUD !== null).sort((a, b) => (a.settledAt ?? a.placedAt).localeCompare(b.settledAt ?? b.placedAt))) { balance = r2(balance + m.profitAUD!); m.balanceAfterAUD = balance; peak = Math.max(peak, balance); drawdown = Math.max(drawdown, peak - balance); }
   const settled = placed.filter(m => m.units !== null), decided = settled.filter(m => m.result !== 'void'), won = decided.filter(m => m.result === 'won').length;
   const staked = settled.reduce((s, m) => s + m.stakeAUD, 0), profit = r2(settled.reduce((s, m) => s + m.profitAUD!, 0)), withSingles = settled.filter(m => m.singles.units !== null);
   const claims = decided.filter(m => m.claimed !== null);
   return {
-    policy: MULTI_POLICY, policyHash: MULTI_POLICY_HASH, days: days.reverse(),
+    policy: P, policyHash: hash(P), days: days.reverse(),
     summary: {
       multis: placed.length, won, lost: decided.length - won, void: settled.length - decided.length, pending: placed.filter(m => m.result === 'pending').length, unverified: placed.filter(m => m.result === 'unverified').length,
       units: r2(settled.reduce((s, m) => s + m.units!, 0)), profitAUD: profit, stakedAUD: staked, roi: staked ? profit / staked : null, balanceAUD: balance, maxDrawdownAUD: r2(drawdown),
