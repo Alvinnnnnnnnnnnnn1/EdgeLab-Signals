@@ -8,6 +8,7 @@ const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: MORNING_WINDOW.ti
 const clockFormat = new Intl.DateTimeFormat('en-AU', { timeZone: MORNING_WINDOW.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export const melbourneDay = (at: string | number) => dayFormat.format(new Date(typeof at === 'number' ? at : ms(at)));
 export const melbourneMinutes = (at: string | number) => { const [h, m] = clockFormat.format(new Date(typeof at === 'number' ? at : ms(at))).split(':').map(Number); return h * 60 + m; };
+export const inWindows = (at: string | number, windows: readonly { fromMinutes: number; toMinutes: number }[]) => { const m = melbourneMinutes(at); return windows.some(w => m >= w.fromMinutes && m < w.toMinutes); };
 export const inMorningWindow = (at: string | number) => { const m = melbourneMinutes(at); return m >= MORNING_WINDOW.fromMinutes && m < MORNING_WINDOW.toMinutes; };
 export const familyKey = (q: Pick<Quote, 'playerId' | 'prop'> & { event: { id: string } }) => hash([q.event.id, q.playerId, q.prop]);
 /** The coin-flip control's fixed draw for a family on a slate: a rank in [0, 1) and a side. */
@@ -57,7 +58,7 @@ export function labWriter(db: DatabaseSync, at: string) {
       for (const s of LAB_STRATEGIES) {
         const v: LabVerdict | undefined = r.lab[s.id]; if (!v || alternate && !s.alternates) continue;
         const ready = r.sourceReady || s.ignoreInjuryHolds && r.holdOnly;
-        const timing = !preTip ? 'LAB_PRE_TIP' : s.morningWindow && !inMorningWindow(atMs) ? 'LAB_MORNING_WINDOW' : s.lateMinutes !== null && startsMs - atMs > s.lateMinutes * 60000 ? 'LAB_LATE_WINDOW' : null;
+        const timing = !preTip ? 'LAB_PRE_TIP' : s.morningWindow && !inMorningWindow(atMs) ? 'LAB_MORNING_WINDOW' : s.checkpointWindows && !inWindows(atMs, s.checkpointWindows) ? 'LAB_CHECKPOINT_WINDOW' : s.lateMinutes !== null && startsMs - atMs > s.lateMinutes * 60000 ? 'LAB_LATE_WINDOW' : null;
         const context = ready ? null : (r.dataGate ?? 'DATA_NOT_READY'), side = s.control && coinDraw(slate, family).side !== q.side ? 'LAB_COIN_SIDE' : null;
         const gate = timing ?? context ?? side ?? v.gate, c = bump(slate, s.id);
         c.evaluations++; c.lastAt = r.at; c.firstStartMs = c.firstStartMs === null ? startsMs : Math.min(c.firstStartMs, startsMs);

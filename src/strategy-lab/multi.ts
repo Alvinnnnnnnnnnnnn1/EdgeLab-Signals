@@ -1,14 +1,14 @@
-// 3-leg multi (Strategy Lab amendment 3, owner request of 24 December 2026). A separate paper model built from the
-// legs that Legacy A and Legacy B already took: three legs from three different games at one bookmaker, combined as a
+// 3-leg multi (Strategy Lab amendments 3 and 4, owner requests of 24 December 2026). A separate paper model built from the
+// legs that Legacy A (v2 from amendment 4) and Legacy B already took: three legs from three different games at one bookmaker, combined as a
 // normal multi (not a same-game multi), priced as the product of the legs' own quoted odds. Read-only: derived from
 // recorded Lab picks and their official grades; nothing is acquired, written, delivered or placed.
 import { hash, ms } from '../core/domain';
 import type { Result } from '../dashboard/same-quote';
 
 export const MULTI_POLICY = Object.freeze({
-  version: 'lab-multi/1',
+  version: 'lab-multi/2',
   name: '3-leg multi',
-  legsFrom: ['legacy-a', 'legacy-b'] as const,
+  legsFrom: ['legacy-a', 'legacy-a-v2', 'legacy-b'] as const,
   legs: 3,
   perSlate: 1,
   firstSlate: '2026-12-25',

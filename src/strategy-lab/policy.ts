@@ -17,7 +17,7 @@ export const MORNING_WINDOW = Object.freeze({ timezone: 'Australia/Melbourne', f
 export type LabStrategyId =
   | 'legacy-a' | 'legacy-b' | 'strict' | 'no-pessimistic' | 'model-30' | 'volume' | 'best-3'
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
-  | 'price-edge' | 'price-model';
+  | 'price-edge' | 'price-model' | 'legacy-a-v2';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -36,6 +36,8 @@ export interface LabStrategy {
   readonly alternates: boolean;
   readonly lateMinutes: number | null;
   readonly morningWindow: boolean;
+  /** Lab amendment 4: picks only from evaluations inside these Melbourne windows (minutes of the day). */
+  readonly checkpointWindows?: readonly { readonly fromMinutes: number; readonly toMinutes: number }[];
   readonly dailyCap: number | null;
   readonly topNFrom: LabStrategyId | null;
   readonly topN: number | null;
@@ -103,12 +105,17 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'price-model', n: 16, name: 'Price + model', weight: 0.2, conservativeGate: false, probability: 'consensus-model', minConsensusEV: 0.01,
     rule: 'Replaces Volume. The model pulled 80% towards the other bookmakers’ consensus (w = 0.2) must still show EV above 0, and the price must beat that consensus by at least 1%. Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
     tests: 'Whether a price edge the model agrees with does better than either alone.' },
+  { ...base, id: 'legacy-a-v2', n: 17, name: 'Legacy A v2', weight: null, sizing: 'bounded-paper-allocation/1', formerly: 'Legacy A (Shadow A policy 1)',
+    checkpointWindows: [{ fromMinutes: 9 * 60, toMinutes: 9 * 60 + 20 }, { fromMinutes: 11 * 60, toMinutes: 11 * 60 + 20 }],
+    rule: 'Replaces Legacy A. M2 v2.1.0 rules (no market shrinkage). Two full-slate checks a day, at 09:00 and 11:00 Melbourne: every game at least 10 minutes from tip is priced, and every qualifying quote evaluated from 09:00 to 09:20 or 11:00 to 11:20 is taken (one per game, player and prop). Sized by the original bounded paper allocation on its own balance.',
+    tests: 'Whether the pre-shrinkage rules find value across the whole slate at two fixed morning checks.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
 export const LAB_RETIRED: Readonly<Partial<Record<LabStrategyId, { at: string; reason: string }>>> = Object.freeze({
   volume: { at: '2026-12-22', reason: 'Replaced by Price + model: −20.3 units over 111 graded picks in the retrospective replay, the only strategy whose whole interval was below zero.' },
   'best-3': { at: '2026-12-22', reason: 'Selected from Volume’s candidates, which are no longer produced.' },
+  'legacy-a': { at: '2026-12-24', reason: 'Replaced by Legacy A v2 (owner decision, Lab amendment 4): full-slate checks at 09:00 and 11:00 instead of the first qualifying quote between 09:00 and 11:00, which only ever reached the earliest games.' },
 });
 export const labRetired = (id: LabStrategyId) => LAB_RETIRED[id] ?? null;
 
@@ -149,6 +156,6 @@ export const LAB_POLICY_HASH = hash(LAB_POLICY);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = 'd539be53ef23740cf28a72424d1ef3e3cb1cd9242fd2037a6a4ba5faa630c010';
+export const LAB_PREREGISTRATION_HASH = '5edad85522e1cecaab507256e0273d110f24db74cb664682f3a90193b358d8ba';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
 export const LAB_ANALYSIS_CODE_HASH = '9b8aed6229a372e2e4723ffaac59f443951d4b5da576ce54beb2b71a7b2c17ab';
