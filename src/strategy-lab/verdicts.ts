@@ -19,6 +19,10 @@ export interface LabInputs {
   applyWith: (v: P, w: number) => P;
   /** The other bookmakers' consensus P(win | no push) for this side (Lab amendment 2); null when fewer than two other books. */
   consensus?: number | null;
+  /** Amendment 7: how many other books formed the consensus, and the best price any tracked book offers for this side and
+   * line at the evaluation (this quote included); null when the quote has no price key. */
+  consensusBooks?: number | null;
+  bestOdds?: number | null;
   /** Amendment 6: the Opus v2 forecaster's probability, its 32 rate scenarios and whether its median is on the bet's side.
    * Null when it could not be formed (fewer than 5 games); absent on alternate lines. */
   opus?: { raw: P; scenarios: readonly P[]; achievable: boolean } | null;
@@ -51,14 +55,18 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
   };
   for (const s of LAB_STRATEGIES) {
     if (s.topNFrom || LAB_RETIRED[s.id]) continue;
-    if (s.probability === 'consensus' || s.probability === 'consensus-model') {
+    if (s.probability === 'consensus' || s.probability === 'consensus-model' || s.probability === 'consensus-sharp') {
       const c = x.consensus ?? null, checks: { code: string; pass: boolean }[] = [];
       if (x.alternate) checks.push({ code: 'LAB_STANDARD_ONLY', pass: false });
       for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE'].includes(g.code)) checks.push(g);
       const edge = c === null ? NaN : c * x.odds - 1;
       checks.push({ code: 'LAB_CONSENSUS_PRICE', pass: c !== null }, { code: 'LAB_CONSENSUS_EDGE', pass: c !== null && edge >= s.minConsensusEV! });
       let ev = edge, claimed = c ?? NaN, cons = edge;
-      if (s.probability === 'consensus') checks.push({ code: 'LAB_MODEL_VETO', pass: c !== null && conditional(x.raw) >= c - s.modelVeto! });
+      if (s.probability === 'consensus-sharp') {
+        const books = x.consensusBooks ?? 0, best = x.bestOdds ?? null;
+        checks.splice(checks.length - 1, 0, { code: 'LAB_CONSENSUS_BOOKS', pass: c !== null && books >= s.minConsensusBooks! });
+        checks.push({ code: 'LAB_BEST_PRICE', pass: best !== null && x.odds >= best - 1e-9 }, { code: 'LAB_MODEL_VETO', pass: c !== null && conditional(x.raw) >= c - s.modelVeto! });
+      } else if (s.probability === 'consensus') checks.push({ code: 'LAB_MODEL_VETO', pass: c !== null && conditional(x.raw) >= c - s.modelVeto! });
       else { const p = c === null ? x.raw : towards(x.raw, c, s.weight!); ev = unitReturn(x.odds, p).expected; claimed = conditional(p); cons = Math.min(edge, ev); checks.push({ code: 'ALT_MODEL_EV', pass: c !== null && ev > 0 }); }
       const fails = checks.filter(k => !k.pass).map(k => k.code);
       out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: ev, conservativeEV: cons, claimed };

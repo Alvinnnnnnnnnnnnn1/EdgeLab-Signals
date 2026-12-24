@@ -149,3 +149,26 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `dded56d34fa1d3f4e3741ecda6a3438e144bfe38d49369231c2f43a7c698bb4a`.
   - The hashes of strategies 1–17 are unchanged.
 - Paper only; live issuance stays paused. Promotion of any strategy still needs §4 and the owner's approval.
+
+**Amendment 7 (25 December 2026, owner request): best price, Sharp consensus, closing price, daily performance.** The owner asked for the changes most likely to raise profit. All three use data the markets service already stores (`au_prices`, the prices of every tracked bookmaker). No new source, request or credit is added. Nothing here was chosen on outcomes.
+
+- **Price evidence** (`lab-price-evidence/1`, `src/strategy-lab/prices.ts`, hash `02073b9838ee901b87dc102c5616a7fc3d3d5c24bab5d2c18e65e11a53a6d890`). It is derived when the Lab is read and is never stored, like stakes. It applies to every pick from the start, past picks included, because the prices were stored at the time.
+  - **Valid prices:** odds above 1, and observed no more than 180 seconds after being quoted. Betfair is excluded.
+  - **Best price:** the highest price among each tracked book's latest valid price for the same side and line, quoted at or up to 15 minutes before the moment the pick was taken. The pick's own quote counts. The result is unchanged; only the payout is recomputed ("flat units at best price").
+  - **Closing price:** for each book, its latest valid over/under pair at the line observed together before tip, power de-vigged. The closing fair price is the median of P(side) over books, and needs at least 2 books.
+  - **Vs close:** taken odds × closing fair − 1. A pick beats the close when this is above 0.
+  - **What it leaves alone:** the existing CLV (against the same book's last pre-tip price) stays the review measure, and the checkpoints, Holm tests and promotion criteria are unchanged.
+- **23 Sharp consensus** (`7f1fb81e5441d7a9ea5d88ccb34f4a880b4add0236e39bfa745c7d02fa85a095`). Price edge made stricter:
+  - At least 3 other books in the consensus (`LAB_CONSENSUS_BOOKS`).
+  - An EV of at least 4% at this price (`LAB_CONSENSUS_EDGE`).
+  - This quote must be the best price under the rule above at the evaluation (`LAB_BEST_PRICE`). If the quote has no price key, it is not proven best and fails.
+  - The model only vetoes: its probability may be no more than 5 points below the consensus, and its median must be on the bet's side.
+  - Injury holds, data checks, standard lines and odds of at least 1.75 are kept.
+  - Paper only, with its own A$5,000 balance and the Lab stake rule.
+  - It joins the current Holm family, which becomes 14. Its checkpoints count from its own start.
+- **Daily performance:** both tabs show each strategy's flat units per Melbourne slate, with the record and pending picks, and each strategy's own daily table. Reporting only.
+- **Hashes:**
+  - The Lab policy hash becomes `e0b6a45bb0705fb0195e1f7aba05c4cfcd746d675ee8a174fedb97ad2853ff12`.
+  - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `2f6f36144f809906ce88f7f817c739635bcb819c27c7cbe2cf46d53712af697d`.
+  - The hashes of strategies 1–22 are unchanged.
+- Paper only; live issuance stays paused.

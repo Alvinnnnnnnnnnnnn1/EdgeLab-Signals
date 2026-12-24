@@ -1,5 +1,5 @@
 import { labData, ledgerRow } from '../strategy-lab/read';
-import { LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_STRATEGIES, LAB_RETIRED, OPUS_START, labStrategy } from '../strategy-lab/policy';
+import { LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_STRATEGIES, LAB_RETIRED, OPUS_START, HOLM_FAMILY, labStrategy } from '../strategy-lab/policy';
 import { livePause, LIVE_PAUSE_DECISION } from '../strategy-lab/pause';
 import { Heading, percent, time } from './ui';
 import { Tile, units, pct, aud, ci } from './tabs-view';
@@ -39,9 +39,11 @@ export async function LabPage({ searchParams, group }: { searchParams: Promise<Q
         <p className="note">Since {d.since.slice(0, 10)} · {d.slatesObserved} slate{d.slatesObserved === 1 ? '' : 's'} evaluated. Click a column to sort, or a strategy for its picks, equity curve and gate counts. Flat units are primary; the suggested stake is ¼ Kelly on the strategy’s own conservative EV at a fixed $2,000 notional, sized per pick between $10 and $150, with no game or day limit. Legacy A and B also keep their original allocation as their paper balance.</p>
         <LabTable rows={d.strategies.filter(s => !s.retired).map(toView)} selected={selected} base={t.base} />
         <p className="note muted">Retired strategies ({d.strategies.filter(s => s.retired).map(s => s.name).join(', ') || 'none'}) are under <a className="inline-link" href="/models#retired-lab">Other models</a>.</p>
-        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'opus' ? 'the five Opus strategies, a family of their own' : 'the 13 non-control strategies'}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
+        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'opus' ? 'the five Opus strategies, a family of their own' : `the ${HOLM_FAMILY.length} non-control strategies`}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
         <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
       </section>
+      <DailyGrid d={d} base={t.base} />
+      <PriceEvidence d={d} />
       {group === 'opus' && <OpusComparison all={all} />}
       <MultiSection m={group === 'opus' ? d.opusMulti : d.multi} source={t.multiSource} />
       {selected && <Detail d={d} id={selected} />}
@@ -79,6 +81,10 @@ function Detail({ d, id }: { d: Extract<ReturnType<typeof labData>, { available:
       <Tile label="Max drawdown" value={units(-s.maxDrawdown.flatUnits)} sub={`suggested stake ${aud(-s.maxDrawdown.stakeAUD)}`} />
     </div>
     <EquityChart points={s.equity} start={LAB_STARTING_BALANCE_AUD} label={`${s.name}: ${s.paperBalanceBasis}`} />
+    <h3>Daily performance</h3>
+    {s.daily.length ? <div className="table-scroll"><table><thead><tr><th>Slate</th><th>Picks</th><th>Record (W-L)</th><th>Pending</th><th>Flat units</th><th>At best price</th><th>Stake P/L</th></tr></thead><tbody>
+      {[...s.daily].reverse().map(x => <tr key={x.slate}><td>{x.slate}</td><td>{x.picks}</td><td>{x.won}–{x.lost}</td><td>{x.pending}</td><td className={tone(x.units)}>{units(x.units)}</td><td className={tone(x.bestUnits)}>{x.bestUnits === null ? '—' : units(x.bestUnits)}</td><td className={tone(x.stakeProfitAUD)}>{aud(x.stakeProfitAUD, 2)}</td></tr>)}
+    </tbody></table></div> : <p className="note muted">No picks yet.</p>}
     <h3>Pre-registered checkpoints</h3>
     <div className="table-scroll"><table><thead><tr><th>Decided picks</th><th>Through</th><th>Picks per slate</th><th>Claimed vs realised</th><th>Flat per pick (95% CI)</th><th>Mean CLV (95% CI)</th><th>Stake ROI vs flat ROI</th><th>Max drawdown</th><th>vs Strict (flat, CLV)</th><th>vs coin flip (flat, CLV)</th></tr></thead><tbody>
       {s.checkpoints.map(c => c.reached ? <tr key={c.n}><td>{c.n}</td><td>{time(c.through)}</td><td>{c.metrics.picksPerSlate?.toFixed(1) ?? '—'}</td><td>{pts(c.metrics.claimedPct)} vs {pts(c.metrics.realisedPct)}</td><td>{pct(c.metrics.flatPerPick)} ({ci(c.metrics.flatCI95)})</td><td>{pct(c.metrics.meanCLV)} ({ci(c.metrics.clvCI95)})</td><td>{pct(c.metrics.stakeROI)} vs {pct(c.metrics.flatPerPick)}</td><td>{units(-c.metrics.maxDrawdown.flatUnits)}</td><td>{pct(c.vsStrict.flatPerPick.difference)}, {pct(c.vsStrict.meanCLV.difference)}</td><td>{pct(c.vsControl.flatPerPick.difference)}, {pct(c.vsControl.meanCLV.difference)}</td></tr>
@@ -92,8 +98,8 @@ function Detail({ d, id }: { d: Extract<ReturnType<typeof labData>, { available:
       {near.filter(([g]) => !(g in s.gateCounts.gates)).map(([g, n]) => <tr key={'n' + g}><td>{g}</td><td>0</td><td>{n}</td></tr>)}
     </tbody></table></div>
     <h3>Picks ledger</h3>
-    {picks.length ? <div className="table-scroll"><table><thead><tr><th>Taken</th><th>Player and game</th><th>Pick</th><th>Book and odds</th><th>Claimed</th><th>Shrunk EV</th><th>Result</th><th>Flat</th><th>CLV</th><th>Suggested stake</th><th>Stake P/L</th></tr></thead><tbody>
-      {picks.map(p => <tr key={p.id}><td>{time(p.at)}</td><td><strong>{p.player}</strong><small>{time(p.startsAt)}</small></td><td>{p.side.toUpperCase()} {p.line} {p.prop}{p.market.endsWith('_alternate') ? <small>alternate</small> : null}</td><td>{p.bookmaker}<small>{p.odds.toFixed(2)}</small></td><td>{percent(p.claimed)}</td><td>{pct(p.shrunkEV)}</td><td>{resultText(p.result)}</td><td className={tone(p.flatUnits)}>{units(p.flatUnits)}</td><td className={tone(p.clv)}>{pct(p.clv)}</td><td>{aud(p.suggestedStakeAUD)}</td><td className={tone(p.stakeProfitAUD)}>{aud(p.stakeProfitAUD, 2)}</td></tr>)}
+    {picks.length ? <div className="table-scroll"><table><thead><tr><th>Taken</th><th>Player and game</th><th>Pick</th><th>Book and odds</th><th>Claimed</th><th>Shrunk EV</th><th>Best price</th><th>Result</th><th>Flat</th><th>CLV (same book)</th><th>vs close</th><th>Suggested stake</th><th>Stake P/L</th></tr></thead><tbody>
+      {picks.map(p => <tr key={p.id}><td>{time(p.at)}</td><td><strong>{p.player}</strong><small>{time(p.startsAt)}</small></td><td>{p.side.toUpperCase()} {p.line} {p.prop}{p.market.endsWith('_alternate') ? <small>alternate</small> : null}</td><td>{p.bookmaker}<small>{p.odds.toFixed(2)}</small></td><td>{percent(p.claimed)}</td><td>{pct(p.shrunkEV)}</td><td>{p.bestOdds === null ? '—' : p.bestOdds > p.odds + 1e-9 ? <>{p.bestOdds.toFixed(2)}<small>{p.bestBook}</small></> : <>{p.bestOdds.toFixed(2)}<small>already best</small></>}</td><td>{resultText(p.result)}</td><td className={tone(p.flatUnits)}>{units(p.flatUnits)}</td><td className={tone(p.clv)}>{pct(p.clv)}</td><td className={tone(p.marketCLV)}>{pct(p.marketCLV)}</td><td>{aud(p.suggestedStakeAUD)}</td><td className={tone(p.stakeProfitAUD)}>{aud(p.stakeProfitAUD, 2)}</td></tr>)}
     </tbody></table></div> : <p className="note muted">No picks yet.</p>}
   </section>;
 }
@@ -113,3 +119,32 @@ function OpusComparison({ all }: { all: ReturnType<typeof labData> }) {
   </section>;
 }
 const mark = (x: boolean | null) => x === null ? '(not yet measurable)' : x ? '✓' : '✗';
+
+type LabData = Extract<ReturnType<typeof labData>, { available: true }>;
+/** Daily flat units per strategy over the last 10 slates (newest last), with each day's record. */
+function DailyGrid({ d, base }: { d: LabData; base: string }) {
+  const active = d.strategies.filter(s => !s.retired), days = [...new Set(active.flatMap(s => s.daily.map(x => x.slate)))].sort().slice(-10);
+  if (!days.length) return null;
+  const total = (slate: string) => active.reduce((n, s) => n + (s.daily.find(x => x.slate === slate)?.units ?? 0), 0);
+  return <section className="panel padded" id="daily"><h2>Daily performance per model</h2>
+    <p className="note">Flat units per Melbourne slate for the last {days.length} slates; under each, the day’s record (W–L) and pending picks. Click a strategy for its full daily table.</p>
+    <div className="table-scroll"><table className="daily-grid"><thead><tr><th>Strategy</th>{days.map(x => <th key={x}>{x.slice(5)}</th>)}<th>Total</th></tr></thead><tbody>
+      {active.map(s => { const tot = s.daily.filter(x => days.includes(x.slate)).reduce((n, x) => n + x.units, 0); return <tr key={s.id}><td><a className="inline-link" href={`${base}?strategy=${s.id}#detail`}>{s.n}. {s.name}</a></td>
+        {days.map(slate => { const x = s.daily.find(y => y.slate === slate); return <td key={slate} className={x ? tone(x.units) : 'muted'}>{x ? <>{units(x.units)}<small>{x.won}–{x.lost}{x.pending ? ` · ${x.pending} pending` : ''}</small></> : '—'}</td>; })}
+        <td className={tone(tot)}><strong>{units(tot)}</strong></td></tr>; })}
+      <tr><td><strong>All strategies</strong></td>{days.map(x => <td key={x} className={tone(total(x))}><strong>{units(total(x))}</strong></td>)}<td /></tr>
+    </tbody></table></div>
+  </section>;
+}
+
+/** Amendment 7: what the best price on offer would have added, and how the picks compare with the closing market price. */
+function PriceEvidence({ d }: { d: LabData }) {
+  const rows = d.strategies.filter(s => !s.retired);
+  return <section className="panel padded" id="prices"><h2>Best price and closing price</h2>
+    <p className="note">Best price: the highest price any tracked bookmaker offered for the same side and line in the 15 minutes up to the moment each pick was taken (same result, so only the payout changes). Vs close: the taken price against the market’s closing fair price (median of the bookmakers’ de-vigged last prices before tip); above 0 means the pick beat the close, the best early sign of a real edge. Paper only.</p>
+    <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Picks priced</th><th>Better price elsewhere</th><th>Mean price gain</th><th>Flat units taken</th><th>At best price</th><th>Mean vs close</th><th>Beat the close</th></tr></thead><tbody>
+      {rows.map(s => { const e = s.priceEvidence; return <tr key={s.id}><td>{s.n}. {s.name}</td><td>{e.pricedPicks}</td><td>{e.pricedPicks ? `${e.improvedPicks} (${Math.round(e.improvedPicks / e.pricedPicks * 100)}%)` : '—'}</td><td className={tone(e.meanPriceGain)}>{pct(e.meanPriceGain)}</td>
+        <td className={tone(e.takenUnits)}>{e.decided ? units(e.takenUnits) : '—'}</td><td className={tone(e.bestUnits)}>{e.decided ? units(e.bestUnits) : '—'}</td><td className={tone(e.marketCLV)}>{pct(e.marketCLV)}<small>{e.marketCLVN} with a close</small></td><td>{e.beatClosePct === null ? '—' : `${e.beatClosePct.toFixed(0)}%`}</td></tr>; })}
+    </tbody></table></div>
+  </section>;
+}
