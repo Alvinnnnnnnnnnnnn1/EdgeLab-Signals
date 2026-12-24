@@ -6,6 +6,8 @@ import { Tile, units, pct, aud, ci } from './tabs-view';
 import { LabTable, type LabRowView } from './lab-view';
 import { EquityChart } from './equity-chart';
 import { MultiSection } from './multi-view';
+import { overdueFinalsSnapshot } from '../research/reliability/stale-history';
+import { STALE_HISTORY } from '../research/reliability/stale-history-policy';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
 type Query = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => typeof v === 'string' ? v : undefined;
@@ -15,9 +17,10 @@ const tone = (n: number | null | undefined) => n === null || n === undefined ? '
 const resultText = (r: string | null) => r === null ? 'Pending' : r[0].toUpperCase() + r.slice(1);
 
 export default async function StrategyLab({ searchParams }: { searchParams: Promise<Query> }) {
-  const raw = await searchParams, selected = labStrategy(one(raw.strategy) ?? '')?.id ?? null, d = labData(), pause = livePause();
+  const raw = await searchParams, selected = labStrategy(one(raw.strategy) ?? '')?.id ?? null, d = labData(), pause = livePause(), overdue = overdueFinalsSnapshot();
   return <div className="analytics">
     <div className="notice warning" role="status"><strong>PAUSED: no live picks or Telegram.</strong> Live issuance has been paused since the owner decision of {LIVE_PAUSE_DECISION.ownerDecision}. Every earlier pick, grade and record is kept, and the live rollback trigger is suspended while paused. Prices are still acquired on the existing schedule and every quote is still evaluated; the strategies below decide on those evaluations, on paper only.{pause?.source === 'decision-file-unreadable' ? ' (Pause file unreadable: failing closed.)' : ''}</div>
+    {overdue?.length ? <div className="notice warning" role="alert"><strong>Box scores overdue: {overdue.length} finished {overdue.length === 1 ? 'game has' : 'games have'} no box score {STALE_HISTORY.alertAfterMinutes / 60} hours or more after the estimated finish.</strong> Players in those teams’ next games are held from every strategy (LAB_PREVIOUS_GAME_NOT_LOADED) until they load. {overdue.slice(0, 6).map(g => `${g.game} (${time(g.startsAt)}, ${g.hoursOverdue} h overdue)`).join('; ')}{overdue.length > 6 ? `; and ${overdue.length - 6} more` : ''}.</div> : null}
     <Heading eyebrow="STRATEGY LAB" title="Strategy Lab" description="Fixed paper strategies, judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed." tag="Paper" />
     {!d.available ? <section className="panel padded"><div className="section-title"><h2>The strategies</h2><span>Waiting for the first slate</span></div>
       <p className="note muted">No picks yet. Results appear after the first market evaluation since deployment. Each strategy below decides on the same prices.</p>

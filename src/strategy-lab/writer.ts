@@ -24,6 +24,9 @@ export interface LabRecord {
   dataGate: string | null;
   /** The only failing context check was an injury or context hold (see currentPlayerEvidence). */
   holdOnly: boolean;
+  /** Stale-history guard (lab-previous-game/1): the id of the team's most recent finished game when its box score
+   * has not loaded yet. Holds every strategy, including those that ignore injury holds. */
+  staleHistory?: string | null;
   lab: LabVerdicts | undefined;
 }
 export interface GateCounts { evaluations: number; passes: number; newPicks: number; gates: Record<string, number>; nearMiss: Record<string, number>; bytes: number; firstStartMs: number | null; lastAt: string | null }
@@ -59,7 +62,7 @@ export function labWriter(db: DatabaseSync, at: string) {
         const v: LabVerdict | undefined = r.lab[s.id]; if (!v || alternate && !s.alternates) continue;
         const ready = r.sourceReady || s.ignoreInjuryHolds && r.holdOnly;
         const timing = !preTip ? 'LAB_PRE_TIP' : s.morningWindow && !inMorningWindow(atMs) ? 'LAB_MORNING_WINDOW' : s.checkpointWindows && !inWindows(atMs, s.checkpointWindows) ? 'LAB_CHECKPOINT_WINDOW' : s.lateMinutes !== null && startsMs - atMs > s.lateMinutes * 60000 ? 'LAB_LATE_WINDOW' : null;
-        const context = ready ? null : (r.dataGate ?? 'DATA_NOT_READY'), side = s.control && coinDraw(slate, family).side !== q.side ? 'LAB_COIN_SIDE' : null;
+        const context = r.staleHistory ? 'LAB_PREVIOUS_GAME_NOT_LOADED' : ready ? null : (r.dataGate ?? 'DATA_NOT_READY'), side = s.control && coinDraw(slate, family).side !== q.side ? 'LAB_COIN_SIDE' : null;
         const gate = timing ?? context ?? side ?? v.gate, c = bump(slate, s.id);
         c.evaluations++; c.lastAt = r.at; c.firstStartMs = c.firstStartMs === null ? startsMs : Math.min(c.firstStartMs, startsMs);
         if (gate) { c.gates[gate] = (c.gates[gate] ?? 0) + 1; if (!timing && !context && !side && v.single) c.nearMiss[v.single] = (c.nearMiss[v.single] ?? 0) + 1; continue; }

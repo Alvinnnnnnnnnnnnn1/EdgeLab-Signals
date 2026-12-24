@@ -1,3 +1,4 @@
+import { STALE_HISTORY } from '../research/reliability/stale-history-policy';
 import { hash } from '../core/domain';
 import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH } from '../alternate-policy/shrinkage-policy';
 import { STAKE_POLICY, STAKE_POLICY_HASH } from '../alternate-policy/stake-policy';
@@ -152,10 +153,15 @@ export const LAB_COMMON_HASH = hash(LAB_COMMON);
 export const LAB_POLICY_HASHES = Object.freeze(Object.fromEntries(LAB_STRATEGIES.map(s => [s.id, hash({ strategy: s, common: LAB_COMMON })])) as Record<LabStrategyId, string>);
 export const LAB_POLICY = Object.freeze({ common: LAB_COMMON, strategies: LAB_STRATEGIES, hashes: LAB_POLICY_HASHES });
 export const LAB_POLICY_HASH = hash(LAB_POLICY);
+/** Amendment 5 (24 Dec 2026): a player's evaluation is held from every strategy (gate LAB_PREVIOUS_GAME_NOT_LOADED) while
+ * his team's most recent finished game has no box score. A shared data gate, versioned on its own so the strategy hashes
+ * are unchanged; see src/research/reliability/stale-history.ts. */
+export const LAB_HISTORY_GATE = Object.freeze({ ...STALE_HISTORY, gate: 'LAB_PREVIOUS_GAME_NOT_LOADED', appliesTo: 'every strategy, including those that ignore injury holds', effectiveFrom: 'deployment of Amendment 5' });
+export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '5edad85522e1cecaab507256e0273d110f24db74cb664682f3a90193b358d8ba';
+export const LAB_PREREGISTRATION_HASH = 'db06757ff94fcb2823754d314f63155745f1888aa2216f26d100c1be75aaeb87';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
 export const LAB_ANALYSIS_CODE_HASH = '9b8aed6229a372e2e4723ffaac59f443951d4b5da576ce54beb2b71a7b2c17ab';

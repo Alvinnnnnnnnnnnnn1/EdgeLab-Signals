@@ -1,3 +1,4 @@
+import { overdueFinalsSnapshot } from '../research/reliability/stale-history';
 // Read-only machine feed (owner decision 20 Dec 2026). GET only; read-only handles; bounded queries
 // (date range plus limit); 1 MB response cap; compact shapes with no player identifiers beyond names,
 // no source receipts, no file paths and no credentials.
@@ -73,12 +74,12 @@ export function readerLab(params: URLSearchParams) {
     if (!labStrategy(id)) throw new ReaderError(400, 'STRATEGY_MUST_BE_ONE_OF:' + LAB_IDS.join(','));
     const { from, to } = readerRange(params); return labLedger(id, from, to);
   }
-  const d = labData(), paused = { ...LIVE_PAUSE_DECISION, active: livePause() !== null };
+  const d = labData(), paused = { ...LIVE_PAUSE_DECISION, active: livePause() !== null }, overdueFinals = overdueFinalsSnapshot();
   const stake = { stakePolicy: d.stakePolicy, stakePolicyHash: d.stakePolicyHash };
-  if (!d.available) return { paused, available: false, since: d.since, policyHash: d.policyHash, ...stake };
+  if (!d.available) return { paused, available: false, since: d.since, policyHash: d.policyHash, ...stake, overdueFinals };
   return {
     paused, available: true, since: d.since, policyHash: d.policyHash, ...stake, slatesObserved: d.slatesObserved, storage: d.storage,
     strategies: d.strategies.map(({ equity, gateCounts, ...s }) => ({ ...s, equity: equity.slice(-100), gateCounts: { evaluations: gateCounts.evaluations, passes: gateCounts.passes, newPicks: gateCounts.newPicks } })),
-    multi: { ...d.multi, days: d.multi.days.slice(0, 120) },
+    multi: { ...d.multi, days: d.multi.days.slice(0, 120) }, overdueFinals,
   };
 }
