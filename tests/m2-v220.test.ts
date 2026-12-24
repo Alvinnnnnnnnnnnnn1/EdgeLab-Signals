@@ -68,6 +68,9 @@ test('v2.2.0 contract binds the shrinkage policy and is accepted by the grant sc
   assert.equal(knownM2Strategy({ version: 'M2/2.2.0' }), SHRUNK_STRATEGY); assert.equal(knownM2Strategy({ version: 'M2/2.1.0' }), UNIFIED_STRATEGY);
   const at = '2026-12-20T00:00:00.000Z', grant = { version: 'v16-existing-envelope/1', id: '30000000-0000-4000-8000-000000000220', ownerApproved: true, approvedAt: at, expiresAt: '2027-01-20T00:00:00.000Z', ownerReference: 'TEST-ONLY v2.2.0', instructionHash: hash('TEST-ONLY'), commit: 'a'.repeat(40), codeHash: hash('code'), policyId: '30000000-0000-4000-8000-000000000221', policyBinding: hash('p'), apiKeyFingerprint: hash('k'), bookmakers: ['sportsbet'], marketKeys: ALL_MARKET_KEYS, stages: ['T-120', 'T-60', 'T-30', 'T-15'], acquisition: { version: M2_ACQUISITION_VERSION, policyHash: M2_POLICY_HASH, regions: 'au' }, selectionPolicyHash: UNIFIED_POLICY_HASH, strategy: { ...SHRUNK_STRATEGY }, eventIds: ['E'], protectionPath: '/tmp/p', protectionHash: hash('x'), maxRequestsPerMonth: 1, maxCreditsPerMonth: 1 };
   assert.equal(v16GrantSchema.parse(grant).strategy?.version, 'M2/2.2.0');
+  // Lab amendment 4: an M2 grant may add the two full-slate check keys and nothing else.
+  assert.deepEqual(v16GrantSchema.parse({ ...grant, stages: [...grant.stages, 'C-0900', 'C-1100'] }).stages.slice(-2), ['C-0900', 'C-1100']);
+  assert.throws(() => v16GrantSchema.parse({ ...grant, stages: [...grant.stages, 'T-90'].filter((k, i, a) => a.indexOf(k) === i), acquisition: undefined }));
   assert.throws(() => v16GrantSchema.parse({ ...grant, selectionPolicyHash: undefined }));
   assert.throws(() => v16GrantSchema.parse({ ...grant, strategy: { ...SHRUNK_STRATEGY, shrinkagePolicyHash: hash('other') } }));
   assert.equal(ALT_SUSPENDED_STRATEGY.version, 'M2/2.2.1'); assert.equal(ALT_SUSPENDED_STRATEGY.altSuspensionPolicyHash, ALT_SUSPENSION_POLICY_HASH); assert.equal(ALT_SUSPENDED_STRATEGY.shrinkagePolicyHash, SHRINKAGE_POLICY_HASH);
