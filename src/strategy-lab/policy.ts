@@ -4,6 +4,7 @@ import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH } from '../alternate-policy/shr
 import { STAKE_POLICY, STAKE_POLICY_HASH } from '../alternate-policy/stake-policy';
 import { SHADOW_ALLOCATION, SHADOW_ALLOCATION_HASH } from '../shadow-models/allocation';
 import { OPUS_ENGINE_HASH } from '../opus-v2/engine-policy';
+import { LAB_PRICE_EVIDENCE_HASH } from './prices';
 
 /** Strategy Lab (owner decision of 21 December 2026). Live issuance is paused; the markets service keeps
  * evaluating every quote, and fourteen fixed paper strategies decide on those same evaluations.
@@ -20,7 +21,8 @@ export type LabStrategyId =
   | 'legacy-a' | 'legacy-b' | 'strict' | 'no-pessimistic' | 'model-30' | 'volume' | 'best-3'
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
-  | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30';
+  | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
+  | 'sharp-consensus';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -32,7 +34,7 @@ export interface LabStrategy {
   readonly weight: number | null;
   readonly conservativeGate: boolean;
   /** 'consensus': the other bookmakers' median fair price decides (Lab amendment 2); 'consensus-model': the model shrunk towards it. */
-  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus';
+  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus' | 'consensus-sharp';
   readonly minShrunkEV: number | null;
   readonly side: 'under' | null;
   readonly ignoreInjuryHolds: boolean;
@@ -55,6 +57,9 @@ export interface LabStrategy {
   readonly group?: 'opus';
   readonly mirrors?: LabStrategyId;
   readonly engine?: string;
+  /** Amendment 7 only: at least this many other books in the consensus, and the best-price rule it uses. */
+  readonly minConsensusBooks?: number;
+  readonly bestPrice?: string;
 }
 
 const base = {
@@ -134,6 +139,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'opus-model-30', n: 22, name: 'Opus · Model 30%', group: 'opus', mirrors: 'model-30', probability: 'opus', engine: OPUS_ENGINE_HASH, weight: 0.3,
     rule: 'Model 30% (strategy 5) on the Opus v2 forecaster: model weighted 30% (w = 0.3), the pessimistic-scenario check and all gates, standard lines.',
     tests: 'Whether the v2 forecaster improves Model 30%.' },
+  // Amendment 7 (owner request of 25 Dec 2026): a stricter price-led strategy that only takes the best price on offer.
+  { ...base, id: 'sharp-consensus', n: 23, name: 'Sharp consensus', weight: null, conservativeGate: false, probability: 'consensus-sharp', minConsensusEV: 0.04, modelVeto: 0.05, minConsensusBooks: 3, bestPrice: LAB_PRICE_EVIDENCE_HASH,
+    rule: 'Price edge made stricter: at least three other bookmakers in the consensus (their median de-vigged two-sided price at the same line, quoted within 15 minutes), an EV of at least 4% at this price, and this price must be the best any tracked bookmaker offers for the side and line at that moment. The model only vetoes (median on the bet’s side, probability no more than 5 points below the consensus). Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
+    tests: 'Whether taking only the best price against a broad consensus is profitable, and beats the closing price.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -189,6 +198,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '2adad0f847385be36a256d37b072f6515d400653f489c0f666fb0a7019c910ce';
+export const LAB_PREREGISTRATION_HASH = '97768541168adf8fa54695f08e6e0321fdbedc61fdd6797773fabcd6c41407cd';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = 'dded56d34fa1d3f4e3741ecda6a3438e144bfe38d49369231c2f43a7c698bb4a';
+export const LAB_ANALYSIS_CODE_HASH = '2f6f36144f809906ce88f7f817c739635bcb819c27c7cbe2cf46d53712af697d';

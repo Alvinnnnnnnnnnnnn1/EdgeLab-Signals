@@ -11,6 +11,8 @@ import { stakeProfitAUD } from '../alternate-policy/stake-policy';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, OPUS_HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
 import { labMulti, OPUS_MULTI_POLICY } from './multi';
+import { bestPrice, closingFair, priceRowsReader, LAB_PRICE_EVIDENCE, LAB_PRICE_EVIDENCE_HASH } from './prices';
+import { DatabaseSync as PlainReader } from 'node:sqlite';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
 
 export const LAB_MAX_ROWS = 100_000;
@@ -23,6 +25,9 @@ export interface LabPick extends ComparisonPick {
   player: string; prop: string; line: number; bookmaker: string; market: string; settledAt: string | null; units: number | null; stakeProfitAUD: number | null;
   /** Legacy A and B only: the original bounded paper allocation on the strategy's own balance (cents). */
   allocationStakeCents?: number;
+  /** Amendment 7 price evidence (null when the prices are not stored): the best price at the moment taken, flat units at it,
+   * the closing fair probability and the EV at the closing market price. */
+  bestOdds?: number | null; bestBook?: string | null; bestUnits?: number | null; closeFair?: number | null; marketCLV?: number | null;
 }
 const toRow = (r: any): Row => ({ strategy: r.strategy, family: String(r.family_key), evaluationId: String(r.evaluation_id), eventId: String(r.event_id), slate: String(r.slate), atMs: Number(r.at_ms), startsMs: Number(r.starts_ms), odds: Number(r.odds), side: r.side, shrunkEV: r.shrunk_ev ?? null, conservativeEV: r.conservative_ev ?? null, claimed: r.claimed ?? null });
 
@@ -80,6 +85,7 @@ export function selectPicks(rows: readonly Row[], slateCounts: Map<string, GateC
 }
 
 const memo = new Map<string, { until: number; result: Result | null; settledAt: string | null; clv: number | null }>();
+const priceMemo = new Map<string, { best: { odds: number; book: string } | null; close: number | null; final: boolean }>();
 const flatUnits = (odds: number, r: Result | null) => r === 'won' ? odds - 1 : r === 'lost' ? -1 : r ? 0 : null;
 const SETTLE_FALLBACK_MS = 3 * 3600000;
 
@@ -125,6 +131,8 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
   }
   const slates = [...new Set(data.counts.map(c => c.slate))].sort(), atMs = ms(at), selected = selectPicks(data.rows, slateCounts, atMs);
   const reader = signals && existsSync(signals) ? outcomeReader(signals, at) : null, today = melbourneDay(at);
+  const priceDb = signals && existsSync(signals) ? new PlainReader(signals, { readOnly: true }) : null; priceDb?.exec('PRAGMA busy_timeout=200');
+  const priceRows = priceDb ? priceRowsReader(priceDb as any) : null;
   try {
     const outcome = (r: Row, q: Quote) => {
       const hit = memo.get(r.evaluationId); if (hit && hit.until > Date.now()) return hit;
@@ -132,13 +140,22 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       if (value.result && value.clv !== null) memo.set(r.evaluationId, value);
       return value;
     };
+    // Amendment 7: best price at the moment taken and the closing fair price, memoised once the game has started.
+    const prices = (r: Row, q: Quote) => {
+      const hit = priceMemo.get(r.evaluationId); if (hit?.final) return hit;
+      let value: { best: { odds: number; book: string } | null; close: number | null; final: boolean } = { best: null, close: null, final: false };
+      try { const rows = priceRows?.(q) ?? []; if (rows.length) { const b = bestPrice(rows, q, new Date(r.atMs).toISOString()); value = { best: { odds: b.odds, book: b.book }, close: atMs >= r.startsMs ? closingFair(rows, q)?.fair ?? null : null, final: atMs >= r.startsMs }; } } catch { /* prices unavailable: stays null */ }
+      if (value.final) { if (priceMemo.size > 50000) priceMemo.clear(); priceMemo.set(r.evaluationId, value); }
+      return value;
+    };
     const picks = new Map<LabStrategyId, LabPick[]>();
     for (const s of LAB_STRATEGIES) {
       const list: LabPick[] = [];
       for (const r of selected.get(s.id) ?? []) {
         const q = data.quotes.get(r.evaluationId); if (!q) continue;
-        const o = outcome(r, q), at = new Date(r.atMs).toISOString();
-        list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop });
+        const o = outcome(r, q), at = new Date(r.atMs).toISOString(), pe = prices(r, q), bestOdds = pe.best && pe.best.odds > r.odds ? pe.best.odds : r.odds;
+        list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop,
+          bestOdds: pe.best ? bestOdds : null, bestBook: pe.best ? (bestOdds > r.odds ? pe.best.book : q.bookmaker) : null, bestUnits: pe.best ? flatUnits(bestOdds, o.result) : null, closeFair: pe.close, marketCLV: pe.close === null ? null : r.odds * pe.close - 1 });
       }
       const staked = labAssignStakes(list);
       picks.set(s.id, staked.map(p => ({ ...p, stakeProfitAUD: stakeProfitAUD(p.stakeAUD, p.units) })));
@@ -162,6 +179,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         suggestedStakeBalanceAUD: eq.balanceAUD, meanCLV: m.meanCLV, clvN: m.clvN, clvCI95: m.clvCI95, clvP: m.clvTest.p, holmAdjustedP: s.control ? null : adjusted[s.id] ?? null, maxDrawdown: m.maxDrawdown,
         status: s.control ? (cps.some(c => c.reached) ? `${Math.max(...cps.filter(c => c.reached).map(c => c.n))} reached` : 'collecting') : reviewStatus(cps, promotion),
         checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
+        priceEvidence: priceEvidence(list), daily: dailyPerformance(list),
       };
     });
     // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
@@ -174,9 +192,10 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       storage: { perSlate: days, alertBytesPerDay: LAB_STORAGE_ALERT_BYTES_PER_DAY, alert: days.some(d => d.bytes > LAB_STORAGE_ALERT_BYTES_PER_DAY), latestBytes: days.at(-1)?.bytes ?? null, basis: 'estimated stored bytes of pick rows (text lengths, 8 per number, record and index overhead) plus the gate-count aggregate rows' },
       multi,
       opusMulti,
+      priceEvidencePolicy: { version: LAB_PRICE_EVIDENCE.version, hash: LAB_PRICE_EVIDENCE_HASH },
       picksByStrategy: picks,
     };
-  } finally { reader?.close(); }
+  } finally { reader?.close(); priceDb?.close(); }
 }
 function mergeAll(xs: GateCounts[]) { return xs.reduce((a, b) => mergeCounts(a, b), { evaluations: 0, passes: 0, newPicks: 0, gates: {}, nearMiss: {}, bytes: 0, firstStartMs: null, lastAt: null } as GateCounts); }
 
@@ -206,4 +225,27 @@ export function labLedger(id: string, from: string, to: string, at = new Date().
   const row = d.strategies.find(x => x.id === s.id)!;
   return { strategy: s.id, name: s.name, rule: s.rule, policyHash: LAB_POLICY_HASHES[s.id], from, to, count: list.length, limit: LEDGER_LIMIT, picks: list.slice(0, LEDGER_LIMIT).map(ledgerRow), equity: row.equity, gateCounts: row.gateCounts, checkpoints: row.checkpoints, promotion: row.promotion };
 }
-export const ledgerRow = (p: LabPick) => ({ id: p.id, at: p.at, slate: p.slate, startsAt: p.startsAt, player: p.player, prop: p.prop, market: p.market, side: p.side, line: p.line, bookmaker: p.bookmaker, odds: p.odds, claimed: p.claimed, shrunkEV: p.shrunkEV, conservativeEV: p.conservativeEV, result: p.result, flatUnits: p.units, clv: p.clv, suggestedStakeAUD: p.stakeAUD, stakeProfitAUD: p.stakeProfitAUD });
+export const ledgerRow = (p: LabPick) => ({ bestOdds: p.bestOdds ?? null, bestBook: p.bestBook ?? null, bestUnits: p.bestUnits ?? null, closeFair: p.closeFair ?? null, marketCLV: p.marketCLV ?? null, id: p.id, at: p.at, slate: p.slate, startsAt: p.startsAt, player: p.player, prop: p.prop, market: p.market, side: p.side, line: p.line, bookmaker: p.bookmaker, odds: p.odds, claimed: p.claimed, shrunkEV: p.shrunkEV, conservativeEV: p.conservativeEV, result: p.result, flatUnits: p.units, clv: p.clv, suggestedStakeAUD: p.stakeAUD, stakeProfitAUD: p.stakeProfitAUD });
+
+/** Amendment 7: each strategy's results at the best price on offer when taken, and against the closing market price. */
+export function priceEvidence(list: readonly LabPick[]) {
+  const priced = list.filter(p => p.bestOdds != null), decided = priced.filter(p => p.bestUnits != null), closed = list.filter(p => p.marketCLV != null);
+  const mean = (x: number[]) => x.length ? x.reduce((a, b) => a + b, 0) / x.length : null;
+  return {
+    pricedPicks: priced.length, improvedPicks: priced.filter(p => p.bestOdds! > p.odds + 1e-9).length,
+    meanPriceGain: mean(priced.map(p => p.bestOdds! / p.odds - 1)),
+    takenUnits: decided.reduce((n, p) => n + (p.units ?? 0), 0), bestUnits: decided.reduce((n, p) => n + (p.bestUnits ?? 0), 0), decided: decided.length,
+    marketCLV: mean(closed.map(p => p.marketCLV!)), marketCLVN: closed.length, beatClosePct: closed.length ? closed.filter(p => p.marketCLV! > 0).length / closed.length * 100 : null,
+  };
+}
+
+/** Daily performance per strategy (Melbourne slate): picks, record, flat units at the taken and best price, and stake P/L. */
+export function dailyPerformance(list: readonly LabPick[]) {
+  const by = new Map<string, LabPick[]>();
+  for (const p of list) (by.get(p.slate) ?? by.set(p.slate, []).get(p.slate)!).push(p);
+  return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([slate, ps]) => ({
+    slate, picks: ps.length, won: ps.filter(p => p.result === 'won').length, lost: ps.filter(p => p.result === 'lost').length, pending: ps.filter(p => p.result === null).length,
+    units: Math.round(ps.reduce((n, p) => n + (p.units ?? 0), 0) * 100) / 100, bestUnits: ps.some(p => p.bestUnits != null) ? Math.round(ps.reduce((n, p) => n + (p.bestUnits ?? p.units ?? 0), 0) * 100) / 100 : null,
+    stakeProfitAUD: Math.round(ps.reduce((n, p) => n + (p.stakeProfitAUD ?? 0), 0) * 100) / 100,
+  }));
+}
