@@ -10,6 +10,7 @@ import { paperAllocation } from '../shadow-models/allocation';
 import { stakeProfitAUD } from '../alternate-policy/stake-policy';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
+import { labMulti } from './multi';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
 
 export const LAB_MAX_ROWS = 100_000;
@@ -162,10 +163,13 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
       };
     });
+    // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
+    const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
       storage: { perSlate: days, alertBytesPerDay: LAB_STORAGE_ALERT_BYTES_PER_DAY, alert: days.some(d => d.bytes > LAB_STORAGE_ALERT_BYTES_PER_DAY), latestBytes: days.at(-1)?.bytes ?? null, basis: 'estimated stored bytes of pick rows (text lengths, 8 per number, record and index overhead) plus the gate-count aggregate rows' },
+      multi,
       picksByStrategy: picks,
     };
   } finally { reader?.close(); }

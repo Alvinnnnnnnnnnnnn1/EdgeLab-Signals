@@ -79,5 +79,6 @@ export function readerLab(params: URLSearchParams) {
   return {
     paused, available: true, since: d.since, policyHash: d.policyHash, ...stake, slatesObserved: d.slatesObserved, storage: d.storage,
     strategies: d.strategies.map(({ equity, gateCounts, ...s }) => ({ ...s, equity: equity.slice(-100), gateCounts: { evaluations: gateCounts.evaluations, passes: gateCounts.passes, newPicks: gateCounts.newPicks } })),
+    multi: { ...d.multi, days: d.multi.days.slice(0, 120) },
   };
 }
