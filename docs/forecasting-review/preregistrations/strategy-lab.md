@@ -172,3 +172,48 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `2f6f36144f809906ce88f7f817c739635bcb819c27c7cbe2cf46d53712af697d`.
   - The hashes of strategies 1–22 are unchanged.
 - Paper only; live issuance stays paused.
+
+**Amendment 8 (25 December 2026, owner request): stake sizes compared, two Opus strategies, earlier full-slate price checks, plain-English page guide.** The owner asked for stake versions that take more risk while protecting the balance, an Opus strategy built for frequent wins and steady profit, and full use of the Odds API allowance.
+
+- **Stake sizes compared** (`lab-stake-variants/1`, `src/strategy-lab/stake-variants.ts`, hash `a338b40d8a6ff1e9b753efb3653b9faa51fcf610ede0a6988f2c021052e213e1`).
+  - Derived when the Lab is read and never stored. Picks and results are unchanged; only the stake sizes differ.
+  - Each strategy is shown under three sizes, each from its own A$5,000, run in time order (stake at registration, profit at the official final, or tip + 3 hours when its time is unknown):
+    - **Flat $10.**
+    - **Current:** the Lab suggested stake (`lab-suggested-stake/2`).
+    - **Aggressive earned:** ½ Kelly on the strategy's own conservative EV at its current balance, times an earned multiplier.
+  - **Earned multiplier:** taken from the strategy's own mean result against the closing fair price (Amendment 7), counting only picks whose games had started before the pick. With fewer than 30 such picks it is 1×. Otherwise it is 3× when the mean is at least +2%, 2× at 0% or more, 1× at −3% or more, and 0.5× below that.
+  - **Limits:** at most 3% of the balance on one pick and 10% on one slate (a pick that does not fit is cut to the room left, or skipped below $10). At least $10, rounded to $5. Stakes halve while the balance is more than 20% below its peak.
+  - Reporting only. Flat 1-unit results stay the review measure, and the checkpoints, Holm tests and promotion criteria are unchanged.
+- **24 Opus · Price + model** (`5a2cab5f104d84252e50269e7dcd4abeaab480553b6f3652ba4ade68d29c7791`). Price + model (16) on the Opus v2 forecaster:
+  - The Opus probability is pulled 80% towards the other books' consensus (w = 0.2) and must still show EV above 0.
+  - The price must beat the consensus by at least 1%.
+  - Injury holds, data checks, standard lines and odds of at least 1.75 are kept.
+- **25 Opus · Steady winner** (`7fd51308dc95019e503a2fcd12434f974834da1bcb684dfcae195fb50c2bf2d6`). Built for a high hit rate:
+  - The consensus of at least 3 other books gives the side at least 53% (`LAB_LIKELY_WINNER`).
+  - The price is no worse than that consensus (EV ≥ 0, `LAB_CONSENSUS_EDGE`) and is the best on offer (`LAB_BEST_PRICE`).
+  - The Opus probability is no more than 5 points below the consensus (`LAB_OPUS_AGREES`), and the Opus median is on the bet's side.
+  - Injury holds, data checks, standard lines and odds of at least 1.75 are kept.
+  - **Disclosure:** the thresholds were set after a retrospective replay of 1–24 December prices (35,876 graded main-line quotes, 19,690 with a 3-book consensus). A first design (consensus ≥ 55% and Opus ≥ consensus + 3 points) would have made only 10 bets in 9 days, so Opus became a veto rather than a requirement. In that replay the chosen rule made 81 bets with a 60.5% hit rate and +12.1% flat ROI. That is in-sample, retrospective evidence only, and is never used for review or promotion. The strategy's checkpoints count from its own start.
+- **Both new strategies:**
+  - They join the Opus Holm family, which becomes 7.
+  - Each has its own A$5,000 paper balance and the Lab stake rule.
+  - They also supply legs to the Opus 3-leg multi, which becomes `opus-multi/2`; it had no graded slate before this change.
+- **Earlier full-slate price checks** (`lab-slate-checkpoints/2`). In addition to 09:00 and 11:00 Melbourne on the slate date, each M2 fixture gets checks at 19:00 and 23:00 Melbourne the evening before and at 05:00 on the slate date.
+  - **Why:** among 266,386 stored standard prices since 1 December, the share at least 3% better than the closing fair price was:
+
+    | When the price was quoted | Share ≥ 3% better than the close |
+    |---|---|
+    | 8+ hours before tip | 1.8% |
+    | 4–8 hours before | 1.1% |
+    | 2–4 hours before | 1.05% |
+    | 15–60 minutes before | 0.4–0.55% |
+
+  - **Same rules as the existing checks:** a 20-minute window, at least 10 minutes before tip, paper only, never issued, and the same per-fixture strategy and fixture-proof refresh.
+  - **Grant:** a check runs only when the owner's grant lists its key, so a grant reissue listing `C-1900`, `C-2300` and `C-0500` is an owner-approved scope change.
+  - **Unchanged:** the Odds API limits (600 credits and 120 requests a day, 18,000 credits and 3,000 requests a month, a 2,000-credit reserve) and the M2 policy hash.
+- **Page guide:** both Lab tabs open with "How to read this page", which explains every measure in plain English. Column names were made plain. Reporting only.
+- **Hashes:**
+  - The Lab policy hash becomes `8c88dece909cf0d8cc8581101b8d6b9c37253ad101b9d79d5ec77ffc91869f68`.
+  - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `e5476a31bbad7444e2a9e4ab7ccdde08726c3d7aafbb285ee26cafd479264b3e`.
+  - The hashes of strategies 1–23 are unchanged.
+- Paper only; live issuance stays paused. Promotion of any strategy still needs §4 and the owner's approval.

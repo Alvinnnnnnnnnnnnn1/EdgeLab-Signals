@@ -23,13 +23,15 @@ test('checkpoint times follow Melbourne wall clock on the slate date, across day
   assert.ok(isLabCheckpoint('C-0900') && !isLabCheckpoint('T-120'));
 });
 
-test('M2 fixtures get the 09:00 and 11:00 checks only when the grant lists them, and only 10+ minutes before tip; idempotent', () => {
+test('M2 fixtures get the full-slate checks (19:00 and 23:00 the evening before, 05:00, 09:00, 11:00) only when the grant lists them, and only 10+ minutes before tip; idempotent', () => {
   const s = new Store(':memory:');
   try {
     begin(s, grant); put(s, event(1, '2026-12-12T03:30:00.000Z')); put(s, event(2, '2026-12-12T00:05:00.000Z')); put(s, event(3, '2026-12-11T22:05:00.000Z'));
     seedAU(s, grant, at); const first = jobs(s);
-    assert.deepEqual(first.map(j => [j.event_id, j.stage]), [['TEST-ONLY-CP-1', 'C-0900'], ['TEST-ONLY-CP-1', 'C-1100'], ['TEST-ONLY-CP-2', 'C-0900']], '11:05 tip has no 11:00 check; 09:05 tip has neither');
-    assert.ok(first.every(j => JSON.parse(j.body).researchOnly === true && JSON.parse(j.body).labCheckpoint === 'lab-slate-checkpoints/1'));
+    assert.deepEqual(first.map(j => [j.event_id, j.stage]), [['TEST-ONLY-CP-1', 'C-0500'], ['TEST-ONLY-CP-1', 'C-0900'], ['TEST-ONLY-CP-1', 'C-1100'], ['TEST-ONLY-CP-1', 'C-1900'], ['TEST-ONLY-CP-1', 'C-2300'], ['TEST-ONLY-CP-2', 'C-0500'], ['TEST-ONLY-CP-2', 'C-0900'], ['TEST-ONLY-CP-2', 'C-1900'], ['TEST-ONLY-CP-2', 'C-2300'], ['TEST-ONLY-CP-3', 'C-0500'], ['TEST-ONLY-CP-3', 'C-1900'], ['TEST-ONLY-CP-3', 'C-2300']], '11:05 tip has no 11:00 check; 09:05 tip has neither');
+    assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-1900')).toISOString(), '2026-12-11T08:00:00.000Z', '19:00 AEDT the evening before');
+    assert.equal(new Date(checkpointDue('2027-01-01T01:30:00.000Z', 'C-2300')).toISOString(), '2026-12-31T12:00:00.000Z', 'across a month and year end');
+    assert.ok(first.every(j => JSON.parse(j.body).researchOnly === true && JSON.parse(j.body).labCheckpoint === 'lab-slate-checkpoints/2'));
     assert.equal(s.db.prepare("SELECT count(*) n FROM recurring_market_jobs WHERE stage LIKE 'T-%'").get()!.n, 12, 'the four regular windows are unchanged');
     seedAU(s, grant, '2026-12-11T06:05:00.000Z'); assert.deepEqual(jobs(s), first);
   } finally { s.close(); }

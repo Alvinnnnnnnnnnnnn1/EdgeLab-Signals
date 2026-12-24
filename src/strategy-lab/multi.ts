@@ -27,9 +27,10 @@ export const MULTI_POLICY_HASH = hash(MULTI_POLICY);
 /** Amendment 6: the same multi on the Opus v2 challengers' legs, one per tab. Its own A$5,000 balance; first slate 25 Dec 2026. */
 export const OPUS_MULTI_POLICY = Object.freeze({
   ...MULTI_POLICY,
-  version: 'opus-multi/1',
+  version: 'opus-multi/2',
   name: 'Opus 3-leg multi',
-  legsFrom: ['opus-no-injury-holds', 'opus-unders-only', 'opus-legacy-a-v2', 'opus-no-pessimistic', 'opus-model-30'] as const,
+  // Amendment 8: the two new Opus strategies also supply legs (before the multi's first graded slate).
+  legsFrom: ['opus-no-injury-holds', 'opus-unders-only', 'opus-legacy-a-v2', 'opus-no-pessimistic', 'opus-model-30', 'opus-price-model', 'opus-steady'] as const,
   firstSlate: '2026-12-25',
 });
 export const OPUS_MULTI_POLICY_HASH = hash(OPUS_MULTI_POLICY);

@@ -11,6 +11,7 @@ import { stakeProfitAUD } from '../alternate-policy/stake-policy';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, OPUS_HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
 import { labMulti, OPUS_MULTI_POLICY } from './multi';
+import { stakeVariants, LAB_STAKE_VARIANTS, LAB_STAKE_VARIANTS_HASH } from './stake-variants';
 import { bestPrice, closingFair, priceRowsReader, LAB_PRICE_EVIDENCE, LAB_PRICE_EVIDENCE_HASH } from './prices';
 import { DatabaseSync as PlainReader } from 'node:sqlite';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
@@ -179,12 +180,12 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         suggestedStakeBalanceAUD: eq.balanceAUD, meanCLV: m.meanCLV, clvN: m.clvN, clvCI95: m.clvCI95, clvP: m.clvTest.p, holmAdjustedP: s.control ? null : adjusted[s.id] ?? null, maxDrawdown: m.maxDrawdown,
         status: s.control ? (cps.some(c => c.reached) ? `${Math.max(...cps.filter(c => c.reached).map(c => c.n))} reached` : 'collecting') : reviewStatus(cps, promotion),
         checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
-        priceEvidence: priceEvidence(list), daily: dailyPerformance(list),
+        priceEvidence: priceEvidence(list), daily: dailyPerformance(list), stakeVariants: stakeVariants(list),
       };
     });
     // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
     const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-a-v2') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
-    // Amendment 6: the Opus tab's own multi, from the five Opus challengers' legs.
+    // Amendment 6: the Opus tab's own multi, from the Opus challengers' legs.
     const opusMulti = labMulti(OPUS_MULTI_POLICY.legsFrom.flatMap(id => picks.get(id) ?? []), slates, OPUS_MULTI_POLICY);
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
@@ -193,6 +194,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       multi,
       opusMulti,
       priceEvidencePolicy: { version: LAB_PRICE_EVIDENCE.version, hash: LAB_PRICE_EVIDENCE_HASH },
+      stakeVariantsPolicy: { version: LAB_STAKE_VARIANTS.version, hash: LAB_STAKE_VARIANTS_HASH },
       picksByStrategy: picks,
     };
   } finally { reader?.close(); priceDb?.close(); }
