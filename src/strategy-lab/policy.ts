@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -34,7 +34,7 @@ export interface LabStrategy {
   readonly weight: number | null;
   readonly conservativeGate: boolean;
   /** 'consensus': the other bookmakers' median fair price decides (Lab amendment 2); 'consensus-model': the model shrunk towards it. */
-  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus' | 'consensus-sharp';
+  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus' | 'consensus-sharp' | 'opus-consensus';
   readonly minShrunkEV: number | null;
   readonly side: 'under' | null;
   readonly ignoreInjuryHolds: boolean;
@@ -60,6 +60,10 @@ export interface LabStrategy {
   /** Amendment 7 only: at least this many other books in the consensus, and the best-price rule it uses. */
   readonly minConsensusBooks?: number;
   readonly bestPrice?: string;
+  /** Amendment 8 only (Opus consensus rules): the consensus must give the side at least this probability, and the Opus
+   * probability must be at least the consensus plus this margin (negative: Opus may sit this far below, a veto only). */
+  readonly minConsensusProb?: number;
+  readonly opusMargin?: number;
 }
 
 const base = {
@@ -143,6 +147,13 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'sharp-consensus', n: 23, name: 'Sharp consensus', weight: null, conservativeGate: false, probability: 'consensus-sharp', minConsensusEV: 0.04, modelVeto: 0.05, minConsensusBooks: 3, bestPrice: LAB_PRICE_EVIDENCE_HASH,
     rule: 'Price edge made stricter: at least three other bookmakers in the consensus (their median de-vigged two-sided price at the same line, quoted within 15 minutes), an EV of at least 4% at this price, and this price must be the best any tracked bookmaker offers for the side and line at that moment. The model only vetoes (median on the bet’s side, probability no more than 5 points below the consensus). Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
     tests: 'Whether taking only the best price against a broad consensus is profitable, and beats the closing price.' },
+  // Amendment 8 (owner request of 25 Dec 2026): two more Opus strategies built on the market consensus.
+  { ...base, id: 'opus-price-model', n: 24, name: 'Opus · Price + model', group: 'opus', mirrors: 'price-model', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: 0.2, conservativeGate: false, minConsensusEV: 0.01,
+    rule: 'Price + model (strategy 16) on the Opus v2 forecaster: the Opus probability pulled 80% towards the other bookmakers’ consensus (w = 0.2) must still show EV above 0, and the price must beat that consensus by at least 1%. Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
+    tests: 'Whether the v2 forecaster improves Price + model, the only strategy at or above the closing price so far.' },
+  { ...base, id: 'opus-steady', n: 25, name: 'Opus · Steady winner', group: 'opus', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: null, conservativeGate: false, minConsensusEV: 0, minConsensusBooks: 3, minConsensusProb: 0.53, opusMargin: -0.05, bestPrice: LAB_PRICE_EVIDENCE_HASH,
+    rule: 'Built to win often: only sides the market itself makes the likelier result (the consensus of at least three other books gives at least 53%), at a price no worse than that consensus (EV ≥ 0) and the best on offer, where the Opus forecaster does not disagree (its probability no more than 5 points below the consensus, its median on the bet’s side). Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
+    tests: 'Whether picking only likely winners that both the market and the v2 forecaster back gives a high hit rate with steady profit.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -198,6 +209,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '97768541168adf8fa54695f08e6e0321fdbedc61fdd6797773fabcd6c41407cd';
+export const LAB_PREREGISTRATION_HASH = '709b3375d2cd089dcad12b427dc5ce7e1b3e2c7e023a661714327a1cc77bb7a2';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '2f6f36144f809906ce88f7f817c739635bcb819c27c7cbe2cf46d53712af697d';
+export const LAB_ANALYSIS_CODE_HASH = 'e5476a31bbad7444e2a9e4ab7ccdde08726c3d7aafbb285ee26cafd479264b3e';

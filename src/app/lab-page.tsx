@@ -18,9 +18,9 @@ const resultText = (r: string | null) => r === null ? 'Pending' : r[0].toUpperCa
 export type LabGroup = 'current' | 'opus';
 const TAB = {
   current: { eyebrow: 'CURRENT FORECASTER', title: 'Strategy Lab: current forecaster', base: '/', multiSource: 'Legacy A and B picks',
-    description: 'Fixed paper strategies on the current forecaster (M1 minutes and the projection engine), judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed.' },
-  opus: { eyebrow: 'OPUS V2 CHALLENGER', title: 'Opus v2 challenger', base: '/opus', multiSource: 'the five Opus strategies’ picks',
-    description: 'The five best current strategies, repeated on the audited Opus v2 forecaster: history from every season and team, teammate-absence minutes, a wider minutes spread and shrunk dispersion. Same rules, gates and sizing as the strategy each mirrors, on the same quotes, from 25 December 2026. Paper only: nothing is issued, delivered or placed.' },
+    description: 'Each row is a fixed betting rule run on paper against real bookmaker prices, using the current forecaster to estimate each player’s chances. Every rule takes at most one bet per player, stat and game, is graded on the official box score, and has its own pretend A$5,000. Nothing is a real bet.' },
+  opus: { eyebrow: 'OPUS V2 CHALLENGER', title: 'Opus v2 challenger', base: '/opus', multiSource: 'the Opus strategies’ picks',
+    description: 'The same idea with the improved Opus v2 forecaster (it uses every past season, adjusts minutes when teammates are out and is better calibrated). Five rows copy the best current rules exactly, so any difference comes from the forecaster; two more are new Opus rules built on the bookmakers’ consensus. From 25 December 2026. Paper only.' },
 } as const;
 
 export async function LabPage({ searchParams, group }: { searchParams: Promise<Query>; group: LabGroup }) {
@@ -30,6 +30,7 @@ export async function LabPage({ searchParams, group }: { searchParams: Promise<Q
     <div className="notice warning" role="status"><strong>PAUSED: no live picks or Telegram.</strong> Live issuance has been paused since the owner decision of {LIVE_PAUSE_DECISION.ownerDecision}. Every earlier pick, grade and record is kept, and the live rollback trigger is suspended while paused. Prices are still acquired on the existing schedule and every quote is still evaluated; the strategies below decide on those evaluations, on paper only.{pause?.source === 'decision-file-unreadable' ? ' (Pause file unreadable: failing closed.)' : ''}</div>
     {overdue?.length ? <div className="notice warning" role="alert"><strong>Box scores overdue: {overdue.length} finished {overdue.length === 1 ? 'game has' : 'games have'} no box score {STALE_HISTORY.alertAfterMinutes / 60} hours or more after the estimated finish.</strong> Players in those teams’ next games are held from every strategy (LAB_PREVIOUS_GAME_NOT_LOADED) until they load. {overdue.slice(0, 6).map(g => `${g.game} (${time(g.startsAt)}, ${g.hoursOverdue} h overdue)`).join('; ')}{overdue.length > 6 ? `; and ${overdue.length - 6} more` : ''}.</div> : null}
     <Heading eyebrow={t.eyebrow} title={t.title} description={t.description} tag="Paper" />
+    <HowToRead />
     {!d.available ? <section className="panel padded"><div className="section-title"><h2>The strategies</h2><span>Waiting for the first slate</span></div>
       <p className="note muted">No picks yet. Results appear after the first market evaluation since deployment. Each strategy below decides on the same prices.</p>
       <div className="strategy-grid">{LAB_STRATEGIES.filter(s => !LAB_RETIRED[s.id] && (s.group ?? 'current') === group).map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}{LAB_RETIRED[s.id] && <span className="tag">Retired</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
@@ -39,11 +40,12 @@ export async function LabPage({ searchParams, group }: { searchParams: Promise<Q
         <p className="note">Since {d.since.slice(0, 10)} · {d.slatesObserved} slate{d.slatesObserved === 1 ? '' : 's'} evaluated. Click a column to sort, or a strategy for its picks, equity curve and gate counts. Flat units are primary; the suggested stake is ¼ Kelly on the strategy’s own conservative EV at a fixed $2,000 notional, sized per pick between $10 and $150, with no game or day limit. Legacy A and B also keep their original allocation as their paper balance.</p>
         <LabTable rows={d.strategies.filter(s => !s.retired).map(toView)} selected={selected} base={t.base} />
         <p className="note muted">Retired strategies ({d.strategies.filter(s => s.retired).map(s => s.name).join(', ') || 'none'}) are under <a className="inline-link" href="/models#retired-lab">Other models</a>.</p>
-        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'opus' ? 'the five Opus strategies, a family of their own' : `the ${HOLM_FAMILY.length} non-control strategies`}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
+        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'opus' ? 'the Opus strategies, a family of their own' : `the ${HOLM_FAMILY.length} non-control strategies`}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
         <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
       </section>
       <DailyGrid d={d} base={t.base} />
       <PriceEvidence d={d} />
+      <StakeVariants d={d} />
       {group === 'opus' && <OpusComparison all={all} />}
       <MultiSection m={group === 'opus' ? d.opusMulti : d.multi} source={t.multiSource} />
       {selected && <Detail d={d} id={selected} />}
@@ -145,6 +147,39 @@ function PriceEvidence({ d }: { d: LabData }) {
     <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Picks priced</th><th>Better price elsewhere</th><th>Mean price gain</th><th>Flat units taken</th><th>At best price</th><th>Mean vs close</th><th>Beat the close</th></tr></thead><tbody>
       {rows.map(s => { const e = s.priceEvidence; return <tr key={s.id}><td>{s.n}. {s.name}</td><td>{e.pricedPicks}</td><td>{e.pricedPicks ? `${e.improvedPicks} (${Math.round(e.improvedPicks / e.pricedPicks * 100)}%)` : '—'}</td><td className={tone(e.meanPriceGain)}>{pct(e.meanPriceGain)}</td>
         <td className={tone(e.takenUnits)}>{e.decided ? units(e.takenUnits) : '—'}</td><td className={tone(e.bestUnits)}>{e.decided ? units(e.bestUnits) : '—'}</td><td className={tone(e.marketCLV)}>{pct(e.marketCLV)}<small>{e.marketCLVN} with a close</small></td><td>{e.beatClosePct === null ? '—' : `${e.beatClosePct.toFixed(0)}%`}</td></tr>; })}
+    </tbody></table></div>
+  </section>;
+}
+
+/** Plain-English guide to every measure on the page. */
+function HowToRead() {
+  return <details className="panel padded how-to-read"><summary><strong>How to read this page</strong> (what every number means)</summary>
+    <ul className="glossary">
+      <li><strong>Paper only.</strong> Nothing here is a real bet. Each strategy is a fixed rule applied to real bookmaker prices, graded on the official box scores, with its own pretend A$5,000.</li>
+      <li><strong>Units won (1 per bet).</strong> Profit if every pick were the same 1-unit bet: a win at odds 1.90 is +0.90, a loss is −1. The fairest way to compare strategies, so it is the main score.</li>
+      <li><strong>Return per bet.</strong> Units won divided by the number of settled picks (+5% means 5 cents profit per dollar per bet).</li>
+      <li><strong>Profit ($), Return on $ staked, Balance.</strong> The same picks with the suggested stake ($10–$150, larger when the edge looks larger). Balance = $5,000 + profit.</li>
+      <li><strong>Expected vs actual win %.</strong> How often the strategy expected to win against how often it did. Expected well above actual means the model is too confident.</li>
+      <li><strong>Price vs same book’s close (CLV).</strong> The odds taken against that bookmaker’s last odds before tip. Positive means the price was better than where it closed.</li>
+      <li><strong>Vs close (market).</strong> The odds taken against the fair closing price of all bookmakers. Positive means the bet was good value at the close, the best early sign of a real edge, long before win/loss is reliable.</li>
+      <li><strong>Best price.</strong> The highest odds any tracked bookmaker offered for the same bet at that moment.</li>
+      <li><strong>Review status.</strong> Pre-set checkpoints at 50, 100 and 250 settled picks. A strategy is only put forward for live use at 250 picks, if its results hold up after a correction for testing many strategies at once (Holm), and only with the owner’s approval.</li>
+      <li><strong>Small samples.</strong> Under about 100 settled picks, results are mostly luck. Watch the trend, not one day.</li>
+    </ul>
+  </details>;
+}
+
+/** Amendment 8: the same picks under three stake sizes, each from its own A$5,000. */
+function StakeVariants({ d }: { d: LabData }) {
+  const rows = d.strategies.filter(s => !s.retired);
+  return <section className="panel padded" id="stakes"><h2>Stake sizes compared</h2>
+    <p className="note">The same picks and results under three ways of sizing bets, each starting from its own pretend $5,000. <strong>Flat $10</strong>: $10 on everything. <strong>Current</strong>: the suggested stake used elsewhere on this page. <strong>Aggressive earned</strong>: bigger bets (half-Kelly on the current balance) that grow to 2× or 3× only once a strategy has beaten the closing price over 30+ picks, and shrink to 0.5× if it is well behind the close; never more than 3% of the balance on one pick or 10% on one day, and halved while the balance is more than 20% below its best. Bigger stakes only help a strategy that has a real edge; on one without, they lose faster.</p>
+    <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Flat $10: balance</th><th>Current: balance</th><th>Aggressive earned: balance</th><th>Earned: average bet</th><th>Earned: biggest drop</th><th>Earned: multiplier now</th></tr></thead><tbody>
+      {rows.map(s => { const v = s.stakeVariants; return <tr key={s.id}><td>{s.n}. {s.name}</td>
+        <td className={tone(v.flat.profitAUD)}>{aud(v.flat.balanceAUD)}<small>{aud(v.flat.profitAUD, 2)}</small></td>
+        <td className={tone(v.current.profitAUD)}>{aud(v.current.balanceAUD)}<small>{aud(v.current.profitAUD, 2)}</small></td>
+        <td className={tone(v.earned.profitAUD)}><strong>{aud(v.earned.balanceAUD)}</strong><small>{aud(v.earned.profitAUD, 2)}</small></td>
+        <td>{v.earned.averageStakeAUD === null ? '—' : aud(v.earned.averageStakeAUD)}</td><td>{v.earned.maxDrawdownPct.toFixed(1)}%</td><td>{v.earned.multiplier}×</td></tr>; })}
     </tbody></table></div>
   </section>;
 }

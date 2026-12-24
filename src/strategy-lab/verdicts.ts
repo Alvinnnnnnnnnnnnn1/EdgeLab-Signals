@@ -81,6 +81,7 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
       continue;
     }
     if (s.probability === 'opus') { out[s.id] = opusVerdict(s, x); continue; }
+    if (s.probability === 'opus-consensus') { out[s.id] = opusConsensusVerdict(s, x); continue; }
     const n = numbers(s.probability, s.weight), checks: { code: string; pass: boolean }[] = [];
     if (x.alternate && !s.alternates) checks.push({ code: 'LAB_STANDARD_ONLY', pass: false });
     for (const g of x.gates) {
@@ -117,4 +118,26 @@ function opusVerdict(s: (typeof LAB_STRATEGIES)[number], x: LabInputs): LabVerdi
   if (s.side) checks.push({ code: 'LAB_SIDE_' + s.side.toUpperCase(), pass: x.side === s.side });
   const fails = checks.filter(c => !c.pass).map(c => c.code);
   return { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: ev, conservativeEV: cons, claimed: conditional(p) };
+}
+
+/** Amendment 8: Opus rules built on the other bookmakers' consensus. Price + model: the Opus probability shrunk towards the
+ * consensus must show EV > 0 and the price must beat the consensus by the minimum. Steady winner: a consensus favourite the
+ * Opus forecaster backs more strongly, at a fair-or-better price that is the best on offer. Standard lines only. */
+function opusConsensusVerdict(s: (typeof LAB_STRATEGIES)[number], x: LabInputs): LabVerdict {
+  const o = x.opus, c = x.consensus ?? null;
+  if (x.alternate || !o) { const gate = x.alternate ? 'LAB_STANDARD_ONLY' : 'OPUS_PROJECTION_UNAVAILABLE'; return { pass: false, gate, single: gate, shrunkEV: NaN, conservativeEV: NaN, claimed: NaN }; }
+  const checks: { code: string; pass: boolean }[] = [];
+  for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE', 'PROJECTION_ACHIEVABLE_THRESHOLD'].includes(g.code)) checks.push(g);
+  checks.push({ code: 'PROJECTION_ACHIEVABLE_THRESHOLD', pass: o.achievable });
+  const edge = c === null ? NaN : c * x.odds - 1, opusP = conditional(o.raw);
+  checks.push({ code: 'LAB_CONSENSUS_PRICE', pass: c !== null });
+  if (s.minConsensusBooks !== undefined) checks.push({ code: 'LAB_CONSENSUS_BOOKS', pass: c !== null && (x.consensusBooks ?? 0) >= s.minConsensusBooks });
+  checks.push({ code: 'LAB_CONSENSUS_EDGE', pass: c !== null && edge >= s.minConsensusEV! });
+  let ev = edge, claimed = c ?? NaN, cons = edge;
+  if (s.weight !== null) { const p = c === null ? o.raw : towards(o.raw, c, s.weight); ev = unitReturn(x.odds, p).expected; claimed = conditional(p); cons = Math.min(edge, ev); checks.push({ code: 'ALT_MODEL_EV', pass: c !== null && ev > 0 }); }
+  if (s.minConsensusProb !== undefined) checks.push({ code: 'LAB_LIKELY_WINNER', pass: c !== null && c >= s.minConsensusProb });
+  if (s.opusMargin !== undefined) { checks.push({ code: 'LAB_OPUS_AGREES', pass: c !== null && opusP >= c + s.opusMargin }); claimed = c ?? NaN; }
+  if (s.bestPrice !== undefined) checks.push({ code: 'LAB_BEST_PRICE', pass: x.bestOdds != null && x.odds >= x.bestOdds - 1e-9 });
+  const fails = checks.filter(k => !k.pass).map(k => k.code);
+  return { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: ev, conservativeEV: cons, claimed };
 }

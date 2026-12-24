@@ -10,10 +10,10 @@ export interface LabRowView {
 }
 type Key = 'n' | 'name' | 'picks' | 'picksPerSlate' | 'realisedPct' | 'flatUnits' | 'flatROI' | 'stakeProfitAUD' | 'stakeROI' | 'paperBalanceAUD' | 'meanCLV' | 'status';
 const columns: { key: Key; label: string }[] = [
-  { key: 'n', label: '#' }, { key: 'name', label: 'Strategy' }, { key: 'picks', label: 'Picks' }, { key: 'picksPerSlate', label: 'Per slate' },
-  { key: 'realisedPct', label: 'Claimed vs actual' }, { key: 'flatUnits', label: 'Flat units' }, { key: 'flatROI', label: 'Flat ROI' },
-  { key: 'stakeProfitAUD', label: 'Stake P/L' }, { key: 'stakeROI', label: 'Stake ROI' }, { key: 'paperBalanceAUD', label: 'Paper balance' },
-  { key: 'meanCLV', label: 'Mean CLV' }, { key: 'status', label: 'Review' },
+  { key: 'n', label: '#' }, { key: 'name', label: 'Strategy' }, { key: 'picks', label: 'Picks' }, { key: 'picksPerSlate', label: 'Picks a day' },
+  { key: 'realisedPct', label: 'Expected vs actual win %' }, { key: 'flatUnits', label: 'Units won (1 per bet)' }, { key: 'flatROI', label: 'Return per bet' },
+  { key: 'stakeProfitAUD', label: 'Profit ($)' }, { key: 'stakeROI', label: 'Return on $ staked' }, { key: 'paperBalanceAUD', label: 'Balance (from $5,000)' },
+  { key: 'meanCLV', label: 'Price vs same book’s close' }, { key: 'status', label: 'Review status' },
 ];
 const num = (n: number | null | undefined, d = 2) => n === null || n === undefined || !Number.isFinite(n) ? '—' : n.toFixed(d);
 const pctPts = (n: number | null) => n === null ? '—' : `${n.toFixed(1)}%`;
@@ -31,7 +31,7 @@ export function LabTable({ rows, selected, base = '/' }: { rows: LabRowView[]; s
   }), [rows, sort]);
   const header = (c: { key: Key; label: string }) => <th key={c.key} aria-sort={sort.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
     <button type="button" className="sort" onClick={() => setSort(s => ({ key: c.key, dir: s.key === c.key ? (s.dir === 1 ? -1 : 1) : (c.key === 'n' || c.key === 'name' ? 1 : -1) }))}>{c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>;
-  return <div className="table-scroll"><table className="lab-table"><thead><tr>{columns.map(header)}<th>Record (W-L-P)</th></tr></thead><tbody>
+  return <div className="table-scroll"><table className="lab-table"><thead><tr>{columns.map(header)}<th>Won-Lost-Push</th></tr></thead><tbody>
     {sorted.map(r => <tr key={r.id} className={[selected === r.id ? 'selected' : '', r.control ? 'control' : ''].filter(Boolean).join(' ') || undefined}>
       <td className="rank">{r.n}</td>
       <td><a className="inline-link" href={`${base}?strategy=${r.id}#detail`}><strong>{r.name}</strong></a>{r.control && <span className="tag">Control</span>}{r.retired && <span className="tag" title={r.retired.reason}>Retired {r.retired.at}</span>}<small>{r.rule}</small><small className="muted">Tests: {r.tests}</small></td>
@@ -43,7 +43,7 @@ export function LabTable({ rows, selected, base = '/' }: { rows: LabRowView[]; s
       <td className={tone(r.stakeProfitAUD)}>{aud(r.stakeProfitAUD)}</td>
       <td className={tone(r.stakeROI)}>{signedPct(r.stakeROI)}</td>
       <td title={r.paperBalanceBasis}>{aud(r.paperBalanceAUD)}{r.paperBalanceBasis.startsWith('original') && <small>original allocation</small>}</td>
-      <td className={tone(r.meanCLV)}>{signedPct(r.meanCLV)}<small>{r.clvN} with a close</small></td>
+      <td className={tone(r.meanCLV)}>{signedPct(r.meanCLV)}<small>{r.clvN} with a closing price</small></td>
       <td><span className={`badge status-${r.status.replace(/[^a-z0-9]+/gi, '-').toLowerCase()} ${r.status === 'flagged' ? 'good' : ''}`}>{r.status}</span></td>
       <td>{r.record.won}-{r.record.lost}-{r.record.push}{r.record.void ? <small>{r.record.void} void</small> : null}{r.record.pending ? <small>{r.record.pending} pending</small> : null}</td>
     </tr>)}

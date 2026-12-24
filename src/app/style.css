@@ -128,3 +128,8 @@ button:not(.sort):hover{filter:brightness(1.08)}
 .empty{color:var(--faint);border:1px dashed var(--line2);border-radius:12px;padding:20px;text-align:center}
 .fixture-card,.worker-strip>*{background:var(--surface);border-color:var(--line)!important;border-radius:12px}
 .skip:focus{background:var(--accent);color:var(--accent-ink)}
+/* Lab amendment 8: page guide and daily grid */
+.how-to-read summary { cursor: pointer; }
+.how-to-read .glossary { margin: .75rem 0 0; padding-left: 1.1rem; display: grid; gap: .45rem; }
+.how-to-read .glossary li { line-height: 1.45; }
+.daily-grid td small { display: block; opacity: .7; font-size: .75em; }

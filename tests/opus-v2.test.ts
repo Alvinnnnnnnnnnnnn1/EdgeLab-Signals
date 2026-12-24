@@ -65,10 +65,11 @@ test('verdicts: Opus strategies decide on the v2 probability and v2 median; curr
 });
 
 test('policy: five Opus strategies mirror the five best current ones, with their own Holm family and multi', () => {
-  const opus = LAB_STRATEGIES.filter(s => s.group === 'opus');
+  const all = LAB_STRATEGIES.filter(s => s.group === 'opus'), opus = all.filter(s => s.probability === 'opus');
   assert.deepEqual(opus.map(s => s.mirrors), ['no-injury-holds', 'unders-only', 'legacy-a-v2', 'no-pessimistic', 'model-30']);
+  assert.deepEqual(all.filter(s => s.probability === 'opus-consensus').map(s => [s.id, s.mirrors ?? null]), [['opus-price-model', 'price-model'], ['opus-steady', null]], 'amendment 8');
   for (const o of opus) { const m = LAB_STRATEGIES.find(s => s.id === o.mirrors)!; assert.deepEqual([o.weight, o.conservativeGate, o.side, o.ignoreInjuryHolds, o.sizing, o.alternates], [m.weight, m.conservativeGate, m.side, m.ignoreInjuryHolds, m.sizing, false], o.id); assert.ok(o.engine); }
-  assert.deepEqual(OPUS_HOLM_FAMILY, opus.map(s => s.id)); assert.ok(HOLM_FAMILY.every(id => !id.startsWith('opus-')));
+  assert.deepEqual(OPUS_HOLM_FAMILY, all.map(s => s.id)); assert.ok(HOLM_FAMILY.every(id => !id.startsWith('opus-')));
   assert.equal(LAB_POLICY_HASHES.strict.length, 64);
   assert.equal(MULTI_POLICY.version, 'lab-multi/2'); assert.equal(MULTI_POLICY_HASH.length, 64);
   const leg = (i: number, strategy: string): LegInput => ({ id: 'TEST-' + strategy + i, strategy, at: '2026-12-25T22:00:00.000Z', slate: '2026-12-26', fixture: 'TEST-G' + i, startsAt: '2026-12-26T01:00:00.000Z', odds: 1.9, claimed: 0.6, shrunkEV: 0.05, result: 'won', settledAt: '2026-12-26T04:00:00.000Z', player: 'P' + i, prop: 'points', line: 10.5, side: 'over', bookmaker: 'sportsbet' });
