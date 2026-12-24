@@ -5,6 +5,7 @@ import { Heading, percent, time } from './ui';
 import { Tile, units, pct, aud, ci } from './tabs-view';
 import { LabTable, type LabRowView } from './lab-view';
 import { EquityChart } from './equity-chart';
+import { MultiSection } from './multi-view';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
 type Query = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => typeof v === 'string' ? v : undefined;
@@ -29,6 +30,7 @@ export default async function StrategyLab({ searchParams }: { searchParams: Prom
         <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across the 13 non-control strategies. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
         <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
       </section>
+      <MultiSection m={d.multi} />
       {selected && <Detail d={d} id={selected} />}
     </>}
   </div>;
