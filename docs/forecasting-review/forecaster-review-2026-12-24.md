@@ -55,15 +55,20 @@ A fast copy of the engine was checked against the deployed `projectOutput` on 40
   | Bench players | 5.2 | |
   | Starters | 4.0 | |
 
-### F4. Stale data: about a quarter of recent forecasts were missing the player's previous game
-- Share of final pre-game forecasts made before the player's previous game was loaded:
-  - from 25 Nov: 11%
-  - from 5 Dec: 16%
-  - **from 15 Dec: 27%**
-  - **back-to-backs from 15 Dec: 73%**
-- For games since 10 Dec, 18% of box scores took more than 48 hours to arrive after the game and 9% took 24–48 hours.
-- **Cost on main lines:** engine 0.724 when the previous game was missing vs 0.707 when up to date. 35% of main-line evaluations were affected. On all lines: 0.509 vs 0.483.
-- **Likely cause:** the research worker's box-score fetching (`research.maxRequestsPerCycle` is 2). This is a pipeline issue, not a model issue, and needs investigating before any model change.
+### F4. Stale data: one incident, 17–22 December, now fixed (corrected after the follow-up investigation)
+- **Delay from estimated game end (tip + 3 h) to the box score loading:**
+
+  | Game dates (Melbourne) | Average | Range |
+  |---|---|---|
+  | 23 Nov–16 Dec | on time (≤ 0.2 h most days; 26 Nov 3.5 h, 11 Dec 1.8 h) | |
+  | **17–22 Dec** | **7–75 h** | **up to 127 h** |
+  | 23–24 Dec | on time | |
+
+  15–21 Nov is the initial history load after the database was rebuilt, not a live delay.
+- **Cause:** the finals-collection bug fixed by PR #26 on 22 Dec. One ungraded pick re-checked once a day held back every other game's collection. The whole backlog loaded on 22 Dec between 06:00 and 11:00 UTC. Every game since has loaded on time. The research worker's request limit was not the cause.
+- **Effect:** forecasts made in that window lacked each player's most recent 1–4 games. From 15 Dec, 27% of final pre-game forecasts were missing the previous game (73% on back-to-backs). On main lines, stale forecasts scored 0.724 vs 0.707 up to date.
+- **Strategy Lab:** only the 22 Dec slate (178 picks, 6 strategies) was evaluated on stale history. The 23 and 24 Dec slates ran after the backfill.
+- **Gap that remains:** nothing alerted. No check stops evaluation when a player's previous game hasn't loaded.
 
 ### F5. Alternate lines: calibrated, but the margins are too large to bet the engine's edge
 - On held-back alternate lines, the engine's probabilities are close to right:
@@ -126,7 +131,9 @@ Full-distribution log score on held-back games (1–24 Dec, n = 13,316; lower is
 
 ## 6. Recommended actions, in order
 
-1. **Fix the box-score pipeline (F4) first.** Find why recent games take 24–48+ hours to load. Make sure the previous night's games are in before the next day's forecasts, especially on back-to-backs. This is operational: no model change, and no live issuance.
+1. **Guard against stale history (F4).** The cause was fixed on 22 Dec. Add the missing protection:
+   - an alert when a finished game has no box score 6 hours after tip + 3 h;
+   - a Lab data gate that holds a player's evaluation when his team's most recent finished game isn't loaded.
 2. **Build a challenger engine version** for the Strategy Lab only: teammate-absence minutes, minutes spread ×1.4 for main lines only, all-seasons history with a 365-day half-life, and dispersion shrink 20. Pre-register it like the other Lab strategies and run it alongside on paper. The M1 trial stays frozen.
 3. **Use real pre-game injury and lineup data for minutes.** This review used the box score's did-not-play list as a stand-in, so its absence gain is an upper bound for injury news alone. Starters and minutes restrictions are the next information to add.
 4. **Restrict alternate lines.** Don't take long-odds alternate overs on engine edge. If kept, require a calibrated model-plus-price probability and a much higher edge, and treat it as its own pre-registered test.
