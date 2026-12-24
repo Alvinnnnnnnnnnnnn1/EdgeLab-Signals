@@ -1,11 +1,12 @@
 import { otherModelsData } from '../../dashboard/tabs';
+import { labData } from '../../strategy-lab/read';
 import { Heading, percent, time } from '../ui';
 import { units, pct, aud } from '../tabs-view';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
 const n4 = (x: number | null | undefined) => x === null || x === undefined ? '—' : x.toFixed(4);
 
 export default function OtherModels() {
-  const d = otherModelsData(), f = d.forecastShadow;
+  const d = otherModelsData(), f = d.forecastShadow, lab = labData(), retired = lab.available ? lab.strategies.filter(s => s.retired) : [];
   return <div className="analytics">
     <Heading eyebrow="OTHER MODELS" title="Other models" description="Forecast-shadow scoreboard first, then read-only history: the paused live strategy, Shadow cohorts, retired strategies and earlier models." tag="Read-only" />
     <section className="panel padded"><h2>Forecast-shadow scoreboard</h2>
@@ -15,6 +16,11 @@ export default function OtherModels() {
         <div className="table-scroll"><table><thead><tr><th>Model</th><th>Prop</th><th>Player-games</th><th>Dates</th><th>CRPS</th><th>M1 CRPS</th><th>vs M1</th><th>Log score (M1)</th></tr></thead><tbody>
           {f.scores.length ? f.scores.map(r => <tr key={r.model + r.prop}><td>{r.model}</td><td>{r.prop}</td><td>{r.n}</td><td>{r.dates}</td><td>{n4(r.crps)}</td><td>{n4(r.m1Crps)}</td><td>{r.crpsVsM1Pct === null ? '—' : `${r.crpsVsM1Pct > 0 ? '+' : ''}${r.crpsVsM1Pct.toFixed(2)}%`}</td><td>{n4(r.logScore)} ({n4(r.m1LogScore)})</td></tr>) : <tr><td colSpan={8}>No graded forecasts yet. Registered models: {f.registry.map(m => m.id).join(', ')}.</td></tr>}
         </tbody></table></div></>}
+    </section>
+    <section className="panel padded" id="retired-lab"><h2>Retired Strategy Lab strategies</h2><p className="note">Retired strategies take no new picks. Their rules, hashes, picks and grades are kept and pending picks keep settling. They are not part of the review or the Lab table.</p>
+      {retired.length ? <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Retired</th><th>Picks</th><th>Won / lost / pending</th><th>Flat units</th><th>Stake P/L</th><th>Paper balance</th><th>Claimed vs realised</th></tr></thead><tbody>
+        {retired.map(s => <tr key={s.id}><td><a className="inline-link" href={`/?strategy=${s.id}#detail`}>{s.n}. {s.name}</a><small>{s.rule}</small></td><td>{s.retired?.at ?? '—'}</td><td>{s.picks}</td><td>{s.record.won} / {s.record.lost} / {s.record.pending}</td><td>{units(s.flatUnits)}</td><td>{aud(s.stakeProfitAUD, 2)}</td><td>{aud(s.paperBalanceAUD, 2)}</td><td>{s.claimedPct === null ? '—' : `${s.claimedPct.toFixed(1)}%`} vs {s.realisedPct === null ? '—' : `${s.realisedPct.toFixed(1)}%`}</td></tr>)}
+      </tbody></table></div> : <p className="note muted">No retired strategies.</p>}
     </section>
     <section className="panel padded"><h2>Shadow A and B cohorts (all closed to new positions)</h2><p className="note">Closed by the owner decision of 21 December 2026; their selection variants continue as Strategy Lab strategies 4 and 5. Positions, grades and checkpoints are kept and keep settling.</p>
       <div className="table-scroll"><table><thead><tr><th>Cohort</th><th>Opened</th><th>Status</th><th>Positions</th><th>Won / lost / pending</th><th>Flat result</th><th>Stake ROI</th><th>Paper balance</th></tr></thead><tbody>

@@ -18,15 +18,16 @@ export default async function StrategyLab({ searchParams }: { searchParams: Prom
   const raw = await searchParams, selected = labStrategy(one(raw.strategy) ?? '')?.id ?? null, d = labData(), pause = livePause();
   return <div className="analytics">
     <div className="notice warning" role="status"><strong>PAUSED: no live picks or Telegram.</strong> Live issuance has been paused since the owner decision of {LIVE_PAUSE_DECISION.ownerDecision}. Every earlier pick, grade and record is kept, and the live rollback trigger is suspended while paused. Prices are still acquired on the existing schedule and every quote is still evaluated; the strategies below decide on those evaluations, on paper only.{pause?.source === 'decision-file-unreadable' ? ' (Pause file unreadable: failing closed.)' : ''}</div>
-    <Heading eyebrow="STRATEGY LAB" title="Strategy Lab" description="Fourteen fixed paper strategies, judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed." tag="Paper" />
-    {!d.available ? <section className="panel padded"><div className="section-title"><h2>The 14 strategies</h2><span>Waiting for the first slate</span></div>
+    <Heading eyebrow="STRATEGY LAB" title="Strategy Lab" description="Fixed paper strategies, judged on the same quote evaluations. Each takes at most one pick per game, player and prop, graded on official finals with CLV against the same book’s last pre-tip price. Each has its own A$5,000 paper balance. Nothing is issued, delivered or placed." tag="Paper" />
+    {!d.available ? <section className="panel padded"><div className="section-title"><h2>The strategies</h2><span>Waiting for the first slate</span></div>
       <p className="note muted">No picks yet. Results appear after the first market evaluation since deployment. Each strategy below decides on the same prices.</p>
-      <div className="strategy-grid">{LAB_STRATEGIES.map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}{LAB_RETIRED[s.id] && <span className="tag">Retired</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
+      <div className="strategy-grid">{LAB_STRATEGIES.filter(s => !LAB_RETIRED[s.id]).map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}{LAB_RETIRED[s.id] && <span className="tag">Retired</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
     </section> : <>
       <Summary d={d} />
       <section className="panel padded"><h2>Strategies</h2>
         <p className="note">Since {d.since.slice(0, 10)} · {d.slatesObserved} slate{d.slatesObserved === 1 ? '' : 's'} evaluated. Click a column to sort, or a strategy for its picks, equity curve and gate counts. Flat units are primary; the suggested stake is ¼ Kelly on the strategy’s own conservative EV at a fixed $2,000 notional, sized per pick between $10 and $150, with no game or day limit. Legacy A and B also keep their original allocation as their paper balance.</p>
-        <LabTable rows={d.strategies.map(toView)} selected={selected} />
+        <LabTable rows={d.strategies.filter(s => !s.retired).map(toView)} selected={selected} />
+        <p className="note muted">Retired strategies ({d.strategies.filter(s => s.retired).map(s => s.name).join(', ') || 'none'}) are under <a className="inline-link" href="/models#retired-lab">Other models</a>.</p>
         <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across the 13 non-control strategies. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
         <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
       </section>
@@ -37,10 +38,10 @@ export default async function StrategyLab({ searchParams }: { searchParams: Prom
 }
 
 function Summary({ d }: { d: Extract<ReturnType<typeof labData>, { available: true }> }) {
-  const real = d.strategies.filter(s => !s.control), picks = d.strategies.reduce((n, s) => n + s.picks, 0), decided = d.strategies.reduce((n, s) => n + s.record.won + s.record.lost, 0);
+  const active = d.strategies.filter(s => !s.retired), real = active.filter(s => !s.control), picks = active.reduce((n, s) => n + s.picks, 0), decided = active.reduce((n, s) => n + s.record.won + s.record.lost, 0);
   const byCLV = real.filter(s => s.meanCLV !== null && s.clvN > 0).sort((a, b) => b.meanCLV! - a.meanCLV!)[0], byUnits = real.filter(s => s.record.won + s.record.lost > 0).sort((a, b) => b.flatUnits - a.flatUnits)[0];
   return <div className="metrics kpis">
-    <Tile label="Strategies" value={d.strategies.length} sub={`${real.length} tested · ${d.strategies.length - real.length} control`} />
+    <Tile label="Strategies" value={active.length} sub={`${real.length} tested · ${active.length - real.length} control`} />
     <Tile label="Slates evaluated" value={d.slatesObserved} sub={`since ${d.since.slice(0, 10)}`} />
     <Tile label="Paper picks" value={picks} sub={`${decided} decided`} />
     <Tile label="Best mean CLV" value={byCLV ? pct(byCLV.meanCLV) : '—'} sub={byCLV ? byCLV.name : 'no closing prices yet'} />
