@@ -164,7 +164,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       };
     });
     // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
-    const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
+    const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-a-v2') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,

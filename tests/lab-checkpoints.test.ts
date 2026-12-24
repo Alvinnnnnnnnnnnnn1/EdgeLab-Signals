@@ -1,0 +1,59 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { Store } from '../src/core/store'; import type { Event } from '../src/core/domain';
+import { M2_POLICY_HASH, M2_ACQUISITION_VERSION, M2_STAGES, AU_STAGES, LAB_CHECKPOINT_KEYS, checkpointDue, stageDeadline, stageCurrent, isLabCheckpoint } from '../src/au-intelligence/policy';
+import { M2_STRATEGY, activateM2, assertStrategyStage, issuanceStrategy } from '../src/strategy/m2';
+import { seedAU } from '../src/au-intelligence/runtime';
+import { ALTERNATE_POLICY_HASH } from '../src/alternate-policy/policy';
+
+// TEST-ONLY fixtures. 12:30 Melbourne (AEDT, UTC+11) tip = 01:30Z; 09:00 Melbourne = 22:00Z the day before.
+const at = '2026-12-11T06:00:00.000Z';
+const event = (i: number, startsAt: string): Event => ({ id: 'TEST-ONLY-CP-' + i, league: 'NBA', season: '2026', homeId: 'TEST-H-' + i, awayId: 'TEST-A-' + i, home: 'Test home', away: 'Test away', startsAt });
+const base = { id: 'TEST-ONLY-GRANT', strategy: M2_STRATEGY, eventIds: [], futureNBA: true, approvedAt: at, expiresAt: '2026-12-20T00:00:00.000Z', maxCreditsPerMonth: 18000, maxRequestsPerMonth: 3000, bookmakers: ['sportsbet', 'neds', 'ladbrokes_au'], acquisition: { version: M2_ACQUISITION_VERSION, policyHash: M2_POLICY_HASH, regions: 'au' } };
+const grant = { ...base, stages: [...AU_STAGES, ...M2_STAGES.map(s => s.key), ...LAB_CHECKPOINT_KEYS] }, without = { ...base, stages: [...AU_STAGES, ...M2_STAGES.map(s => s.key)] };
+function begin(s: Store, g: any) { s.set('production:m1-trial', { enabled: true, protocol: { modelId: 'TEST-ONLY-FROZEN-M1' } }); return activateM2(s, at, g, ALTERNATE_POLICY_HASH); }
+const put = (s: Store, e: Event) => s.set('live:fixture:' + e.id, { event: e, status: 'scheduled', source: { retrievedAt: at } });
+const jobs = (s: Store) => s.db.prepare("SELECT * FROM recurring_market_jobs WHERE stage LIKE 'C-%' ORDER BY event_id,stage").all() as any[];
+
+test('checkpoint times follow Melbourne wall clock on the slate date, across daylight saving', () => {
+  assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-0900')).toISOString(), '2026-12-11T22:00:00.000Z', 'AEDT');
+  assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-1100')).toISOString(), '2026-12-12T00:00:00.000Z');
+  assert.equal(new Date(checkpointDue('2027-06-12T03:30:00.000Z', 'C-0900')).toISOString(), '2027-06-11T23:00:00.000Z', 'AEST');
+  assert.equal(new Date(stageDeadline('2026-12-12T01:30:00.000Z', 'C-0900')).toISOString(), '2026-12-11T22:20:00.000Z');
+  assert.equal(new Date(stageDeadline('2026-12-12T00:15:00.000Z', 'C-1100')).toISOString(), '2026-12-12T00:13:00.000Z', 'never past tip minus 2 minutes');
+  assert.ok(isLabCheckpoint('C-0900') && !isLabCheckpoint('T-120'));
+});
+
+test('M2 fixtures get the 09:00 and 11:00 checks only when the grant lists them, and only 10+ minutes before tip; idempotent', () => {
+  const s = new Store(':memory:');
+  try {
+    begin(s, grant); put(s, event(1, '2026-12-12T03:30:00.000Z')); put(s, event(2, '2026-12-12T00:05:00.000Z')); put(s, event(3, '2026-12-11T22:05:00.000Z'));
+    seedAU(s, grant, at); const first = jobs(s);
+    assert.deepEqual(first.map(j => [j.event_id, j.stage]), [['TEST-ONLY-CP-1', 'C-0900'], ['TEST-ONLY-CP-1', 'C-1100'], ['TEST-ONLY-CP-2', 'C-0900']], '11:05 tip has no 11:00 check; 09:05 tip has neither');
+    assert.ok(first.every(j => JSON.parse(j.body).researchOnly === true && JSON.parse(j.body).labCheckpoint === 'lab-slate-checkpoints/1'));
+    assert.equal(s.db.prepare("SELECT count(*) n FROM recurring_market_jobs WHERE stage LIKE 'T-%'").get()!.n, 12, 'the four regular windows are unchanged');
+    seedAU(s, grant, '2026-12-11T06:05:00.000Z'); assert.deepEqual(jobs(s), first);
+  } finally { s.close(); }
+  const t = new Store(':memory:');
+  try { begin(t, without); put(t, event(1, '2026-12-12T03:30:00.000Z')); seedAU(t, without, at); assert.equal(jobs(t).length, 0, 'not authorised: no checks'); } finally { t.close(); }
+});
+
+test('checkpoint jobs pass the exact stage scope only inside their window', () => {
+  const s = new Store(':memory:');
+  try {
+    begin(s, grant); const e = event(1, '2026-12-12T03:30:00.000Z'); put(s, e); seedAU(s, grant, at);
+    const j = jobs(s).find(x => x.stage === 'C-0900');
+    assert.doesNotThrow(() => assertStrategyStage(s, e, j, '2026-12-11T22:10:00.000Z'));
+    assert.throws(() => assertStrategyStage(s, e, j, '2026-12-11T22:20:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
+    assert.throws(() => assertStrategyStage(s, e, { ...j, due_at: '2026-12-11T22:01:00.000Z' }, '2026-12-11T22:10:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
+    assert.equal(stageCurrent(j, '2026-12-11T22:10:00.000Z'), true); assert.equal(stageCurrent(j, '2026-12-11T22:25:00.000Z'), false);
+  } finally { s.close(); }
+});
+
+test('a checkpoint price can never become a live pick', () => {
+  const s = new Store(':memory:');
+  try {
+    begin(s, grant); const e = event(1, '2026-12-12T03:30:00.000Z'); put(s, e); seedAU(s, grant, at);
+    const j = jobs(s).find(x => x.stage === 'C-0900'), q = { event: e, retrievedAt: '2026-12-11T22:10:00.000Z', quotedAt: '2026-12-11T22:10:00.000Z', decimalOdds: 2 } as any;
+    assert.throws(() => issuanceStrategy(s, q, '2026-12-11T22:10:00.000Z', { forecast: { id: 'TEST-ONLY-F' }, market: { jobId: j.id } }), /M2_LAB_CHECKPOINT_PAPER_ONLY/);
+  } finally { s.close(); }
+});

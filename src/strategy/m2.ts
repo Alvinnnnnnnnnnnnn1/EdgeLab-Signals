@@ -1,6 +1,6 @@
 import type {Store} from '../core/store';
 import {hash,ms,type Event,type Quote} from '../core/domain';
-import {AU_POLICY_HASH,ACQUISITION_VERSION,M2_ACQUISITION_VERSION,M2_POLICY_HASH,M2_STAGES,stageDeadline} from '../au-intelligence/policy';
+import {AU_POLICY_HASH,ACQUISITION_VERSION,M2_ACQUISITION_VERSION,M2_POLICY_HASH,M2_STAGES,stageDeadline,isLabCheckpoint,checkpointDue} from '../au-intelligence/policy';
 
 import{M2_STRATEGY,UNIFIED_STRATEGY,knownM2Strategy,MIN_CORE_ODDS,assertCoreEnvironment}from'./policy';
 export{M2_STRATEGY,UNIFIED_STRATEGY,MIN_CORE_ODDS}from'./policy';
@@ -41,6 +41,8 @@ export function assertStrategyStage(s:Store,event:Event,job:{stage:string;due_at
  const a=fixtureStrategy(s,event.id);if(!a||a.fixtureHash!==hash(event))throw Error('M2_FIXTURE_ASSIGNMENT_REQUIRED');
  if(a.strategy==='M1')return;
  const stage=M2_STAGES.find(x=>x.key===job.stage),b=job.body?JSON.parse(job.body):null;
+ // Lab full-slate checks: exact clock window, same fixture assignment; acquisition and paper evaluation only.
+ if(isLabCheckpoint(job.stage)){if(ms(job.due_at)!==checkpointDue(event.startsAt,job.stage)||ms(job.deadline)!==stageDeadline(event.startsAt,job.stage)||ms(at)<ms(job.due_at)||ms(at)>=ms(job.deadline)||b&&b.fixtureStrategyId!==(a.acquisitionAssignmentId??a.id))throw Error('M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED');return;}
  if(!stage||ms(job.due_at)!==ms(event.startsAt)-stage.minutes*60000||ms(job.deadline)!==stageDeadline(event.startsAt,job.stage)||ms(at)<ms(job.due_at)||ms(at)>=ms(job.deadline)||b&&b.fixtureStrategyId!==(a.acquisitionAssignmentId??a.id))throw Error('M2_EXACT_FOUR_WINDOW_SCOPE_REQUIRED');
 }
 export function issuanceStrategy(s:Store,q:Quote,at:string,context?:{forecast:{id:string;modelVersion?:string};market?:{jobId:string}}):{strategy?:StrategyLineage}{
@@ -49,6 +51,7 @@ export function issuanceStrategy(s:Store,q:Quote,at:string,context?:{forecast:{i
  const job=context.market?s.db.prepare('SELECT *FROM recurring_market_jobs WHERE id=?').get(context.market.jobId):null;
  if(a.strategy==='M2'){
   if(!job||ms(q.retrievedAt)<ms(a.activatedAt)||q.decimalOdds<selectionMinimum(s,q.event,MIN_CORE_ODDS))throw Error('M2_ORIGINAL_CURRENT_PRICE_AND_STAGE_REQUIRED');
+  if(isLabCheckpoint(String((job as any).stage)))throw Error('M2_LAB_CHECKPOINT_PAPER_ONLY');
   assertStrategyStage(s,q.event,job as any,at);
  }
  return{strategy:{name:a.strategy,strategyVersion:a.strategyVersion,predictionEngineVersion:activeStrategy(s).predictionEngineVersion,inputForecastVersion:context.forecast.modelVersion??null,inputForecastId:context.forecast.id,acquisitionPolicyVersion:a.acquisitionPolicyVersion,qualificationPolicyVersion:a.qualificationPolicyVersion,activatedAt:a.activatedAt,cohortId:a.cohortId,fixtureAssignmentId:a.id,originalQuoteAt:q.quotedAt,acquisitionWindow:job?String(job.stage):null}};
