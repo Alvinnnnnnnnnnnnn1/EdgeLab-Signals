@@ -4,7 +4,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const links = [{ href: '/', label: 'Strategy Lab' }, { href: '/models', label: 'Other models' }, { href: '/status', label: 'Status' }];
+const links = [{ href: '/', label: 'Current forecaster' }, { href: '/opus', label: 'Opus v2 challenger' }, { href: '/models', label: 'Other models' }, { href: '/status', label: 'Status' }];
 
 export function PrimaryNav() {
   const path = usePathname() ?? '/';

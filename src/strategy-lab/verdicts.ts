@@ -19,6 +19,9 @@ export interface LabInputs {
   applyWith: (v: P, w: number) => P;
   /** The other bookmakers' consensus P(win | no push) for this side (Lab amendment 2); null when fewer than two other books. */
   consensus?: number | null;
+  /** Amendment 6: the Opus v2 forecaster's probability, its 32 rate scenarios and whether its median is on the bet's side.
+   * Null when it could not be formed (fewer than 5 games); absent on alternate lines. */
+  opus?: { raw: P; scenarios: readonly P[]; achievable: boolean } | null;
 }
 /** One strategy's numeric decision on one evaluation. `single` names the gate when it is the only one failing. */
 export interface LabVerdict { pass: boolean; gate: string | null; single: string | null; shrunkEV: number; conservativeEV: number; claimed: number }
@@ -69,6 +72,7 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
       out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: live.ev, conservativeEV: live.cons, claimed: live.claimed };
       continue;
     }
+    if (s.probability === 'opus') { out[s.id] = opusVerdict(s, x); continue; }
     const n = numbers(s.probability, s.weight), checks: { code: string; pass: boolean }[] = [];
     if (x.alternate && !s.alternates) checks.push({ code: 'LAB_STANDARD_ONLY', pass: false });
     for (const g of x.gates) {
@@ -85,4 +89,24 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
     out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: n.ev, conservativeEV: n.cons, claimed: n.claimed };
   }
   return out;
+}
+
+/** Amendment 6: a mirrored rule on the Opus v2 probability. The same gates as the strategy it mirrors, except that the
+ * achievable-threshold check uses the v2 median; standard lines only. */
+function opusVerdict(s: (typeof LAB_STRATEGIES)[number], x: LabInputs): LabVerdict {
+  const o = x.opus;
+  if (x.alternate || !o) { const gate = x.alternate ? 'LAB_STANDARD_ONLY' : 'OPUS_PROJECTION_UNAVAILABLE'; return { pass: false, gate, single: gate, shrunkEV: NaN, conservativeEV: NaN, claimed: NaN }; }
+  const shrink = (v: P) => s.weight === null ? v : x.applyWith(v, s.weight), p = shrink(o.raw), ev = unitReturn(x.odds, p).expected;
+  const cons = quartile(o.scenarios.map(r => unitReturn(x.odds, shrink(r)).expected)), checks: { code: string; pass: boolean }[] = [];
+  for (const g of x.gates) {
+    if (g.code === 'ALT_MODEL_EV') checks.push({ code: g.code, pass: ev > 0 });
+    else if (g.code === 'PROJECTION_CONSERVATIVE_EV') checks.push({ code: g.code, pass: !s.conservativeGate || cons > 0 });
+    else if (g.code === 'PROJECTION_ACHIEVABLE_THRESHOLD') checks.push({ code: g.code, pass: o.achievable });
+    else if (g.code === 'MARKET_FAIR_REFERENCE') { if (s.weight !== null) checks.push({ code: g.code, pass: g.pass }); }
+    else checks.push({ code: g.code, pass: g.pass });
+  }
+  if (s.minShrunkEV !== null) checks.push({ code: 'LAB_MIN_SHRUNK_EV', pass: ev >= s.minShrunkEV });
+  if (s.side) checks.push({ code: 'LAB_SIDE_' + s.side.toUpperCase(), pass: x.side === s.side });
+  const fails = checks.filter(c => !c.pass).map(c => c.code);
+  return { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: ev, conservativeEV: cons, claimed: conditional(p) };
 }

@@ -8,9 +8,9 @@ import { labAssignStakes, LAB_STAKE_POLICY, LAB_STAKE_POLICY_HASH } from './stak
 import { outcomeReader, type ComparisonPick, type Result } from '../dashboard/same-quote';
 import { paperAllocation } from '../shadow-models/allocation';
 import { stakeProfitAUD } from '../alternate-policy/stake-policy';
-import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
+import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, OPUS_HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
-import { labMulti } from './multi';
+import { labMulti, OPUS_MULTI_POLICY } from './multi';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
 
 export const LAB_MAX_ROWS = 100_000;
@@ -146,14 +146,15 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
     // Holm family: each non-control strategy's CLV p-value over all its graded picks (at its 250 checkpoint once reached).
     const strict = picks.get('strict') ?? [], control = picks.get('coin-flip') ?? [];
     const reviews = new Map(LAB_STRATEGIES.map(s => [s.id, labCheckpoints(picks.get(s.id) ?? [], strict, control)]));
-    const pValues = Object.fromEntries(HOLM_FAMILY.map(id => { const cps = reviews.get(id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT && c.reached); return [id, at250 && at250.reached ? at250.metrics.clvTest.p : labMetrics(picks.get(id) ?? []).clvTest.p]; }));
-    const adjusted = holm(pValues);
+    const pOf = (id: LabStrategyId) => { const cps = reviews.get(id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT && c.reached); return [id, at250 && at250.reached ? at250.metrics.clvTest.p : labMetrics(picks.get(id) ?? []).clvTest.p] as const; };
+    // Amendment 6: the Opus challengers are adjusted within their own family.
+    const adjusted = { ...holm(Object.fromEntries(HOLM_FAMILY.map(pOf))), ...holm(Object.fromEntries(OPUS_HOLM_FAMILY.map(pOf))) };
     const strategies = LAB_STRATEGIES.map(s => {
       const list = picks.get(s.id) ?? [], m = labMetrics(list, slates.length), cps = reviews.get(s.id)!, at250 = cps.find(c => c.n === PROMOTION_CHECKPOINT)!;
       const promotion = s.control || LAB_RETIRED[s.id] ? null : promotionTest(at250, adjusted[s.id] ?? null), legacy = s.sizing === 'bounded-paper-allocation/1' ? legacyAllocation(list) : null, eq = stakeEquity(list);
       const gates = mergeAll([...(perStrategy.get(s.topNFrom ?? s.id)?.values() ?? [])]);
       return {
-        id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, formerly: s.formerly, control: s.control, retired: LAB_RETIRED[s.id] ?? null, policyHash: LAB_POLICY_HASHES[s.id], sizing: s.sizing,
+        id: s.id, n: s.n, name: s.name, rule: s.rule, tests: s.tests, formerly: s.formerly, control: s.control, group: s.group ?? 'current', mirrors: s.mirrors ?? null, retired: LAB_RETIRED[s.id] ?? null, policyHash: LAB_POLICY_HASHES[s.id], sizing: s.sizing,
         picks: list.length, today: list.filter(p => p.slate === today).length, picksPerSlate: slates.length ? list.length / slates.length : null,
         record: { won: m.won, lost: m.lost, push: m.pushes, void: m.voids, pending: m.pending }, claimedPct: m.claimedPct, realisedPct: m.realisedPct, claimedMinusRealisedPts: m.claimedMinusRealisedPts,
         flatUnits: m.flatUnits, flatROI: m.flatROI, flatCI95: m.flatCI95, stakeProfitAUD: m.stakeProfitAUD, stakeROI: m.stakeROI,
@@ -165,11 +166,14 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
     });
     // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
     const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-a-v2') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
+    // Amendment 6: the Opus tab's own multi, from the five Opus challengers' legs.
+    const opusMulti = labMulti(OPUS_MULTI_POLICY.legsFrom.flatMap(id => picks.get(id) ?? []), slates, OPUS_MULTI_POLICY);
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
       storage: { perSlate: days, alertBytesPerDay: LAB_STORAGE_ALERT_BYTES_PER_DAY, alert: days.some(d => d.bytes > LAB_STORAGE_ALERT_BYTES_PER_DAY), latestBytes: days.at(-1)?.bytes ?? null, basis: 'estimated stored bytes of pick rows (text lengths, 8 per number, record and index overhead) plus the gate-count aggregate rows' },
       multi,
+      opusMulti,
       picksByStrategy: picks,
     };
   } finally { reader?.close(); }

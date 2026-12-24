@@ -9,11 +9,11 @@ const day = (slate: string) => new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC
 const pctText = (n: number | null) => n === null ? '—' : `${n.toFixed(1)}%`;
 
 /** The 3-leg multi: summary, then one row per slate with its legs, price, stake, result, P/L and running balance. */
-export function MultiSection({ m }: { m: LabMulti }) {
+export function MultiSection({ m, source = 'Legacy A and B picks' }: { m: LabMulti; source?: string }) {
   const s = m.summary;
   return <section className="panel padded" id="multi">
-    <div className="section-title"><h2>3-leg multi</h2><span>Separate paper model · from {day(m.policy.firstSlate)} · A${m.policy.startingBalanceAUD.toLocaleString('en-AU')} of its own</span></div>
-    <p className="note">Three legs from three different games at one bookmaker, taken from Legacy A and B picks, combined as a normal multi (not a same-game multi). The price is the product of the legs’ own quoted odds. At most one a day; stake ¼ Kelly capped at 1% of its balance, $10–$50. Paper only: nothing is placed.</p>
+    <div className="section-title"><h2>{m.policy.name}</h2><span>Separate paper model · from {day(m.policy.firstSlate)} · A${m.policy.startingBalanceAUD.toLocaleString('en-AU')} of its own</span></div>
+    <p className="note">Three legs from three different games at one bookmaker, taken from {source}, combined as a normal multi (not a same-game multi). The price is the product of the legs’ own quoted odds. At most one a day; stake ¼ Kelly capped at 1% of its balance, $10–$50. Paper only: nothing is placed.</p>
     <div className="metrics">
       <Tile label="Paper balance" value={aud(s.balanceAUD, 2)} sub={`${aud(s.profitAUD, 2)} on ${aud(s.stakedAUD)} staked`} />
       <Tile label="Record" value={`${s.won}–${s.lost}`} sub={`${s.pending} pending${s.void ? ` · ${s.void} void` : ''}${s.unverified ? ` · ${s.unverified} unverified` : ''}`} />

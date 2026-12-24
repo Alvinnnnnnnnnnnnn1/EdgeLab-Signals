@@ -112,3 +112,40 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 - **Gate** (`lab-previous-game/1`, `LAB_HISTORY_GATE` in `src/strategy-lab/policy.ts`, hash `fe1cf9277d0bdafd5dbc07e0a2b8b620cb33c47531e0bbd73b3963a908757684`; code `src/research/reliability/stale-history.ts`): an evaluation fails with `LAB_PREVIOUS_GAME_NOT_LOADED` when the player's team's most recent NBA game that started before this game, at least 3 hours before the evaluation and within the last 7 days, has no box score loaded. Fixtures marked postponed or cancelled are skipped. It applies to every strategy, including No injury holds, and is counted with the other data gates.
 - **Alert:** finished games still without a box score 6 hours after the estimated finish (tip + 3 hours) are shown on the Strategy Lab page, in the reader feed (`overdueFinals`) and in the reliability health check.
 - The strategy rules, their policy hashes, the Lab policy hash (`3df4f7fe2272ae0aa6b86d5634b5403fd4db2c83b3456c598383bc7331ecc667`), the review code, the Holm family and the multi are unchanged. It applies from its deployment; earlier picks, including the 22 December slate, are kept as recorded. Paper only; live issuance stays paused.
+
+**Amendment 6 (24 December 2026, owner request): Opus v2 challenger, five mirrored strategies and its own 3-leg multi.** The owner asked for an audit of the forecaster, a challenger engine, and the best five current strategies run on it under a separate tab, each tab with one 3-leg multi. The audit is `docs/forecasting-review/audit-2026-12-24.md`. The engine is built only from changes that helped on held-back games in the forecaster review (§4 of `forecaster-review-2026-12-24.md`). The five strategies were chosen by flat units on 24 December, before this amendment. Each one repeats its current rule exactly, so a difference between a pair measures the forecaster alone.
+
+- **Engine** (`opus-forecaster/2.0.0`, `src/opus-v2/engine.ts`, constants `src/opus-v2/engine-policy.ts`, hash `a1fdf0fad142433bde02dad89bc81561bcf5412e3078362c2e99b1fe18f713c6`):
+  - History: every final, participating NBA game of the player, any season or team, with its box score observed before the evaluation. Weighted 2^(−age in days / 365). At least 5 games, otherwise no projection.
+  - Minutes: M1 expected minutes × a teammate-absence factor of (Σ M1 minutes of the team's forecast players ÷ Σ of those not listed Out)^0.75. The factor is bounded to 1–1.25, is 1 when nobody is out or fewer than 8 players are forecast, and minutes are capped at 44.
+  - Minutes spread: the larger of M1's and the player's own spread, × 1.4.
+  - Per-player dispersion shrunk towards a league value per stat over 20 games.
+  - Gamma rate uncertainty in 32 quantiles. Negative-binomial counts. No random draws.
+- **Strategies 18–22** (group `opus`, standard lines only, from **25 December 2026**). Each takes its mirror's rules, gates, weights, stake and sizing. Only three things differ: the projection probability, the achievable-threshold median, and the pessimistic check, which use the v2 engine. A quote with no v2 projection fails `OPUS_PROJECTION_UNAVAILABLE`, and an alternate line fails `LAB_STANDARD_ONLY`.
+  - 18 Opus · No injury holds (`c3eafc2395847b498c43cb3a71ae9d30e43b6c4f714c1d3dbff565f6cf6130bb`)
+  - 19 Opus · Unders only (`58d7e025bad9f30536d5a23f7ecd17e018b8b367c1ad7c4fdfd84692d3597fe7`)
+  - 20 Opus · Legacy A v2 (`8240adc6e3706fb6dbeb8b28e658d9ee4985243fb33a1c184c8dbbe9a54f16a8`)
+  - 21 Opus · No pessimistic check (`07032b5120492f8fa8cd9dd9e1a5498910bddcdde849443698948af6035c5a55`)
+  - 22 Opus · Model 30% (`aefdca75167f33cfe4fe665a92f07a5fd8c7973827aa5489b8630ad5462d8375`)
+- **Holm family:** the five form their own family (`OPUS_HOLM_FAMILY`). The current family is unchanged. Each has its own A$5,000 paper balance and the Lab stake rule. Checkpoints count from its own start.
+- **Opus 3-leg multi** (`opus-multi/1`, hash `afa9f9fd14e0f6b6f7419dfcf96f98fb2b12b2149bb3965aa9976450ff27ed38`): the `lab-multi/2` rules exactly, with legs from strategies 18–22 and a first slate of 25 December 2026. The current multi (`lab-multi/2`) is unchanged.
+- **Evidence, stated plainly:**
+  - On the review's held-back games the combined changes improved log-loss against the current engine.
+  - A read-only replay on 35,876 graded main-line quotes from 16 to 24 December (no injury statuses, so no absence adjustment) gave these log-losses:
+
+    | Model | Log-loss |
+    |---|---|
+    | Market | 0.6855 |
+    | Current engine | 0.8657 |
+    | v2 | 0.7035 |
+    | Current, shrunk at w 0.2 | 0.6937 |
+    | v2, shrunk at w 0.2 | 0.6860 |
+
+  - Betting every positive-EV quote lost money on both engines: current −8.5% over 14,557 quotes, v2 −8.3% over 11,798.
+  - So v2 is a better forecaster than the current engine but has shown no edge over the market. It is a challenger to be measured, not a predicted winner.
+- **Tabs:** "Current forecaster" (`/`), "Opus v2 challenger" (`/opus`), "Other models", "Status".
+- **Hashes:**
+  - The Lab policy hash becomes `ac10e68d53c756d565ec9d2f4d909334f3808c36118b3de7dc6777185d8bb51a`.
+  - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `dded56d34fa1d3f4e3741ecda6a3438e144bfe38d49369231c2f43a7c698bb4a`.
+  - The hashes of strategies 1–17 are unchanged.
+- Paper only; live issuance stays paused. Promotion of any strategy still needs §4 and the owner's approval.

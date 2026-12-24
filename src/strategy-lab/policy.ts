@@ -3,6 +3,7 @@ import { hash } from '../core/domain';
 import { SHRINKAGE_POLICY, SHRINKAGE_POLICY_HASH } from '../alternate-policy/shrinkage-policy';
 import { STAKE_POLICY, STAKE_POLICY_HASH } from '../alternate-policy/stake-policy';
 import { SHADOW_ALLOCATION, SHADOW_ALLOCATION_HASH } from '../shadow-models/allocation';
+import { OPUS_ENGINE_HASH } from '../opus-v2/engine-policy';
 
 /** Strategy Lab (owner decision of 21 December 2026). Live issuance is paused; the markets service keeps
  * evaluating every quote, and fourteen fixed paper strategies decide on those same evaluations.
@@ -18,7 +19,8 @@ export const MORNING_WINDOW = Object.freeze({ timezone: 'Australia/Melbourne', f
 export type LabStrategyId =
   | 'legacy-a' | 'legacy-b' | 'strict' | 'no-pessimistic' | 'model-30' | 'volume' | 'best-3'
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
-  | 'price-edge' | 'price-model' | 'legacy-a-v2';
+  | 'price-edge' | 'price-model' | 'legacy-a-v2'
+  | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -30,7 +32,7 @@ export interface LabStrategy {
   readonly weight: number | null;
   readonly conservativeGate: boolean;
   /** 'consensus': the other bookmakers' median fair price decides (Lab amendment 2); 'consensus-model': the model shrunk towards it. */
-  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model';
+  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus';
   readonly minShrunkEV: number | null;
   readonly side: 'under' | null;
   readonly ignoreInjuryHolds: boolean;
@@ -49,6 +51,10 @@ export interface LabStrategy {
   /** Amendment 2 strategies only (absent on the original fourteen, so their frozen hashes are unchanged). */
   readonly minConsensusEV?: number;
   readonly modelVeto?: number;
+  /** Amendment 6 only: the Opus v2 challenger tab, the current strategy whose rule it repeats, and the engine it uses. */
+  readonly group?: 'opus';
+  readonly mirrors?: LabStrategyId;
+  readonly engine?: string;
 }
 
 const base = {
@@ -110,6 +116,24 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
     checkpointWindows: [{ fromMinutes: 9 * 60, toMinutes: 9 * 60 + 20 }, { fromMinutes: 11 * 60, toMinutes: 11 * 60 + 20 }],
     rule: 'Replaces Legacy A. M2 v2.1.0 rules (no market shrinkage). Two full-slate checks a day, at 09:00 and 11:00 Melbourne: every game at least 10 minutes from tip is priced, and every qualifying quote evaluated from 09:00 to 09:20 or 11:00 to 11:20 is taken (one per game, player and prop). Sized by the original bounded paper allocation on its own balance.',
     tests: 'Whether the pre-shrinkage rules find value across the whole slate at two fixed morning checks.' },
+  // Amendment 6 (owner request of 24 Dec 2026): the five best current strategies by flat units at the time, repeated on the
+  // Opus v2 forecaster. Same rule, gates and sizing as the strategy each mirrors; only the model probability differs.
+  { ...base, id: 'opus-no-injury-holds', n: 18, name: 'Opus · No injury holds', group: 'opus', mirrors: 'no-injury-holds', probability: 'opus', engine: OPUS_ENGINE_HASH, conservativeGate: false, ignoreInjuryHolds: true,
+    rule: 'No injury holds (strategy 9) on the Opus v2 forecaster: no pessimistic check, injury and context holds ignored, data checks kept, model weighted 20% (w = 0.2), standard lines.',
+    tests: 'Whether the v2 forecaster improves No injury holds.' },
+  { ...base, id: 'opus-unders-only', n: 19, name: 'Opus · Unders only', group: 'opus', mirrors: 'unders-only', probability: 'opus', engine: OPUS_ENGINE_HASH, conservativeGate: false, side: 'under',
+    rule: 'Unders only (strategy 10) on the Opus v2 forecaster: no pessimistic check, under sides only, model weighted 20% (w = 0.2), standard lines.',
+    tests: 'Whether the v2 forecaster improves Unders only.' },
+  { ...base, id: 'opus-legacy-a-v2', n: 20, name: 'Opus · Legacy A v2', group: 'opus', mirrors: 'legacy-a-v2', probability: 'opus', engine: OPUS_ENGINE_HASH, weight: null, sizing: 'bounded-paper-allocation/1',
+    checkpointWindows: [{ fromMinutes: 9 * 60, toMinutes: 9 * 60 + 20 }, { fromMinutes: 11 * 60, toMinutes: 11 * 60 + 20 }],
+    rule: 'Legacy A v2 (strategy 17) on the Opus v2 forecaster: M2 v2.1.0 rules (no market shrinkage), every qualifying quote evaluated in the 09:00 and 11:00 full-slate checks, bounded paper allocation on its own balance.',
+    tests: 'Whether the v2 forecaster improves Legacy A v2 (successor of Legacy A, the third-best strategy).' },
+  { ...base, id: 'opus-no-pessimistic', n: 21, name: 'Opus · No pessimistic check', group: 'opus', mirrors: 'no-pessimistic', probability: 'opus', engine: OPUS_ENGINE_HASH, conservativeGate: false,
+    rule: 'No pessimistic check (strategy 4) on the Opus v2 forecaster: model weighted 20% (w = 0.2), shrunk EV above 0, all other gates, standard lines.',
+    tests: 'Whether the v2 forecaster improves No pessimistic check.' },
+  { ...base, id: 'opus-model-30', n: 22, name: 'Opus · Model 30%', group: 'opus', mirrors: 'model-30', probability: 'opus', engine: OPUS_ENGINE_HASH, weight: 0.3,
+    rule: 'Model 30% (strategy 5) on the Opus v2 forecaster: model weighted 30% (w = 0.3), the pessimistic-scenario check and all gates, standard lines.',
+    tests: 'Whether the v2 forecaster improves Model 30%.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -125,7 +149,10 @@ export const labStrategy = (id: string) => LAB_STRATEGIES.find(s => s.id === id)
 /** Strategies whose qualification is decided per evaluation (Best 3 is selected from Volume's picks at read time). */
 export const PER_EVALUATION_IDS = LAB_STRATEGIES.filter(s => !s.topNFrom && !LAB_RETIRED[s.id]).map(s => s.id);
 /** The thirteen non-control strategies of the Holm family. */
-export const HOLM_FAMILY = LAB_STRATEGIES.filter(s => !s.control && !LAB_RETIRED[s.id]).map(s => s.id);
+export const HOLM_FAMILY = LAB_STRATEGIES.filter(s => !s.control && !LAB_RETIRED[s.id] && !s.group).map(s => s.id);
+/** Amendment 6: the Opus v2 challengers form their own Holm family, so they neither dilute nor borrow from the current one. */
+export const OPUS_HOLM_FAMILY = LAB_STRATEGIES.filter(s => s.group === 'opus' && !LAB_RETIRED[s.id]).map(s => s.id);
+export const OPUS_START = '2026-12-25T00:00:00.000Z';
 
 export const LAB_COMMON = Object.freeze({
   version: LAB_VERSION,
@@ -162,6 +189,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = 'db06757ff94fcb2823754d314f63155745f1888aa2216f26d100c1be75aaeb87';
+export const LAB_PREREGISTRATION_HASH = '2adad0f847385be36a256d37b072f6515d400653f489c0f666fb0a7019c910ce';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '9b8aed6229a372e2e4723ffaac59f443951d4b5da576ce54beb2b71a7b2c17ab';
+export const LAB_ANALYSIS_CODE_HASH = 'dded56d34fa1d3f4e3741ecda6a3438e144bfe38d49369231c2f43a7c698bb4a';
