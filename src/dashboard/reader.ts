@@ -80,6 +80,6 @@ export function readerLab(params: URLSearchParams) {
   return {
     paused, available: true, since: d.since, policyHash: d.policyHash, ...stake, slatesObserved: d.slatesObserved, storage: d.storage,
     strategies: d.strategies.map(({ equity, gateCounts, daily, ...s }) => ({ ...s, daily: daily.slice(-60), equity: equity.slice(-100), gateCounts: { evaluations: gateCounts.evaluations, passes: gateCounts.passes, newPicks: gateCounts.newPicks } })),
-    multi: { ...d.multi, days: d.multi.days.slice(0, 120) }, opusMulti: { ...d.opusMulti, days: d.opusMulti.days.slice(0, 120) }, overdueFinals,
+    multi: { ...d.multi, days: d.multi.days.slice(0, 120) }, opusMulti: { ...d.opusMulti, days: d.opusMulti.days.slice(0, 120) }, steadyMulti: { ...d.steadyMulti, days: d.steadyMulti.days.slice(0, 120) }, steady4Multi: { ...d.steady4Multi, days: d.steady4Multi.days.slice(0, 120) }, overdueFinals,
   };
 }

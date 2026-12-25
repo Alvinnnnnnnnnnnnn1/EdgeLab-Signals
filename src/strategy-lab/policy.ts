@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -54,7 +54,7 @@ export interface LabStrategy {
   readonly minConsensusEV?: number;
   readonly modelVeto?: number;
   /** Amendment 6 only: the Opus v2 challenger tab, the current strategy whose rule it repeats, and the engine it uses. */
-  readonly group?: 'opus';
+  readonly group?: 'opus' | 'parlay';
   readonly mirrors?: LabStrategyId;
   readonly engine?: string;
   /** Amendment 7 only: at least this many other books in the consensus, and the best-price rule it uses. */
@@ -64,6 +64,9 @@ export interface LabStrategy {
    * probability must be at least the consensus plus this margin (negative: Opus may sit this far below, a veto only). */
   readonly minConsensusProb?: number;
   readonly opusMargin?: number;
+  /** Amendment 9 only (parlay legs): the odds range that replaces the 1.75 core minimum. */
+  readonly minOdds?: number;
+  readonly maxOdds?: number;
 }
 
 const base = {
@@ -154,6 +157,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'opus-steady', n: 25, name: 'Opus · Steady winner', group: 'opus', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: null, conservativeGate: false, minConsensusEV: 0, minConsensusBooks: 3, minConsensusProb: 0.53, opusMargin: -0.05, bestPrice: LAB_PRICE_EVIDENCE_HASH,
     rule: 'Built to win often: only sides the market itself makes the likelier result (the consensus of at least three other books gives at least 53%), at a price no worse than that consensus (EV ≥ 0) and the best on offer, where the Opus forecaster does not disagree (its probability no more than 5 points below the consensus, its median on the bet’s side). Injury holds, data checks, standard lines and odds of at least 1.75 are kept.',
     tests: 'Whether picking only likely winners that both the market and the v2 forecaster back gives a high hit rate with steady profit.' },
+  // Amendment 9 (owner request of 25 Dec 2026): the leg pool for the Steady parlays, on the Parlays tab, outside both Holm families.
+  { ...base, id: 'steady-leg', n: 26, name: 'Steady parlay legs', group: 'parlay', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: null, conservativeGate: false, minConsensusEV: 0, minConsensusBooks: 3, opusMargin: -0.05, minOdds: 1.5, maxOdds: 2.2, bestPrice: LAB_PRICE_EVIDENCE_HASH,
+    rule: 'Legs for the Steady parlays: odds between 1.50 and 2.20 (instead of the usual 1.75 minimum), a price no worse than the consensus of at least three other books (EV ≥ 0) and the best on offer, where the Opus forecaster does not disagree (no more than 5 points below the consensus, its median on the bet’s side). Injury holds, data checks and standard lines are kept. Shown here as singles too.',
+    tests: 'Whether market-backed favourites priced at fair or better, combined into multis across games, give frequent wins and steady profit.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -209,6 +216,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '709b3375d2cd089dcad12b427dc5ce7e1b3e2c7e023a661714327a1cc77bb7a2';
+export const LAB_PREREGISTRATION_HASH = 'b4b6a82945ce1c1f1e5f440cda534c317b5f49dc3020ba4805ee5564f7294125';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = 'e5476a31bbad7444e2a9e4ab7ccdde08726c3d7aafbb285ee26cafd479264b3e';
+export const LAB_ANALYSIS_CODE_HASH = '60a7f4fb09c36cb9acd324a468f982fe5964edab56bc79af94c9008882a780f1';

@@ -15,12 +15,14 @@ const pts = (n: number | null) => n === null ? '—' : `${n.toFixed(1)}%`;
 const tone = (n: number | null | undefined) => n === null || n === undefined ? '' : n > 0 ? 'positive' : n < 0 ? 'negative' : '';
 const resultText = (r: string | null) => r === null ? 'Pending' : r[0].toUpperCase() + r.slice(1);
 
-export type LabGroup = 'current' | 'opus';
+export type LabGroup = 'current' | 'opus' | 'parlay';
 const TAB = {
   current: { eyebrow: 'CURRENT FORECASTER', title: 'Strategy Lab: current forecaster', base: '/', multiSource: 'Legacy A and B picks',
     description: 'Each row is a fixed betting rule run on paper against real bookmaker prices, using the current forecaster to estimate each player’s chances. Every rule takes at most one bet per player, stat and game, is graded on the official box score, and has its own pretend A$5,000. Nothing is a real bet.' },
   opus: { eyebrow: 'OPUS V2 CHALLENGER', title: 'Opus v2 challenger', base: '/opus', multiSource: 'the Opus strategies’ picks',
     description: 'The same idea with the improved Opus v2 forecaster (it uses every past season, adjusts minutes when teammates are out and is better calibrated). Five rows copy the best current rules exactly, so any difference comes from the forecaster; two more are new Opus rules built on the bookmakers’ consensus. From 25 December 2026. Paper only.' },
+  parlay: { eyebrow: 'PARLAYS', title: 'Parlays (multis)', base: '/parlays', multiSource: 'the Steady parlay legs',
+    description: 'Every paper multi in one place. A multi combines legs from different games at one bookmaker; it pays only if every leg wins, so it wins less often but pays more. The Steady parlays use legs the bookmakers themselves make favourites, at fair or better prices; the 3-leg multi and the Opus 3-leg multi take their legs from the strategies on the other two tabs. Nothing is a real bet.' },
 } as const;
 
 export async function LabPage({ searchParams, group }: { searchParams: Promise<Query>; group: LabGroup }) {
@@ -35,19 +37,24 @@ export async function LabPage({ searchParams, group }: { searchParams: Promise<Q
       <p className="note muted">No picks yet. Results appear after the first market evaluation since deployment. Each strategy below decides on the same prices.</p>
       <div className="strategy-grid">{LAB_STRATEGIES.filter(s => !LAB_RETIRED[s.id] && (s.group ?? 'current') === group).map(s => <article key={s.id} className={`strategy-card${s.control ? ' control' : ''}`}><header><span className="rank">{s.n}</span><h3>{s.name}</h3>{s.control && <span className="tag">Control</span>}{LAB_RETIRED[s.id] && <span className="tag">Retired</span>}</header><p>{s.rule}</p><small>Tests: {s.tests}</small></article>)}</div>
     </section> : <>
-      <Summary d={d} />
+      {group === 'parlay' ? <ParlayOverview d={d} /> : <Summary d={d} />}
       <section className="panel padded"><h2>Strategies</h2>
         <p className="note">Since {d.since.slice(0, 10)} · {d.slatesObserved} slate{d.slatesObserved === 1 ? '' : 's'} evaluated. Click a column to sort, or a strategy for its picks, equity curve and gate counts. Flat units are primary; the suggested stake is ¼ Kelly on the strategy’s own conservative EV at a fixed $2,000 notional, sized per pick between $10 and $150, with no game or day limit. Legacy A and B also keep their original allocation as their paper balance.</p>
         <LabTable rows={d.strategies.filter(s => !s.retired).map(toView)} selected={selected} base={t.base} />
         <p className="note muted">Retired strategies ({d.strategies.filter(s => s.retired).map(s => s.name).join(', ') || 'none'}) are under <a className="inline-link" href="/models#retired-lab">Other models</a>.</p>
-        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'opus' ? 'the Opus strategies, a family of their own' : `the ${HOLM_FAMILY.length} non-control strategies`}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
+        <p className="note muted">Review: checkpoints at 50, 100 and 250 decided picks. The primary measure is mean CLV, Holm-corrected across {group === 'parlay' ? 'no family: the parlay legs are a leg pool, never a candidate for live singles' : group === 'opus' ? 'the Opus strategies, a family of their own' : `the ${HOLM_FAMILY.length} non-control strategies`}. A strategy is flagged for the owner only at 250 decided picks, when its Holm-adjusted CLV is above 0, claimed minus realised is within 5 points and its flat units beat the coin-flip control. Owner approval is always required. Pre-registration: docs/forecasting-review/preregistrations/strategy-lab.md.</p>
         <p className={`note ${d.storage.alert ? 'negative' : 'muted'}`}>Storage: {mb(d.storage.latestBytes)} on the latest slate (alert above {mb(LAB_STORAGE_ALERT_BYTES_PER_DAY)} a day){d.storage.alert ? ': ALERT, over the limit on at least one day' : ''}.</p>
       </section>
       <DailyGrid d={d} base={t.base} />
       <PriceEvidence d={d} />
       <StakeVariants d={d} />
       {group === 'opus' && <OpusComparison all={all} />}
-      <MultiSection m={group === 'opus' ? d.opusMulti : d.multi} source={t.multiSource} />
+      {group === 'parlay' ? <>
+        <MultiSection m={d.steadyMulti} source="the Steady parlay legs (odds 1.50–2.20)" id="steady3" />
+        <MultiSection m={d.steady4Multi} source="the Steady parlay legs (odds 1.50–2.20)" id="steady4" />
+        <MultiSection m={d.multi} source="Legacy A and B picks (Current forecaster tab)" id="multi" />
+        <MultiSection m={d.opusMulti} source="the Opus strategies’ picks (Opus v2 tab)" id="opus-multi" />
+      </> : <p className="note muted panel padded">The {group === 'opus' ? 'Opus 3-leg multi' : '3-leg multi'} has moved to the <a className="inline-link" href="/parlays">Parlays</a> tab.</p>}
       {selected && <Detail d={d} id={selected} />}
     </>}
   </div>;
@@ -181,5 +188,21 @@ function StakeVariants({ d }: { d: LabData }) {
         <td className={tone(v.earned.profitAUD)}><strong>{aud(v.earned.balanceAUD)}</strong><small>{aud(v.earned.profitAUD, 2)}</small></td>
         <td>{v.earned.averageStakeAUD === null ? '—' : aud(v.earned.averageStakeAUD)}</td><td>{v.earned.maxDrawdownPct.toFixed(1)}%</td><td>{v.earned.multiplier}×</td></tr>; })}
     </tbody></table></div>
+  </section>;
+}
+
+/** Parlays tab: the four multis side by side, then how they work in plain English. */
+function ParlayOverview({ d }: { d: LabData }) {
+  const rows = [['Steady 3-leg parlay', d.steadyMulti, '#steady3'], ['Steady 4-leg parlay', d.steady4Multi, '#steady4'], ['3-leg multi (current)', d.multi, '#multi'], ['Opus 3-leg multi', d.opusMulti, '#opus-multi']] as const;
+  return <section className="panel padded"><h2>All parlays</h2>
+    <div className="table-scroll"><table><thead><tr><th>Parlay</th><th>Balance (from $5,000)</th><th>Won–Lost</th><th>Pending</th><th>Hit rate</th><th>Units (1 per multi)</th><th>Return on $ staked</th><th>Same legs as singles</th></tr></thead><tbody>
+      {rows.map(([name, m, href]) => { const s = m.summary; return <tr key={name}><td><a className="inline-link" href={href}>{name}</a></td><td className={tone(s.profitAUD)}>{aud(s.balanceAUD, 2)}</td><td>{s.won}–{s.lost}</td><td>{s.pending}</td><td>{s.hitPct === null ? '—' : `${s.hitPct.toFixed(1)}%`}</td><td className={tone(s.units)}>{units(s.units)}</td><td>{s.roi === null ? '—' : `${(s.roi * 100).toFixed(1)}%`}</td><td className={tone(s.singles.units)}>{units(s.singles.units)}</td></tr>; })}
+    </tbody></table></div>
+    <details className="how-to-read"><summary><strong>How these parlays work</strong></summary><ul className="glossary">
+      <li><strong>Different games only.</strong> Every leg is from a different game, so the multi price really is the legs’ odds multiplied. Same-game multis are left out on purpose: bookmakers cut those prices for legs that move together, and the price data shows single bets only, so a same-game multi here would show odds nobody could get.</li>
+      <li><strong>Steady parlays.</strong> Legs priced 1.50–2.20 that the other bookmakers’ consensus makes likely, taken only at a fair-or-better price that is the best on offer, with the Opus forecaster able to veto. The legs with the highest consensus win chance are combined. Locked in at 09:20 Melbourne, after the 09:00 check, so more prices and injury news are in. Up to three per day, never sharing a game. A 3-leg and a 4-leg version run side by side to show whether the extra leg pays for its risk.</li>
+      <li><strong>Why care about margin.</strong> Each leg carries the bookmaker’s margin (about 4–5%), and a multi multiplies it (about 13–15% for three legs). A multi only profits when its legs are good value; the “same legs as singles” column shows whether combining them helped.</li>
+      <li><strong>Hit rate.</strong> A 3-leg Steady parlay at about 4.5 odds should win roughly 1 in 4 or 5; the 4-leg about 1 in 7. Long losing runs are normal; judge them over 50+ parlays.</li>
+    </ul></details>
   </section>;
 }

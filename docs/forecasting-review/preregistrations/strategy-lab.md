@@ -217,3 +217,34 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `e5476a31bbad7444e2a9e4ab7ccdde08726c3d7aafbb285ee26cafd479264b3e`.
   - The hashes of strategies 1–23 are unchanged.
 - Paper only; live issuance stays paused. Promotion of any strategy still needs §4 and the owner's approval.
+
+**Amendment 9 (25 December 2026, owner request): Parlays tab and the Steady parlays.** The owner asked for a Steady parlay of 3 or more legs and for every multi to move to a Parlays tab. The owner chose these settings when asked: legs at odds 1.50–2.20, a 3-leg and a 4-leg version, up to 3 parlays per slate, and storylines as a research report only.
+
+- **26 Steady parlay legs** (`d9ee3e41e520b6e047cc26e351674f8316c5adf87189c12c87348c766d0ec7bc`). The leg pool for the Steady parlays:
+  - Odds 1.50–2.20 (`LAB_ODDS_RANGE`). This replaces the 1.75 core minimum for this strategy only.
+  - At least 3 other books in the consensus, and a price no worse than it (EV ≥ 0).
+  - This quote is the best price on offer.
+  - The Opus probability is no more than 5 points below the consensus, and the Opus median is on the bet's side.
+  - Injury holds, data checks and standard lines are kept.
+  - Its claimed probability is the consensus.
+  - Shown as singles on the Parlays tab, with its own A$5,000 and the Lab stake rule. It is outside both Holm families and is never a candidate for live singles.
+- **Steady 3-leg parlay** (`steady-multi/1`, `6619d1708b4d345b9a349e0ed8d3278d9581576c15c98c5d62606f94b3f961a9`) and **Steady 4-leg parlay** (`steady4-multi/1`, `a9b8a26cda37d1e68e8a25c100951f08f3e71e3811b5dca27ae7f22ae0454e76`). Derived when the Lab is read, like the other multis.
+  - **Lock-in:** 09:20 Melbourne on the slate date (09:00 check + 20 minutes). Nothing forms before it.
+  - **Leg pool:** legs taken by then whose games start at least 5 minutes later.
+  - **Choosing legs:** at each bookmaker, the leg per game with the highest consensus chance, then that bookmaker's games with the highest chance. The bookmaker with the highest product of chances wins.
+  - **Up to 3 per slate,** each in games none of the others uses.
+  - **Price:** the product of the legs' quoted odds. Legs are always from different games; same-game multis are excluded because bookmakers price them with correlation adjustments that single-bet prices cannot reproduce.
+  - **Stake:** ¼ Kelly on the product of the consensus chances, capped at 1% of the balance, $10–$50. No parlay when that Kelly is not positive.
+  - **Grading and balance:** the void and push rule is the same as the other multis. Each version has its own A$5,000. The first slate is 27 December 2026.
+- **Existing multis:** the 3-leg multi (`lab-multi/2`) and the Opus 3-leg multi (`opus-multi/2`) move to the Parlays tab unchanged.
+- **Storylines** (research only, nothing selects on it). The study covered 17,784 NBA player-games in 870 games, comparing each player to his own average:
+  - **Minutes drive most of it:** points and rebounds correlate at 0.33 overall, but only 0.07 per minute.
+  - **Points and threes stay linked** even per minute (0.61).
+  - **Teammates' minutes move together** (0.34), for example in blowouts and overtime. Teammates' points barely do (0.02).
+  - **Players beat their own average only 37–45% of the time,** because the stats are skewed by big games.
+  - Details are in `docs/forecasting-review/findings-2026-12-25.md`.
+- **Hashes:**
+  - The Lab policy hash becomes `f5846ff3be3ccef5eb6771d06e5662d064188834465e984789d5fff32e3043bf`.
+  - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `60a7f4fb09c36cb9acd324a468f982fe5964edab56bc79af94c9008882a780f1`.
+  - The hashes of strategies 1–25 are unchanged.
+- Paper only; live issuance stays paused.

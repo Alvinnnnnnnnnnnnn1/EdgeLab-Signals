@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {createPublicKey,verify,timingSafeEqual} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-const pages=new Set(['/','/opus','/models','/status']);
+const pages=new Set(['/','/opus','/parlays','/models','/status']);
 /** Read-only machine feed (owner decision 20 Dec 2026). */
 export const readerPaths=new Set(['/api/reader/summary','/api/reader/picks','/api/reader/shadow','/api/reader/performance','/api/reader/models','/api/reader/alternates','/api/reader/diagnostics','/api/reader/lab']);
 export const READER_DAILY_CAP=300;
