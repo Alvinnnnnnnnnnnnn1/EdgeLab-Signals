@@ -127,7 +127,9 @@ function opusConsensusVerdict(s: (typeof LAB_STRATEGIES)[number], x: LabInputs):
   const o = x.opus, c = x.consensus ?? null;
   if (x.alternate || !o) { const gate = x.alternate ? 'LAB_STANDARD_ONLY' : 'OPUS_PROJECTION_UNAVAILABLE'; return { pass: false, gate, single: gate, shrunkEV: NaN, conservativeEV: NaN, claimed: NaN }; }
   const checks: { code: string; pass: boolean }[] = [];
-  for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE', 'PROJECTION_ACHIEVABLE_THRESHOLD'].includes(g.code)) checks.push(g);
+  const ranged = s.minOdds !== undefined || s.maxOdds !== undefined;
+  for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE', 'PROJECTION_ACHIEVABLE_THRESHOLD', ...(ranged ? ['CORE_MINIMUM_PRICE'] : [])].includes(g.code)) checks.push(g);
+  if (ranged) checks.push({ code: 'LAB_ODDS_RANGE', pass: x.odds >= (s.minOdds ?? 1) && x.odds <= (s.maxOdds ?? Infinity) });
   checks.push({ code: 'PROJECTION_ACHIEVABLE_THRESHOLD', pass: o.achievable });
   const edge = c === null ? NaN : c * x.odds - 1, opusP = conditional(o.raw);
   checks.push({ code: 'LAB_CONSENSUS_PRICE', pass: c !== null });

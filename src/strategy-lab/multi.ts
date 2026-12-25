@@ -3,6 +3,7 @@
 // normal multi (not a same-game multi), priced as the product of the legs' own quoted odds. Read-only: derived from
 // recorded Lab picks and their official grades; nothing is acquired, written, delivered or placed.
 import { hash, ms } from '../core/domain';
+import { checkpointDue } from '../au-intelligence/policy';
 import type { Result } from '../dashboard/same-quote';
 
 export const MULTI_POLICY = Object.freeze({
@@ -34,7 +35,26 @@ export const OPUS_MULTI_POLICY = Object.freeze({
   firstSlate: '2026-12-25',
 });
 export const OPUS_MULTI_POLICY_HASH = hash(OPUS_MULTI_POLICY);
-type MultiPolicy = Omit<typeof MULTI_POLICY, 'version' | 'name' | 'legsFrom'> & { version: string; name: string; legsFrom: readonly string[] };
+/** Amendment 9 (owner request of 25 Dec 2026): Steady parlays, on the Parlays tab. Legs from 'Steady parlay legs' (odds 1.50–2.20,
+ * fair or better against a 3-book consensus, best price, Opus veto). Locked at 09:20 Melbourne on the slate date, legs ranked by the
+ * consensus win chance; up to three per slate, each in games no other parlay that slate uses. A 3-leg and a 4-leg version, each with
+ * its own A$5,000. */
+export const STEADY_MULTI_POLICY = Object.freeze({
+  ...MULTI_POLICY,
+  version: 'steady-multi/1',
+  name: 'Steady 3-leg parlay',
+  legsFrom: ['steady-leg'] as const,
+  legs: 3,
+  perSlate: 3,
+  firstSlate: '2026-12-27',
+  lockAfterCheck: 'C-0900',
+  lockMinutesAfterCheck: 20,
+  selection: 'At 09:20 Melbourne on the slate date (after the 09:00 check), from legs taken by then whose games start at least 5 minutes later: at each bookmaker, the leg per game with the highest consensus win chance, then that bookmaker’s games with the highest; the bookmaker with the highest combined chance wins. Up to three per slate, each using games none of the others uses. No look-ahead.',
+  stake: 'min(1% of the parlay paper balance, ¼ Kelly on the product of the legs’ consensus win chances at the parlay price), rounded down to $1, between $10 and $50; no parlay when that Kelly is not positive.',
+});
+export const STEADY4_MULTI_POLICY = Object.freeze({ ...STEADY_MULTI_POLICY, version: 'steady4-multi/1', name: 'Steady 4-leg parlay', legs: 4 });
+export const STEADY_MULTI_POLICY_HASH = hash(STEADY_MULTI_POLICY), STEADY4_MULTI_POLICY_HASH = hash(STEADY4_MULTI_POLICY);
+type MultiPolicy = Omit<typeof MULTI_POLICY, 'version' | 'name' | 'legsFrom' | 'legs' | 'perSlate' | 'firstSlate' | 'selection' | 'stake'> & { version: string; name: string; legsFrom: readonly string[]; legs: number; perSlate: number; firstSlate: string; selection: string; stake: string; lockAfterCheck?: string; lockMinutesAfterCheck?: number };
 
 /** The fields of a graded Lab pick that a leg needs. */
 export interface LegInput {
@@ -46,7 +66,7 @@ export interface Multi {
   slate: string; placedAt: string; bookmaker: string; legs: LegInput[]; odds: number; claimed: number | null; stakeAUD: number; result: MultiResult; settledOdds: number | null;
   settledAt: string | null; units: number | null; profitAUD: number | null; balanceAfterAUD: number | null; singles: { units: number | null; profitAUD: number | null };
 }
-export interface MultiDay { slate: string; multi: Multi | null; reason: string | null }
+export interface MultiDay { slate: string; multi: Multi | null; reason: string | null; index?: number }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const evOf = (l: LegInput) => l.shrunkEV ?? -Infinity;
@@ -110,6 +130,11 @@ export function labMulti(picks: readonly LegInput[], slates: readonly string[], 
     const m: Multi = { slate, placedAt: c.placedAt, bookmaker: c.bookmaker, legs: c.legs, odds, claimed, stakeAUD: stake, result: g.result, settledOdds: g.settledOdds, settledAt: g.settledAt, units, profitAUD: units === null ? null : r2(units * stake), balanceAfterAUD: null, singles: { units: singles, profitAUD: singles === null ? null : r2(singles * stake / 3) } };
     placed.push(m); days.push({ slate, multi: m, reason: null });
   }
+  return summarise(P, placed, days);
+}
+
+/** Balance, record and P/L from placed multis, in settlement order. */
+function summarise(P: MultiPolicy, placed: Multi[], days: MultiDay[]) {
   let balance: number = P.startingBalanceAUD, peak = balance, drawdown = 0;
   for (const m of [...placed].filter(m => m.profitAUD !== null).sort((a, b) => (a.settledAt ?? a.placedAt).localeCompare(b.settledAt ?? b.placedAt))) { balance = r2(balance + m.profitAUD!); m.balanceAfterAUD = balance; peak = Math.max(peak, balance); drawdown = Math.max(drawdown, peak - balance); }
   const settled = placed.filter(m => m.units !== null), decided = settled.filter(m => m.result !== 'void'), won = decided.filter(m => m.result === 'won').length;
@@ -126,3 +151,50 @@ export function labMulti(picks: readonly LegInput[], slates: readonly string[], 
   };
 }
 export type LabMulti = ReturnType<typeof labMulti>;
+
+const chance = (l: LegInput) => l.claimed ?? -Infinity;
+const byChance = (a: LegInput, b: LegInput) => chance(b) - chance(a) || evOf(b) - evOf(a) || a.at.localeCompare(b.at) || a.id.localeCompare(b.id);
+
+/** Amendment 9: up to `perSlate` parlays from one locked pool, each in games the others do not use. */
+export function chooseSteady(pool: readonly LegInput[], lockAt: string, P: MultiPolicy) {
+  const buffer = P.tipBufferMinutes * 60000, out: { legs: LegInput[]; bookmaker: string }[] = [], used = new Set<string>();
+  const available = pool.filter(p => p.at <= lockAt && ms(p.startsAt) - ms(lockAt) >= buffer && p.claimed !== null);
+  for (let k = 0; k < P.perSlate; k++) {
+    const books = new Map<string, Map<string, LegInput>>();
+    for (const p of [...available].sort(byChance)) { if (used.has(p.fixture)) continue; const g = books.get(p.bookmaker) ?? books.set(p.bookmaker, new Map()).get(p.bookmaker)!; if (!g.has(p.fixture)) g.set(p.fixture, p); }
+    const options = [...books.entries()].filter(([, g]) => g.size >= P.legs).map(([book, g]) => { const legs = [...g.values()].sort(byChance).slice(0, P.legs); return { book, legs, score: legs.reduce((s, l) => s + Math.log(Math.max(1e-6, l.claimed!)), 0) }; });
+    if (!options.length) break;
+    options.sort((a, b) => b.score - a.score || a.book.localeCompare(b.book));
+    out.push({ legs: options[0].legs, bookmaker: options[0].book }); for (const l of options[0].legs) used.add(l.fixture);
+  }
+  return out;
+}
+
+/** The lock moment for a slate: the named check's due time (09:00 Melbourne on the slate date) plus the window. */
+export function steadyLockAt(startsAt: string, P: MultiPolicy) {
+  return new Date(checkpointDue(startsAt, P.lockAfterCheck ?? 'C-0900') + (P.lockMinutesAfterCheck ?? 20) * 60000).toISOString();
+}
+
+/** Every slate from the first: its Steady parlays (or why there are none), stakes, P/L and the running balance. Nothing forms before the lock. */
+export function labSteadyMulti(picks: readonly LegInput[], slates: readonly string[], P: MultiPolicy, at: string) {
+  const pool = legPool(picks.filter(p => P.legsFrom.includes(p.strategy) && p.slate >= P.firstSlate));
+  const days: MultiDay[] = [], placed: Multi[] = [];
+  for (const slate of [...new Set([...slates.filter(s => s >= P.firstSlate), ...pool.map(p => p.slate)])].sort()) {
+    const legs = pool.filter(p => p.slate === slate);
+    if (!legs.length) { days.push({ slate, multi: null, reason: 'No Steady legs' }); continue; }
+    const lockAt = steadyLockAt(legs[0].startsAt, P);
+    if (at < lockAt) { days.push({ slate, multi: null, reason: `Locks in at 09:20 Melbourne (${legs.length} leg${legs.length === 1 ? '' : 's'} so far)` }); continue; }
+    const chosen = chooseSteady(legs, lockAt, P);
+    if (!chosen.length) { const games = new Set(legs.filter(p => p.at <= lockAt).map(p => p.fixture)).size; days.push({ slate, multi: null, reason: games < P.legs ? `Legs in only ${games} game${games === 1 ? '' : 's'} by the lock` : `No bookmaker had legs in ${P.legs} different games by the lock` }); continue; }
+    const balance = P.startingBalanceAUD + placed.filter(m => m.settledAt && m.settledAt <= lockAt && m.profitAUD !== null).reduce((s, m) => s + m.profitAUD!, 0);
+    chosen.forEach((c, index) => {
+      const odds = r2(c.legs.reduce((o, l) => o * l.odds, 1)), claimed = c.legs.reduce((p, l) => p * l.claimed!, 1), stake = multiStake(balance, claimed, odds, P);
+      if (stake === null) { days.push({ slate, multi: null, reason: 'No edge on the combined price', index }); return; }
+      const g = gradeMulti(c.legs, c.bookmaker), units = g.result === 'won' ? r2(g.settledOdds! - 1) : g.result === 'lost' ? -1 : g.result === 'void' ? 0 : null;
+      const legUnits = c.legs.map(singleUnits), singles = legUnits.every(u => u !== null) ? r2(legUnits.reduce((s, u) => s! + u!, 0)!) : null;
+      const m: Multi = { slate, placedAt: lockAt, bookmaker: c.bookmaker, legs: c.legs, odds, claimed, stakeAUD: stake, result: g.result, settledOdds: g.settledOdds, settledAt: g.settledAt, units, profitAUD: units === null ? null : r2(units * stake), balanceAfterAUD: null, singles: { units: singles, profitAUD: singles === null ? null : r2(singles * stake / c.legs.length) } };
+      placed.push(m); days.push({ slate, multi: m, reason: null, index });
+    });
+  }
+  return summarise(P, placed, days);
+}
