@@ -8,6 +8,8 @@ import { PER_EVALUATION_IDS, LAB_PREREGISTRATION_PATH } from '../src/strategy-la
 import { requestPlan } from '../src/v16/planner';
 import { ALL_MARKET_KEYS, REQUESTABLE_MARKET_KEYS } from '../src/v16/markets';
 import { readFileSync } from 'node:fs';
+import { v16GrantSchema } from '../src/v16/authority';
+import { ACQUISITION_VERSION, AU_POLICY_HASH } from '../src/au-intelligence/policy';
 
 // TEST-ONLY spreads: two books, favourite at −11.5 and −10.5.
 const line = (book: string, team: string, point: number, quoted = '2026-12-26T08:00:00Z', observed = '2026-12-26T08:00:30Z'): GameLineRow => ({ book, team, point, odds: 1.9, quoted_at: quoted, observed_at: observed });
@@ -65,4 +67,11 @@ test('the planner accepts the spreads key alongside the eight player markets and
   const p = requestPlan({ budget: 600, primaryStages: 0, stage: 'C-1900', bookmakers: 10, keys: [...ALL_MARKET_KEYS, 'spreads'] });
   assert.equal(p.funded, true); assert.equal(p.maximumCredits, 9);
   assert.throws(() => requestPlan({ budget: 600, primaryStages: 0, stage: 'C-1900', bookmakers: 10, keys: ['totals'] }), /BOUNDED_MARKET_REQUEST/);
+});
+
+test('the grant accepts the eight player markets plus spreads, once; no other game market', () => {
+  const g = { version: 'v16-existing-envelope/1', id: '30000000-0000-4000-8000-000000000910', ownerApproved: true, approvedAt: '2026-12-26T00:00:00Z', expiresAt: '2027-02-20T00:00:00Z', ownerReference: 'TEST-ONLY owner', instructionHash: 'a'.repeat(64), commit: 'a'.repeat(40), codeHash: 'a'.repeat(64), policyId: '20000000-0000-4000-8000-000000000910', policyBinding: 'a'.repeat(64), apiKeyFingerprint: 'a'.repeat(64), bookmakers: ['sportsbet', 'neds'], marketKeys: [...ALL_MARKET_KEYS, 'spreads'], stages: ['T-20'], eventIds: ['TEST-ONLY'], protectionPath: 'TEST-ONLY-private', protectionHash: 'a'.repeat(64), maxRequestsPerMonth: 3000, maxCreditsPerMonth: 18000, acquisition: { version: ACQUISITION_VERSION, policyHash: AU_POLICY_HASH, regions: 'au' } };
+  assert.deepEqual(v16GrantSchema.parse(g).marketKeys.at(-1), 'spreads');
+  assert.equal(v16GrantSchema.safeParse({ ...g, marketKeys: [...ALL_MARKET_KEYS.slice(0, 7), 'totals'] }).success, false);
+  assert.equal(v16GrantSchema.safeParse({ ...g, marketKeys: [...ALL_MARKET_KEYS.slice(0, 4), 'spreads', 'spreads'] }).success, false);
 });
