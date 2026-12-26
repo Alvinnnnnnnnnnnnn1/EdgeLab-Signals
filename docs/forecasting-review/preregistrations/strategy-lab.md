@@ -248,3 +248,18 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - The rules and review code (`verdicts.ts`, `review.ts`) become sha256 `60a7f4fb09c36cb9acd324a468f982fe5964edab56bc79af94c9008882a780f1`.
   - The hashes of strategies 1–25 are unchanged.
 - Paper only; live issuance stays paused.
+
+**Amendment 10 (26 December 2026, owner request): blowout guard.** On the 26 December slate a 46-point game (85–131) cost more than the whole slate. In that game the ten players with the most minutes averaged 25 minutes instead of about 32, and overs went 18–33 across the slate while unders went 18–12. The storyline study (Amendment 9) had already shown that minutes drive every stat. The owner asked for a blowout guard.
+
+- **Game spreads** (acquisition): the existing event price request also asks for the `spreads` market, at one more credit a request.
+  - The grant's market keys add `spreads`, an owner-approved scope change recorded at deploy. The id, expiry, bookmakers, stages and the monthly caps (18,000 credits, 3,000 requests) are unchanged, as are the daily limits and the reserve.
+  - When the planner's budget is short, it falls back to the four standard player markets without spreads, as before.
+  - Spreads are stored append-only in `au_game_lines`, under the same validity rules as player prices. They never become quotes, picks or recommendations.
+- **The guard** (`lab-blowout-guard/1`, `src/strategy-lab/blowout.ts`, hash `e95a27afcd2e44317d90b652cfd34e7c2f4c39dc02184ad7cf3ccc2ed61f1fee`):
+  - **Expected margin:** the median over bookmakers of the favourite's spread. Each book's latest valid two-sided spread counts: quoted at or before the evaluation and within 12 hours, observed within 180 seconds of its quote, Betfair excluded. At least 2 books are needed.
+  - **Rule:** when the expected margin is 10 points or more, every "over" bet in that game is held, with gate `LAB_BLOWOUT_RISK`.
+  - **Scope:** every strategy, including the coin-flip control and the Steady parlay legs, so the multis never use such a leg. Unders are not affected. With fewer than 2 books the guard does not act.
+  - **Threshold:** 10 was set before any outcome with stored spreads existed (none were stored before this amendment), so it is not fitted.
+  - **Timing:** it applies only to evaluations after deployment. Earlier picks are unchanged.
+- **Review:** the checkpoints, Holm tests and promotion criteria are unchanged. Held counts appear in each strategy's gate counts. After 100 guarded slates the owner can compare the held overs' results, which are still graded in the evaluation journal, with the rest.
+- **Hashes:** the Lab policy hash and the rules and review code hash are unchanged (no strategy's rules change). Paper only; live issuance stays paused.
