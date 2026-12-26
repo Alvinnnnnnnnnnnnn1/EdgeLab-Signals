@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { blowoutHeld, LAB_BLOWOUT_GUARD } from './blowout';
 import { hash, ms, type Quote } from '../core/domain';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_COMMON, MORNING_WINDOW, type LabStrategyId } from './policy';
 import type { LabVerdict, LabVerdicts } from './verdicts';
@@ -27,6 +28,8 @@ export interface LabRecord {
   /** Stale-history guard (lab-previous-game/1): the id of the team's most recent finished game when its box score
    * has not loaded yet. Holds every strategy, including those that ignore injury holds. */
   staleHistory?: string | null;
+  /** Blowout guard (lab-blowout-guard/1): the game's expected margin from stored spreads, null when unknown. */
+  expectedMargin?: { margin: number; books: number } | null;
   lab: LabVerdicts | undefined;
 }
 export interface GateCounts { evaluations: number; passes: number; newPicks: number; gates: Record<string, number>; nearMiss: Record<string, number>; bytes: number; firstStartMs: number | null; lastAt: string | null }
@@ -62,7 +65,7 @@ export function labWriter(db: DatabaseSync, at: string) {
         const v: LabVerdict | undefined = r.lab[s.id]; if (!v || alternate && !s.alternates) continue;
         const ready = r.sourceReady || s.ignoreInjuryHolds && r.holdOnly;
         const timing = !preTip ? 'LAB_PRE_TIP' : s.morningWindow && !inMorningWindow(atMs) ? 'LAB_MORNING_WINDOW' : s.checkpointWindows && !inWindows(atMs, s.checkpointWindows) ? 'LAB_CHECKPOINT_WINDOW' : s.lateMinutes !== null && startsMs - atMs > s.lateMinutes * 60000 ? 'LAB_LATE_WINDOW' : null;
-        const context = r.staleHistory ? 'LAB_PREVIOUS_GAME_NOT_LOADED' : ready ? null : (r.dataGate ?? 'DATA_NOT_READY'), side = s.control && coinDraw(slate, family).side !== q.side ? 'LAB_COIN_SIDE' : null;
+        const context = r.staleHistory ? 'LAB_PREVIOUS_GAME_NOT_LOADED' : blowoutHeld(q.side, r.expectedMargin) ? LAB_BLOWOUT_GUARD.gate : ready ? null : (r.dataGate ?? 'DATA_NOT_READY'), side = s.control && coinDraw(slate, family).side !== q.side ? 'LAB_COIN_SIDE' : null;
         const gate = timing ?? context ?? side ?? v.gate, c = bump(slate, s.id);
         c.evaluations++; c.lastAt = r.at; c.firstStartMs = c.firstStartMs === null ? startsMs : Math.min(c.firstStartMs, startsMs);
         if (gate) { c.gates[gate] = (c.gates[gate] ?? 0) + 1; if (!timing && !context && !side && v.single) c.nearMiss[v.single] = (c.nearMiss[v.single] ?? 0) + 1; continue; }

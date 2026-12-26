@@ -4,6 +4,9 @@ import type{Store}from'../core/store';
 export const STANDARD_KEYS={points:'player_points',rebounds:'player_rebounds',assists:'player_assists',threes:'player_threes'}as const;
 export const ALTERNATE_KEYS={points:'player_points_alternate',rebounds:'player_rebounds_alternate',assists:'player_assists_alternate',threes:'player_threes_alternate'}as const;
 export const ALL_MARKET_KEYS=[...Object.values(STANDARD_KEYS),...Object.values(ALTERNATE_KEYS)];
+/** Lab amendment 10: game spreads in the same event request (one more credit), for the blowout guard only. Never a quote. */
+export const GAME_MARKET_KEYS=['spreads']as const;
+export const REQUESTABLE_MARKET_KEYS:readonly string[]=[...ALL_MARKET_KEYS,...GAME_MARKET_KEYS];
 export const MARKET_PROP=Object.fromEntries([...Object.entries(STANDARD_KEYS),...Object.entries(ALTERNATE_KEYS)].map(([prop,key])=>[key,prop]))as Record<string,Prop|undefined>;
 export const isAlternate=(key:string)=>Object.values(ALTERNATE_KEYS).some(k=>k===key);
 /** Integer OU lines push at equality. A half line is an inclusive integer

@@ -171,6 +171,7 @@ function HowToRead() {
       <li><strong>Vs close (market).</strong> The odds taken against the fair closing price of all bookmakers. Positive means the bet was good value at the close, the best early sign of a real edge, long before win/loss is reliable.</li>
       <li><strong>Best price.</strong> The highest odds any tracked bookmaker offered for the same bet at that moment.</li>
       <li><strong>Review status.</strong> Pre-set checkpoints at 50, 100 and 250 settled picks. A strategy is only put forward for live use at 250 picks, if its results hold up after a correction for testing many strategies at once (Holm), and only with the owner’s approval.</li>
+      <li><strong>Blowout guard.</strong> From 26 December, when the bookmakers expect a game to be one-sided (a spread of 10 points or more, across at least two bookmakers), no strategy takes an “over” bet in it: blowouts sit the starters, and over bets lose. Unders are not affected. The count of held bets shows as LAB_BLOWOUT_RISK in each strategy’s gate counts.</li>
       <li><strong>Small samples.</strong> Under about 100 settled picks, results are mostly luck. Watch the trend, not one day.</li>
     </ul>
   </details>;
