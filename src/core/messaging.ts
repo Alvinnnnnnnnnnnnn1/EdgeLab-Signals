@@ -31,56 +31,8 @@ export function message(signal:Signal) {
     `Ref ${signal.id.slice(0,12)}`,
   ].join('\n');
 }
-export const relayBinding=(c:Config)=>hash([c.bluebubbles.url,c.bluebubbles.recipient,c.bluebubbles.chatGuid,c.bluebubbles.allowlist]);
-export class BlueBubbles implements NotificationTransport {
-  constructor(private config:Config,private store:Store,private fetcher:Fetcher=fetch,private clock=nowISO){}
-  private async request(path:string,method='GET',body?:unknown) {
-    const c=this.config.bluebubbles,url=new URL(c.url),secret=process.env.BLUEBUBBLES_PASSWORD;
-    if(url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new TransportFailure('Relay URL must be an origin without credentials',false);
-    if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))throw new TransportFailure('Remote relay requires HTTPS',false);
-    if(!secret)throw new TransportFailure('Relay credential missing',false);
-    url.pathname=path;url.searchParams.set('password',secret);url.searchParams.set('with','participants,chats');
-    try{
-      const res=await this.fetcher(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000),redirect:'error'});
-      if(!res.ok)throw new TransportFailure(`Relay HTTP ${res.status}`,method==='POST'&&![401,403,404,429].includes(res.status));
-      const payload=await res.json() as {status?:number;data?:unknown};
-      if(typeof payload.status==='number'&&payload.status!==200)throw new TransportFailure('Relay rejected response',method==='POST');
-      return payload.data;
-    }catch(e){if(e instanceof TransportFailure)throw e;throw new TransportFailure('Relay transport or parse failure',method==='POST');}
-  }
-  async verify() {
-    const c=this.config.bluebubbles;
-    if(!this.config.networkEnabled||!c.recipient||!c.chatGuid||!c.allowlist.includes(c.recipient))throw new TransportFailure('Configure network and allowlisted destination before verification',false);
-    if(!c.chatGuid.startsWith('iMessage;-;')||c.chatGuid.slice('iMessage;-;'.length)!==c.recipient)throw new TransportFailure('Only exact one-recipient iMessage chats supported',false);
-    await this.request('/api/v1/ping');
-    const data=await this.request(`/api/v1/chat/${encodeURIComponent(c.chatGuid)}`) as {guid?:string;participants?:{address?:string}[]}|undefined;
-    if(data?.guid!==c.chatGuid||data.participants?.length!==1||data.participants[0].address!==c.recipient)throw new TransportFailure('Relay chat recipient verification failed',false);
-    const verified={binding:relayBinding(this.config),at:this.clock()};this.store.set('relay:verification',verified);return verified;
-  }
-  ready(at:string) {
-    const c=this.config.bluebubbles,v=this.store.get<{binding:string;at:string}>('relay:verification');
-    return this.config.networkEnabled&&this.config.deliveryEnabled&&!!process.env.BLUEBUBBLES_PASSWORD&&c.allowlist.includes(c.recipient)&&!!v&&v.binding===relayBinding(this.config)&&ms(at)>=ms(v.at)&&ms(at)-ms(v.at)<30*86400000;
-  }
-  async send(signal:Signal,text:string) {
-    if(signal.simulated||!this.ready(this.clock()))throw new TransportFailure('Live relay not ready or simulated signal blocked',false);
-    const result=await this.request('/api/v1/message/text','POST',{chatGuid:this.config.bluebubbles.chatGuid,message:text,tempGuid:`temp-edgelab-${signal.id}`,method:'apple-script'}) as {guid?:string}|undefined;
-    if(!result?.guid)throw new TransportFailure('Submission returned no message GUID',true);
-    // Submission cannot prove delivery. Query the final GUID separately on a subsequent cycle.
-    return{guid:result.guid,deliveredAt:null};
-  }
-  async reconcile(signal:Signal,text:string) {
-    const data=await this.request('/api/v1/message/query','POST',{chatGuid:this.config.bluebubbles.chatGuid,after:ms(signal.issuedAt)-2000,limit:1000,sort:'DESC',with:['chats']}) as {guid?:string;text?:string;isFromMe?:boolean;dateCreated?:number;chats?:{guid?:string}[]}[]|undefined;
-    if(!Array.isArray(data))throw new TransportFailure('Message reconciliation schema invalid',false);
-    const matches=data.filter(m=>m.guid&&m.text===text&&m.isFromMe===true&&typeof m.dateCreated==='number'&&m.dateCreated>=ms(signal.issuedAt)-2000&&m.chats?.some(c=>c.guid===this.config.bluebubbles.chatGuid));
-    return matches.length===1?{guid:matches[0].guid!}:null;
-  }
-  async status(guid:string) {
-    const data=await this.request(`/api/v1/message/${encodeURIComponent(guid)}`) as {guid?:string;isFromMe?:boolean;dateDelivered?:number;dateRead?:number;error?:number;chats?:{guid?:string}[]}|undefined;
-    if(data?.guid!==guid||data.isFromMe!==true||!data.chats?.some(c=>c.guid===this.config.bluebubbles.chatGuid))throw new TransportFailure('Message identity/recipient proof missing',false);
-    const at=Math.max(data.dateDelivered??0,data.dateRead??0);
-    return{deliveredAt:at>1e12&&at<=ms(this.clock())+5000?new Date(at).toISOString():null,failed:!!data.error};
-  }
-}
+// The BlueBubbles iMessage relay was removed on 27 December 2026 (Telegram is the only bet channel). dispatch and
+// message remain for the isolated synthetic demo only.
 export interface Revalidation {decision:Decision|null;checkedAt:string;}
 export async function dispatch(store:Store,transport:NotificationTransport,config:Config,revalidate:(signal:Signal)=>Promise<Revalidation>,clock=nowISO,simulated=false) {
   if(!config.deliveryEnabled)return{sent:0,disabled:true};

@@ -13,6 +13,7 @@ import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
 import { labMulti, labSteadyMulti, OPUS_MULTI_POLICY, STEADY_MULTI_POLICY, STEADY4_MULTI_POLICY, type Multi } from './multi';
 import { stakeVariants, LAB_STAKE_VARIANTS, LAB_STAKE_VARIANTS_HASH, type VariantPick } from './stake-variants';
 import { cappedDaily, LAB_CAPPED, LAB_CAPPED_HASH } from './capped';
+import { playerTeam } from '../delivery/alert';
 import { bestPrice, closingFair, priceRowsReader, LAB_PRICE_EVIDENCE, LAB_PRICE_EVIDENCE_HASH } from './prices';
 import { DatabaseSync as PlainReader } from 'node:sqlite';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
@@ -22,11 +23,14 @@ export const LEDGER_LIMIT = 500;
 const BATCH = 500, CACHE_MS = 10 * 60000, CUTOFF_MS = 15 * 60000, OUTCOME_MEMO_MS = 6 * 3600000;
 
 interface Row { strategy: LabStrategyId; family: string; evaluationId: string; eventId: string; slate: string; atMs: number; startsMs: number; odds: number; side: 'over' | 'under'; shrunkEV: number | null; conservativeEV: number | null; claimed: number | null }
+export interface LabProjection { mean: number; last10: { games: number; average: number } | null }
 export interface LabPick extends ComparisonPick {
   strategy: LabStrategyId; evaluationId: string; slate: string; startsAt: string; side: 'over' | 'under'; shrunkEV: number | null; conservativeEV: number | null;
   player: string; prop: string; line: number; bookmaker: string; market: string; settledAt: string | null; units: number | null; stakeProfitAUD: number | null;
   /** Amendment 14: the Aggressive earned stake under the A$500 daily limit (null when skipped or not yet sized), and the value rank within its check. */
   aggressiveAUD?: number | null; aggressiveSkipped?: boolean; valueRank?: number; valueRankOf?: number;
+  /** For the bet alert: the fixture's teams, the player's team and the frozen projection (null when unknown). */
+  away?: string; home?: string; team?: string | null; projection?: LabProjection | null;
   /** Legacy A and B only: the original bounded paper allocation on the strategy's own balance (cents). */
   allocationStakeCents?: number;
   /** Amendment 7 price evidence (null when the prices are not stored): the best price at the moment taken, flat units at it,
@@ -48,12 +52,12 @@ function readJournal(journal: string, fromMs: number, toMs: number) {
       counts = db.prepare('SELECT slate,strategy,body,length(body)+length(slate)+length(strategy)+24 bytes FROM lab_gate_counts ORDER BY slate,strategy').all().map((r: any) => ({ slate: String(r.slate), strategy: r.strategy, body: JSON.parse(String(r.body)) as GateCounts, bytes: Number(r.bytes) }));
     } finally { db.exec('COMMIT'); }
     if (rows.length > LAB_MAX_ROWS) throw Error('LAB_ROW_CEILING');
-    const quotes = new Map<string, Quote>(), body = db.prepare('SELECT edgelab_expand(body) b FROM paper_quote_evaluations WHERE id=?'), ids = [...new Set(rows.map(r => r.evaluationId))];
+    const quotes = new Map<string, Quote>(), projections = new Map<string, LabProjection>(), body = db.prepare('SELECT edgelab_expand(body) b FROM paper_quote_evaluations WHERE id=?'), ids = [...new Set(rows.map(r => r.evaluationId))];
     for (let i = 0; i < ids.length; i += BATCH) {
       db.exec('BEGIN');
-      try { for (const id of ids.slice(i, i + BATCH)) { const b = body.get(id) as { b: string } | undefined; if (b) quotes.set(id, JSON.parse(b.b).quote as Quote); } } finally { db.exec('COMMIT'); }
+      try { for (const id of ids.slice(i, i + BATCH)) { const b = body.get(id) as { b: string } | undefined; if (b) { const e = JSON.parse(b.b), p = e.projection; quotes.set(id, e.quote as Quote); if (p && Number.isFinite(p.projection?.mean)) projections.set(id, { mean: p.projection.mean, last10: p.last10 && Number.isInteger(p.last10.games) && Number.isFinite(p.last10.average) ? { games: p.last10.games, average: p.last10.average } : null }); } } } finally { db.exec('COMMIT'); }
     }
-    return { rows, counts, quotes };
+    return { rows, counts, quotes, projections };
   } finally { db.close(); }
 }
 
@@ -158,7 +162,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       for (const r of selected.get(s.id) ?? []) {
         const q = data.quotes.get(r.evaluationId); if (!q) continue;
         const o = outcome(r, q), at = new Date(r.atMs).toISOString(), pe = prices(r, q), bestOdds = pe.best && pe.best.odds > r.odds ? pe.best.odds : r.odds;
-        list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop,
+        list.push({ id: r.evaluationId, strategy: s.id, evaluationId: r.evaluationId, at, date: r.slate, slate: r.slate, fixture: r.eventId, startsAt: new Date(r.startsMs).toISOString(), odds: r.odds, side: r.side, claimed: r.claimed, shrunkEV: r.shrunkEV, conservativeEV: r.conservativeEV, result: o.result, clv: o.clv, settledAt: o.settledAt, units: flatUnits(r.odds, o.result), stakeAUD: null, stakeProfitAUD: null, player: q.player, prop: q.prop, line: q.line, bookmaker: q.bookmaker, market: q.marketKey ?? 'player_' + q.prop, away: q.event.away, home: q.event.home, team: playerTeam(q), projection: data.projections.get(r.evaluationId) ?? null,
           bestOdds: pe.best ? bestOdds : null, bestBook: pe.best ? (bestOdds > r.odds ? pe.best.book : q.bookmaker) : null, bestUnits: pe.best ? flatUnits(bestOdds, o.result) : null, closeFair: pe.close, marketCLV: pe.close === null ? null : r.odds * pe.close - 1 });
       }
       const staked = labAssignStakes(list);

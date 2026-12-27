@@ -90,19 +90,9 @@ npm run signals -- evaluate retrospective
 
 Each writes a dated, content-bound report array to `.local/evaluations`. The CLI does not change `validationFile` or promote anything. Point `validationFile` at a genuine, eligible report after reviewing its scope and scores. Retrospective-only and simulated reports cannot qualify. See `methodology.md` for the date split, minimum samples and baseline requirements. Once real sources, mappings, terms and eligible validation are configured, qualified signals issue automatically; there is no owner accept/decline step.
 
-## Verify iMessage without sending a test
+## Telegram bet alerts
 
-Install BlueBubbles on an authorised Mac and use an existing one-to-one **iMessage** chat, not a group or SMS chat. Configure the relay origin, exact recipient, exact `iMessage;-;<recipient>` chat GUID, allowlist and environment password. Keep `deliveryEnabled: false` while preparing.
-
-```sh
-npm run signals -- verify-relay
-```
-
-This performs only a ping and read of the configured chat. It must verify exactly one remote participant matching the allowlisted recipient. Verification is bound to the URL, recipient, chat GUID and allowlist, lasts 30 days, and is invalidated by any destination change. No unsolicited test-message command exists. `verifiedAt` in the config is informational; it cannot replace successful persisted relay verification.
-
-After source/model readiness and recipient verification, enabling `deliveryEnabled` allows qualified, fresh, genuine recommendations to send autonomously. Immediately before sending, the adapter forces a new event odds request, reloads current evidence and re-runs the screen. A changed price/line expires that original message; a newly qualified update follows the deduplication rules. A missing relay password, unverified destination or simulated signal prevents real transport.
-
-The request uses documented `chatGuid`, `message`, `tempGuid` and `method: apple-script` fields. A returned GUID means **submitted**, not delivered. A later exact-message query must show the verified chat, outgoing direction and delivery/read timestamp. 401/403/404/429 are explicit rejections and can retry with backoff, maximum three send claims. A timeout, 400 duplicate-queue response, 5xx or lost response is uncertain: query the exact outgoing message to recover its GUID; never blindly resend. No match or multiple matches stays uncertain for diagnostics. A Mac/BlueBubbles integration still needs a genuine end-to-end delivery test once explicitly configured.
+The iMessage relay (BlueBubbles) was removed on 27 December 2026. Telegram is the only bet channel. See [`docs/telegram.md`](telegram.md) for the alert format, the safety rules and the go-live checklist.
 
 ## Supervision, sleep and shutdown
 

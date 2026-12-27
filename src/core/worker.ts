@@ -9,7 +9,6 @@ import { BDLProvider } from '../providers/balldontlie';
 import { loadEvidence, loadRegistry, loadValidations, type Evidence, completeness } from '../providers/import';
 import { screen } from './screen';
 import { settle } from './settlement';
-import { BlueBubbles, dispatch, relayBinding } from './messaging';
 import type { Registry } from '../providers/identity';
 import type { LiveValidation } from '../providers/import';
 import { liveStatus } from '../research/live';
@@ -113,19 +112,7 @@ export async function scanOnce(config:Config,store:Store,clock=nowISO,http=new J
     store.set('worker:lastScan',{at:finished,startedAt:start,issued,screened,sourceCalls,exclusions:exclusions.slice(0,300),grading});
     store.set('worker:nextScan',nextScan(registry,store,config,finished));
     store.set('worker:heartbeat',{at:finished,state:config.networkEnabled?'waiting':'network_disabled'});
-    if(config.deliveryEnabled){
-      const relay=new BlueBubbles(config,store,fetch,clock);
-      if(relay.ready(clock()))await dispatch(store,relay,config,async(s:Signal)=>{
-        const current=getResearchState(config,store,clock()),q=s.decision.quote;
-        const entry=current.registry.events.find(e=>e.event.id===q.event.id);
-        if(!entry)return{decision:null,checkedAt:clock()};
-        const page=await odds.event(q.event.league,entry.oddsId,true);
-        const normalized=normalizeOdds(page.body,page.receipt,current.registry,current.evidence.terms,config.bookmaker);
-        const match=normalized.quotes.find(x=>exactKey(x)===exactKey(q));
-        return{decision:match?decide(match,current.evidence,current.validations,store,config,clock()):null,checkedAt:clock()};
-      },clock);
-      else store.set('relay:health',{at:clock(),state:'disabled_or_destination_unverified'});
-    }
+    // The iMessage relay (BlueBubbles) was removed on 27 December 2026: bet alerts go only through Telegram.
     return{state:config.networkEnabled?'completed':'network_disabled',issued,screened,sourceCalls,exclusions,grading};
   }catch(e){store.set('worker:heartbeat',{at:clock(),state:'error',reason:safeError(e)});throw e;}
   finally{store.release('research',lease);}
@@ -139,12 +126,10 @@ export async function runWorker(config:Config,store:Store,signal:AbortSignal) {
 }
 export function systemStatus(config:Config,store:Store,at:string) {
   const heartbeat=store.get<{at:string;state:string}>('worker:heartbeat');
-  const verification=store.get<{binding:string;at:string}>('relay:verification');
-  const recipientVerified=!!verification&&verification.binding===relayBinding(config)&&ms(verification.at)<=ms(at)&&ms(at)-ms(verification.at)<30*86400000;
   return{at,networkEnabled:config.networkEnabled,deliveryEnabled:config.deliveryEnabled,
     worker:heartbeat?{...heartbeat,stale:ms(at)-ms(heartbeat.at)>180000}:{state:'not_started',stale:true},
     lastScan:store.get('worker:lastScan'),lastSuccessfulScan:store.get('worker:lastSuccess'),nextScan:store.get('worker:nextScan'),gap:store.get('worker:gap'),
     providers:{balldontlie:{enabled:config.providers.balldontlie.enabled,tier:config.providers.balldontlie.tier,dailyLimit:config.providers.balldontlie.dailyLimit,health:store.get('provider:balldontlie')},odds:{enabled:config.providers.odds.enabled,monthlyCredits:config.providers.odds.monthlyCredits,reserve:config.providers.odds.reserve,dailyLimit:config.providers.odds.dailyLimit,health:store.get('provider:odds'),quota:store.get('quota:odds')}},
-    usage:store.usage(),completeness:completeness(store.logs()),research:liveStatus(store,config,at),relay:{enabled:config.deliveryEnabled,verified:recipientVerified,credentialConfigured:!!process.env.BLUEBUBBLES_PASSWORD,health:store.get('relay:health')},
-    constraints:['Host sleep stops local research and the macOS relay.','NBA/NBL current availability and permitted source access are mandatory.','The dashboard cannot run, activate, or send from the worker.']};
+    usage:store.usage(),completeness:completeness(store.logs()),research:liveStatus(store,config,at),
+    constraints:['Host sleep stops local research.','NBA/NBL current availability and permitted source access are mandatory.','The dashboard cannot run, activate, or send from the worker.']};
 }

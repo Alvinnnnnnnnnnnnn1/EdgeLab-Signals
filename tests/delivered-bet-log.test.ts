@@ -30,8 +30,8 @@ test('only confirmed CORE deliveries enter every Bet Log, CSV and performance de
 test('a selection enters the log only after natural mock transport acceptance, without any placement annotation',async()=>{
  const d=fixture();try{
   rankAndIssue(d.store,d.config,d.quotes,d.terms,d.clock());assert.ok(suggestions(d.store).length);assert.equal(readBetLog(d.store).rows.length,0);
-  await dispatchSuggestions(d.store,d.config,d.transport,d.clock);assert.equal(d.sends(),1);assert.equal(readBetLog(d.store).rows.length,suggestions(d.store).length);assert.equal(d.store.db.prepare('SELECT count(*) n FROM experimental_annotations').get()!.n,0);
-  await dispatchSuggestions(d.store,d.config,d.transport,d.clock);assert.equal(d.sends(),1);
+  await dispatchSuggestions(d.store,d.config,d.transport,d.clock);assert.equal(d.sends(),suggestions(d.store).length);assert.equal(readBetLog(d.store).rows.length,suggestions(d.store).length);assert.equal(d.store.db.prepare('SELECT count(*) n FROM experimental_annotations').get()!.n,0);
+  await dispatchSuggestions(d.store,d.config,d.transport,d.clock);assert.equal(d.sends(),suggestions(d.store).length);
  }finally{d.close();}
 });
 test('injury revalidation rejection expires a genuine pending issue with zero attempts and keeps it exclusively in audit history',async()=>{

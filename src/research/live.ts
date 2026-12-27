@@ -11,7 +11,7 @@ import { researchModels,freezeConditionalShadow,type RosterCandidate } from './s
 import { scoreProspective } from './prospective';
 import { recordProspective } from './prospective';
 import { loadEvidence } from '../providers/import';
-import { enqueueResearchDigest,dispatchTelegramStatus,telegramBinding,Telegram } from '../core/telegram';
+import { dispatchTelegramStatus,telegramBinding,Telegram } from '../core/telegram';
 import { researchSchedule,nextRoutineAt,PREGAME_MINUTES,notificationWindow,localParts } from './schedule';
 import type { reviewMarketReceipt } from './market-benchmarks';
 import { suggestionsCycle } from '../suggestions/cycle';
@@ -185,7 +185,8 @@ export async function liveOnce(store:Store,config:Config,options:{dryRun?:boolea
     const state=options.signal?.aborted?'interrupted':outcomes.some(o=>o.state==='failed')?'partial':outcomes.some(o=>o.state==='deferred')||sourceEvidenceMissing?'deferred':outcomes.length?'completed':'waiting',id=randomUUID();
     const run={id,at:clock(),startedAt:at,mode:config.operatingMode,manual:!!options.manual,state,...counts,networkRequests:total()-before,outcomes,comparisons,sourceHashes:sources,marketStatus:'MARKET_DATA_NOT_AUTHORISED',qualifiedOpportunities:0,qualifiedAlertsEnabled:false};
     store.db.prepare('INSERT INTO research_runs VALUES (?,?,?)').run(id,run.at,JSON.stringify(run));store.set('live:last-run',run);
-    if(digest){enqueueResearchDigest(store,id,clock());store.set('live:digest-date',localParts(clock()).date);}
+    // The daily research digest message was removed on 27 December 2026 (it was noise in the bet chat); the job still records its date.
+    if(digest)store.set('live:digest-date',localParts(clock()).date);
     // A queued overnight digest must drain at 07:00, independently of digest production.
     if(config.telegram.statusEnabled)await dispatchTelegramStatus(store,config,new Telegram(config,store,undefined,clock),{clock});
     return run;
