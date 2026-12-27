@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -34,7 +34,7 @@ export interface LabStrategy {
   readonly weight: number | null;
   readonly conservativeGate: boolean;
   /** 'consensus': the other bookmakers' median fair price decides (Lab amendment 2); 'consensus-model': the model shrunk towards it. */
-  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus' | 'consensus-sharp' | 'opus-consensus';
+  readonly probability: 'projection' | 'agreement' | 'consensus' | 'consensus-model' | 'opus' | 'consensus-sharp' | 'opus-consensus' | 'opus-agreement';
   readonly minShrunkEV: number | null;
   readonly side: 'under' | null;
   readonly ignoreInjuryHolds: boolean;
@@ -161,6 +161,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'steady-leg', n: 26, name: 'Steady parlay legs', group: 'parlay', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: null, conservativeGate: false, minConsensusEV: 0, minConsensusBooks: 3, opusMargin: -0.05, minOdds: 1.5, maxOdds: 2.2, bestPrice: LAB_PRICE_EVIDENCE_HASH,
     rule: 'Legs for the Steady parlays: odds between 1.50 and 2.20 (instead of the usual 1.75 minimum), a price no worse than the consensus of at least three other books (EV ≥ 0) and the best on offer, where the Opus forecaster does not disagree (no more than 5 points below the consensus, its median on the bet’s side). Injury holds, data checks and standard lines are kept. Shown here as singles too.',
     tests: 'Whether market-backed favourites priced at fair or better, combined into multis across games, give frequent wins and steady profit.' },
+  // Amendment 11 (owner request of 27 Dec 2026): Agreement (strategy 11) on the Opus v2 forecaster, for the capped $500-a-day test.
+  { ...base, id: 'opus-agreement', n: 27, name: 'Opus · Agreement', group: 'opus', mirrors: 'agreement', probability: 'opus-agreement', engine: OPUS_ENGINE_HASH, weight: 0.3,
+    rule: 'Agreement (strategy 11) on the Opus v2 forecaster: both the Opus model and the M1 model are above break-even on the same side; their average is used, weighted 30% (w = 0.3); all gates, standard lines.',
+    tests: 'Whether the v2 forecaster improves Agreement.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -216,6 +220,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '9f6941be69e3128649c11017ec25d8ad250a34cb27be2c0a0fb975182554b86d';
+export const LAB_PREREGISTRATION_HASH = '49f462eb7072ee77edb6fb2dd776d80fb523601e33d6548545bbdf6cf2f7a1bd';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '60a7f4fb09c36cb9acd324a468f982fe5964edab56bc79af94c9008882a780f1';
+export const LAB_ANALYSIS_CODE_HASH = '69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e';

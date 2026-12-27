@@ -263,3 +263,17 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Timing:** it applies only to evaluations after deployment. Earlier picks are unchanged.
 - **Review:** the checkpoints, Holm tests and promotion criteria are unchanged. Held counts appear in each strategy's gate counts. After 100 guarded slates the owner can compare the held overs' results, which are still graded in the evaluation journal, with the rest.
 - **Hashes:** the Lab policy hash and the rules and review code hash are unchanged (no strategy's rules change). Paper only; live issuance stays paused.
+
+**Amendment 11 (27 December 2026, owner request): Opus · Agreement and the capped $500-a-day test.** The owner wants a candidate for live that bets at most A$500 a day, with the bigger "Aggressive earned" stakes, on both forecasters. After 6 slates Agreement was +9.95 flat units on 48 picks at about 8 a slate, the best low-volume result.
+
+- **Strategy 27, Opus · Agreement** (`opus-agreement`, hash `02ce4b5432a580e34794758414a4ac3714131288a652a8db5575bb8fb37217a9`):
+  - **Rule:** Agreement (strategy 11) with the Opus v2 probability in place of the current projection. Both the Opus model and the M1 model must be above break-even on the same side. Their average, and the average of each Opus scenario with M1, is shrunk 30% of the way from the fair price (w = 0.3). All gates apply, with the Opus median for the achievable-threshold check, standard lines only.
+  - **Scope:** paper only, with its own A$5,000 balance and the Lab stake rule. It joins the Opus Holm family, which becomes 9, and its 50/150/250 checkpoints count from its own start.
+- **Capped daily test** (`lab-capped-daily/1`, `src/strategy-lab/capped.ts`, hash `78eabc4598492ff2366a3fc6353a4d3635198d077b2669eda110798ae78f3b0d`):
+  - **Picks:** for Agreement and Opus · Agreement, the same picks and results.
+  - **Stakes:** the Aggressive earned rule (`lab-stake-variants/1`) on its own A$5,000, plus at most A$500 staked per slate in total.
+  - **Order:** bets are taken in registration order. A bet that would pass the day's A$500 is cut to what is left (rounded down to $5) or skipped below $10. Skipped picks are counted, and no later bet displaces an earlier one.
+  - **Computation:** derived when the Lab is read, never stored, in time order with no look-ahead. Pending stakes count against their day.
+  - **Status:** reporting only. It is not a strategy for §4 and changes no pick.
+- **Unchanged:** every other strategy's rules and hash, the checkpoints, the promotion criteria and LAB_COMMON. The Lab policy hash becomes `0fedc5aeab18f308edd41f29500ebb43f6e8fbec5b431bc9194431213e0afac2`. The rules and review code hash becomes `69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e`, because the verdict code gains the Opus · Agreement rule.
+- **Disclosure:** the choice of Agreement was made after seeing 6 slates of its results, so its first 6 slates are not evidence for it. Opus · Agreement has no earlier results. Paper only; live issuance stays paused.

@@ -48,6 +48,7 @@ export async function LabPage({ searchParams, group }: { searchParams: Promise<Q
       <DailyGrid d={d} base={t.base} />
       <PriceEvidence d={d} />
       <StakeVariants d={d} />
+      {group !== 'parlay' && <CappedDaily d={d} />}
       {group === 'opus' && <OpusComparison all={all} />}
       {group === 'parlay' ? <>
         <MultiSection m={d.steadyMulti} source="the Steady parlay legs (odds 1.50–2.20)" id="steady3" />
@@ -189,6 +190,22 @@ function StakeVariants({ d }: { d: LabData }) {
         <td className={tone(v.earned.profitAUD)}><strong>{aud(v.earned.balanceAUD)}</strong><small>{aud(v.earned.profitAUD, 2)}</small></td>
         <td>{v.earned.averageStakeAUD === null ? '—' : aud(v.earned.averageStakeAUD)}</td><td>{v.earned.maxDrawdownPct.toFixed(1)}%</td><td>{v.earned.multiplier}×</td></tr>; })}
     </tbody></table></div>
+  </section>;
+}
+
+/** Amendment 11: Agreement and Opus · Agreement as the owner would bet them: bigger earned stakes, at most $500 a day. */
+function CappedDaily({ d }: { d: LabData }) {
+  const rows = d.capped, limit = d.cappedPolicy.dailyLimitAUD;
+  return <section className="panel padded" id="capped"><h2>Agreement, capped at ${limit} a day</h2>
+    <p className="note">How the two Agreement strategies would do if you bet them for real with a daily limit. Each starts from its own pretend $5,000 and uses the <strong>Aggressive earned</strong> stake (half-Kelly on the current balance, at most 3% of it on one bet, stakes halved after a 20% drop). On top of that, <strong>no more than ${limit} is staked on any one day</strong>: bets are taken in the order they come in, and once the day’s ${limit} is used the rest are skipped (shown as “skipped”). <strong>Current</strong> uses today’s forecaster; <strong>Opus</strong> uses the v2 forecaster; both bet only when their model and the M1 model agree. Paper only: nothing is placed.</p>
+    <div className="table-scroll"><table><thead><tr><th>Strategy</th><th>Balance (from $5,000)</th><th>Bets (skipped)</th><th>Average bet</th><th>Biggest day staked</th><th>Return on $ staked</th><th>Biggest drop</th></tr></thead><tbody>
+      {rows.map(c => <tr key={c.strategy}><td>{c.name}</td><td className={tone(c.profitAUD)}><strong>{aud(c.balanceAUD, 2)}</strong><small>{aud(c.profitAUD, 2)}</small></td><td>{c.bets} ({c.skipped})</td><td>{c.averageStakeAUD === null ? '—' : aud(c.averageStakeAUD)}</td><td>{aud(c.largestDayAUD)}</td><td className={tone(c.roiPct)}>{c.roiPct === null ? '—' : `${c.roiPct.toFixed(1)}%`}</td><td>{c.maxDrawdownPct.toFixed(1)}%</td></tr>)}
+    </tbody></table></div>
+    <div className="capped-days">{rows.map(c => <div key={c.strategy}><h3>{c.name}: day by day</h3>
+      {c.days.length ? <div className="table-scroll"><table><thead><tr><th>Slate</th><th>Bets</th><th>Staked</th><th>Won–Lost</th><th>Pending</th><th>Day P/L</th><th>Balance after</th></tr></thead><tbody>
+        {c.days.slice(0, 30).map(x => <tr key={x.slate}><td>{x.slate}</td><td>{x.bets}{x.skipped ? <small>{x.skipped} skipped</small> : null}</td><td>{aud(x.stakedAUD)}</td><td>{x.won}–{x.lost}</td><td>{x.pending}</td><td className={tone(x.profitAUD)}>{aud(x.profitAUD, 2)}</td><td>{aud(x.balanceAUD, 2)}</td></tr>)}
+      </tbody></table></div> : <p className="note muted">No bets yet.</p>}
+    </div>)}</div>
   </section>;
 }
 

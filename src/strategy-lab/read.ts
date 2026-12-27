@@ -12,6 +12,7 @@ import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STAR
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
 import { labMulti, labSteadyMulti, OPUS_MULTI_POLICY, STEADY_MULTI_POLICY, STEADY4_MULTI_POLICY } from './multi';
 import { stakeVariants, LAB_STAKE_VARIANTS, LAB_STAKE_VARIANTS_HASH } from './stake-variants';
+import { cappedDaily, LAB_CAPPED, LAB_CAPPED_HASH } from './capped';
 import { bestPrice, closingFair, priceRowsReader, LAB_PRICE_EVIDENCE, LAB_PRICE_EVIDENCE_HASH } from './prices';
 import { DatabaseSync as PlainReader } from 'node:sqlite';
 import { labMetrics, labCheckpoints, promotionTest, reviewStatus, holm, PROMOTION_CHECKPOINT } from './review';
@@ -189,6 +190,8 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
     const opusMulti = labMulti(OPUS_MULTI_POLICY.legsFrom.flatMap(id => picks.get(id) ?? []), slates, OPUS_MULTI_POLICY);
     // Amendment 9: the Steady parlays (3 and 4 legs), from the Steady parlay legs, locked at 09:20 Melbourne.
     const steadyMulti = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY_MULTI_POLICY, at), steady4Multi = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY4_MULTI_POLICY, at);
+    // Amendment 11: Agreement and Opus · Agreement under the earned stake rule with an A$500 daily limit.
+    const capped = LAB_CAPPED.strategies.map(id => cappedDaily(id, LAB_STRATEGIES.find(s => s.id === id)!.name, picks.get(id) ?? []));
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
@@ -197,6 +200,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       opusMulti,
       steadyMulti,
       steady4Multi,
+      capped, cappedPolicy: { version: LAB_CAPPED.version, hash: LAB_CAPPED_HASH, dailyLimitAUD: LAB_CAPPED.dailyLimitAUD },
       priceEvidencePolicy: { version: LAB_PRICE_EVIDENCE.version, hash: LAB_PRICE_EVIDENCE_HASH },
       stakeVariantsPolicy: { version: LAB_STAKE_VARIANTS.version, hash: LAB_STAKE_VARIANTS_HASH },
       picksByStrategy: picks,
