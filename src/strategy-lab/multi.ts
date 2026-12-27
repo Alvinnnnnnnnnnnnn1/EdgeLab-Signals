@@ -65,6 +65,8 @@ export type MultiResult = 'won' | 'lost' | 'void' | 'pending' | 'unverified';
 export interface Multi {
   slate: string; placedAt: string; bookmaker: string; legs: LegInput[]; odds: number; claimed: number | null; stakeAUD: number; result: MultiResult; settledOdds: number | null;
   settledAt: string | null; units: number | null; profitAUD: number | null; balanceAfterAUD: number | null; singles: { units: number | null; profitAUD: number | null };
+  /** Amendment 14, added when the Lab is read: the Aggressive earned stake under the A$500 daily limit. */
+  aggressiveAUD?: number | null; aggressiveSkipped?: boolean;
 }
 export interface MultiDay { slate: string; multi: Multi | null; reason: string | null; index?: number }
 

@@ -220,6 +220,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '49f462eb7072ee77edb6fb2dd776d80fb523601e33d6548545bbdf6cf2f7a1bd';
+export const LAB_PREREGISTRATION_HASH = '16eeff71eba978cb9305706729bb51cb9e74584ac144cd8e10fac2a544cca332';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
 export const LAB_ANALYSIS_CODE_HASH = '69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e';

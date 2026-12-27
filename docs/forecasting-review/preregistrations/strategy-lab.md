@@ -277,3 +277,28 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Status:** reporting only. It is not a strategy for §4 and changes no pick.
 - **Unchanged:** every other strategy's rules and hash, the checkpoints, the promotion criteria and LAB_COMMON. The Lab policy hash becomes `0fedc5aeab18f308edd41f29500ebb43f6e8fbec5b431bc9194431213e0afac2`. The rules and review code hash becomes `69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e`, because the verdict code gains the Opus · Agreement rule.
 - **Disclosure:** the choice of Agreement was made after seeing 6 slates of its results, so its first 6 slates are not evidence for it. Opus · Agreement has no earlier results. Paper only; live issuance stays paused.
+
+**Amendment 12 (27 December 2026, owner request): Legacy A line in the capped test.** The owner asked to see Legacy A and its successor Legacy A v2 as one record, under the same capped $500-a-day test.
+
+- **Capped test** (`lab-capped-daily/2`, hash `88783a050d4e1973060ed7441fab19ec1ef748d55b510af1914a12c9ffe8f9f6`):
+  - **Lines:** each line combines one or more strategies' picks. A pick from the same evaluation in two of a line's strategies is bet once. The new line, **Legacy A + Legacy A v2**, is Legacy A's picks until it was retired on 24 December (amendment 4), then Legacy A v2's picks from its 09:00 and 11:00 checks. Their picks never overlap in time.
+  - **Unchanged rules:** the stake rule (Aggressive earned on its own A$5,000), the A$500 daily limit, first come first served, skipped picks counted, no look-ahead.
+  - **Status:** reporting only. It is not a strategy for §4 and changes no pick, hash, checkpoint or promotion criterion.
+- **Disclosure:** the Legacy A line was chosen after seeing its first 4 slates (38 bets, 23–15, +6.79 flat units), so those slates are not evidence for it. Paper only; live issuance stays paused.
+
+**Amendment 13 (27 December 2026, owner request): Standouts tab.** The owner asked for a tab showing only the three strategies with the best profit, taking volume and hit rate into account, as prospects for live betting.
+
+- **Ranking** (`lab-standouts/1`, hash `d36d8fb24baeb53983e72bd8e403ae66d998775ab2fe2cdb2e71d5a978fe0553`): expected flat units per slate = flat units ÷ (decided bets + 50) × min(bets per slate, 15). The 50 pretend break-even bets pull small samples towards zero. The 15-bet limit stops a strategy ranking on volume nobody would bet (about A$500 a day at A$30–35 a bet). Ties go to suggested-stake profit.
+- **Eligible:** active strategies with at least 30 decided bets and positive flat units. Not the coin-flip control, the parlay leg pool, or retired strategies.
+- **Status:** reporting only, derived when the Lab is read. It is not the §4 route to live and changes no pick, hash, checkpoint or promotion criterion. Going live still needs the 250-bet review and owner approval.
+- **Disclosure:** the formula was written after seeing 5 slates. At the time it ranked Agreement, Unders only and No injury holds first to third. Paper only; live issuance stays paused.
+
+**Amendment 14 (27 December 2026, owner request): Aggressive stake with the A$500 daily limit for every strategy and parlay.** The owner asked to see, for every model and parlay model, the Aggressive stake each pick would get under the A$500 daily limit, with nothing more added once the limit is reached and a ranking to choose between picks.
+
+- **Capped test** (`lab-capped-daily/3`, hash `13e198206232513f5f6d0c83cef3753049a033b7c338c9c4bf794d8c0b12b9c2`):
+  - **Scope:** it now runs for every strategy, and for each parlay model with one multi as one bet. Each strategy has its own A$5,000 and its own A$500 a day. The three combined lines of amendments 11 and 12 stay.
+  - **Value score:** conservative EV, the strategy's own expected profit per $1 after its shrinkage and pessimistic adjustment. For a parlay it is the claimed win chance × price − 1.
+  - **Order:** picks registered at the same check are taken best value score first and shown with their rank at that check ("#1 of 4"). A later check never displaces an earlier bet, so there is no look-ahead. Once the day's A$500 is used, every later pick that day is skipped and shown as skipped.
+  - **Unchanged rules:** the Aggressive earned stake rule (lab-stake-variants/1) and the limit.
+- **Status:** reporting only. No pick, strategy hash, checkpoint or promotion criterion changes, and flat units stay primary for the review.
+- **Disclosure:** the rule was written after seeing 5 slates. Paper only; live issuance stays paused.

@@ -37,12 +37,34 @@ test('capped daily: at most A$500 staked per slate, first come first served; the
   assert.equal(next.days.find(d => d.slate === '2026-12-28')!.bets, 1, 'a new day has a fresh limit');
 });
 
+test('capped daily: a combined line keeps every strategy it names and labels the result', () => {
+  const r = cappedDaily('legacy-a-line', 'Legacy A + Legacy A v2', [pick(1), pick(2, { id: 'TEST-V2', at: '2026-12-27T00:30:00.000Z' })], ['legacy-a', 'legacy-a-v2']);
+  assert.deepEqual(r.from, ['legacy-a', 'legacy-a-v2']); assert.equal(r.bets, 2); assert.equal(r.strategy, 'legacy-a-line');
+});
+
 test('capped daily: zero edge still bets the $10 minimum, losses reduce the balance, pending bets count against the day', () => {
   assert.equal(cappedDaily('agreement', 'Agreement', [pick(1, { conservativeEV: 0 })]).bets, 1, 'minimum $10 still placed, as the earned rule');
   const lost = cappedDaily('agreement', 'Agreement', [pick(1, { units: -1, result: 'lost' })]);
   assert.ok(lost.profitAUD < 0 && lost.days[0].lost === 1);
   const pending = cappedDaily('agreement', 'Agreement', [pick(1, { result: null, units: null, settledAt: null })]);
   assert.equal(pending.days[0].pending, 1); assert.equal(pending.profitAUD, 0); assert.ok(pending.days[0].stakedAUD > 0);
-  assert.deepEqual(LAB_CAPPED.strategies, ['agreement', 'opus-agreement']);
+  assert.deepEqual(LAB_CAPPED.lines.map(l => [l.id, l.from]), [['agreement', ['agreement']], ['opus-agreement', ['opus-agreement']], ['legacy-a-line', ['legacy-a', 'legacy-a-v2']]]);
   assert.ok(readFileSync(LAB_PREREGISTRATION_PATH, 'utf8').includes(LAB_CAPPED_HASH), 'amendment 11 names the capped hash');
+});
+
+test('capped daily (amendment 14): picks from the same check are taken best value first; once the $500 is used the rest of the day is skipped', () => {
+  const at = '2026-12-27T00:00:00.000Z';
+  // Twelve picks at one check, values rising with the index: earned stakes ~$150 each (3% of $5,000), so only the best few fit.
+  const picks = Array.from({ length: 12 }, (_, i) => pick(i, { at, conservativeEV: 0.1 + i * 0.01 }));
+  const r = cappedDaily('agreement', 'Agreement', picks);
+  const taken = picks.filter(p => r.picks[p.id].stakeAUD !== null).map(p => p.id), skipped = picks.filter(p => r.picks[p.id].skipped).map(p => p.id);
+  assert.ok(taken.length >= 3 && taken.length < 12);
+  assert.deepEqual(taken, picks.slice(12 - taken.length).map(p => p.id), 'the highest values are bet');
+  assert.equal(taken.length + skipped.length, 12);
+  assert.ok(taken.reduce((n, id) => n + r.picks[id].stakeAUD!, 0) <= 500);
+  assert.deepEqual([r.picks['TEST-011'].rank, r.picks['TEST-011'].of, r.picks['TEST-000'].rank], [1, 12, 12], 'rank 1 is the best value at that check');
+  // A later check never displaces an earlier bet, even with a better value.
+  const later = cappedDaily('agreement', 'Agreement', [...picks, pick(50, { at: '2026-12-27T02:00:00.000Z', conservativeEV: 0.9 })]);
+  assert.equal(later.picks['TEST-050'].skipped, true); assert.equal(later.picks['TEST-050'].rank, 1);
+  assert.equal(LAB_CAPPED.everyStrategy, true); assert.equal(LAB_CAPPED.version, 'lab-capped-daily/3');
 });
