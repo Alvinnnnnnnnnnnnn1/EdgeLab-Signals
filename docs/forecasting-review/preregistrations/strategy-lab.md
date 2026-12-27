@@ -292,3 +292,13 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 - **Eligible:** active strategies with at least 30 decided bets and positive flat units. Not the coin-flip control, the parlay leg pool, or retired strategies.
 - **Status:** reporting only, derived when the Lab is read. It is not the §4 route to live and changes no pick, hash, checkpoint or promotion criterion. Going live still needs the 250-bet review and owner approval.
 - **Disclosure:** the formula was written after seeing 5 slates. At the time it ranked Agreement, Unders only and No injury holds first to third. Paper only; live issuance stays paused.
+
+**Amendment 14 (27 December 2026, owner request): Aggressive stake with the A$500 daily limit for every strategy and parlay.** The owner asked to see, for every model and parlay model, the Aggressive stake each pick would get under the A$500 daily limit, with nothing more added once the limit is reached and a ranking to choose between picks.
+
+- **Capped test** (`lab-capped-daily/3`, hash `13e198206232513f5f6d0c83cef3753049a033b7c338c9c4bf794d8c0b12b9c2`):
+  - **Scope:** it now runs for every strategy, and for each parlay model with one multi as one bet. Each strategy has its own A$5,000 and its own A$500 a day. The three combined lines of amendments 11 and 12 stay.
+  - **Value score:** conservative EV, the strategy's own expected profit per $1 after its shrinkage and pessimistic adjustment. For a parlay it is the claimed win chance × price − 1.
+  - **Order:** picks registered at the same check are taken best value score first and shown with their rank at that check ("#1 of 4"). A later check never displaces an earlier bet, so there is no look-ahead. Once the day's A$500 is used, every later pick that day is skipped and shown as skipped.
+  - **Unchanged rules:** the Aggressive earned stake rule (lab-stake-variants/1) and the limit.
+- **Status:** reporting only. No pick, strategy hash, checkpoint or promotion criterion changes, and flat units stay primary for the review.
+- **Disclosure:** the rule was written after seeing 5 slates. Paper only; live issuance stays paused.

@@ -20,10 +20,10 @@ export default function Standouts() {
 }
 
 function Body({ d }: { d: Extract<ReturnType<typeof labData>, { available: true }> }) {
-  const S = LAB_STANDOUTS, top = standouts(d.strategies), capped = d.capped;
+  const S = LAB_STANDOUTS, top = standouts(d.strategies);
   return <>
     {top.length ? <div className="standouts">{top.map(s => {
-      const decided = s.record.won + s.record.lost, hit = decided ? s.record.won / decided * 100 : null, v = s.stakeVariants, line = capped.find(c => c.from.includes(s.id)), rule = LAB_STRATEGIES.find(x => x.id === s.id)!.rule;
+      const decided = s.record.won + s.record.lost, hit = decided ? s.record.won / decided * 100 : null, v = s.stakeVariants, rule = LAB_STRATEGIES.find(x => x.id === s.id)!.rule;
       const days = s.daily.filter(x => x.picks > 0).slice(-8).reverse();
       return <section key={s.id} className="panel padded standout">
         <header><span className="rank">#{s.rank}</span><div><h2>{s.name}</h2><small>{s.group === 'opus' ? 'Opus v2 forecaster' : 'Current forecaster'} · {decided} bets graded over {s.daily.filter(x => x.picks > 0).length} slates</small></div></header>
@@ -35,7 +35,7 @@ function Body({ d }: { d: Extract<ReturnType<typeof labData>, { available: true 
           <div className="tile"><span>$10 flat</span><strong className={tone(v.flat.profitAUD)}>{aud(v.flat.profitAUD, 2)}</strong><small>on {aud(v.flat.stakedAUD)} staked</small></div>
           <div className="tile"><span>Suggested stake</span><strong className={tone(v.current.profitAUD)}>{aud(v.current.profitAUD, 2)}</strong><small>avg bet {aud(v.current.averageStakeAUD)}</small></div>
           <div className="tile"><span>Aggressive earned</span><strong className={tone(v.earned.profitAUD)}>{aud(v.earned.profitAUD, 2)}</strong><small>avg bet {aud(v.earned.averageStakeAUD)} · drop {v.earned.maxDrawdownPct.toFixed(1)}%</small></div>
-          {line && <div className="tile"><span>Capped $500 a day</span><strong className={tone(line.profitAUD)}>{aud(line.profitAUD, 2)}</strong><small>{line.bets} bets, {line.skipped} skipped</small></div>}
+          <div className="tile"><span>Aggressive, $500 a day</span><strong className={tone(s.aggressive.profitAUD)}>{aud(s.aggressive.profitAUD, 2)}</strong><small>{s.aggressive.bets} bets, {s.aggressive.skipped} skipped · avg {s.aggressive.averageStakeAUD === null ? '—' : aud(s.aggressive.averageStakeAUD)}</small></div>
         </div>
         <div className="table-scroll"><table><thead><tr><th>Slate</th><th>Bets</th><th>Won–Lost</th><th>Flat units</th><th>Suggested stake $</th></tr></thead><tbody>
           {days.map(x => <tr key={x.slate}><td>{x.slate}</td><td>{x.picks}{x.pending ? <small>{x.pending} pending</small> : null}</td><td>{x.won}–{x.lost}</td><td className={tone(x.units)}>{units(x.units)}</td><td className={tone(x.stakeProfitAUD)}>{aud(x.stakeProfitAUD, 2)}</td></tr>)}

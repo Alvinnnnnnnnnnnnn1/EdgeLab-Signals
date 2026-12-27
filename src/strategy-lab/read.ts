@@ -10,8 +10,8 @@ import { paperAllocation } from '../shadow-models/allocation';
 import { stakeProfitAUD } from '../alternate-policy/stake-policy';
 import { LAB_STRATEGIES, LAB_POLICY_HASHES, LAB_POLICY_HASH, LAB_START, LAB_STARTING_BALANCE_AUD, LAB_STORAGE_ALERT_BYTES_PER_DAY, HOLM_FAMILY, OPUS_HOLM_FAMILY, LAB_RETIRED, labStrategy, type LabStrategy, type LabStrategyId } from './policy';
 import { melbourneDay, coinDraw, mergeCounts, type GateCounts } from './writer';
-import { labMulti, labSteadyMulti, OPUS_MULTI_POLICY, STEADY_MULTI_POLICY, STEADY4_MULTI_POLICY } from './multi';
-import { stakeVariants, LAB_STAKE_VARIANTS, LAB_STAKE_VARIANTS_HASH } from './stake-variants';
+import { labMulti, labSteadyMulti, OPUS_MULTI_POLICY, STEADY_MULTI_POLICY, STEADY4_MULTI_POLICY, type Multi } from './multi';
+import { stakeVariants, LAB_STAKE_VARIANTS, LAB_STAKE_VARIANTS_HASH, type VariantPick } from './stake-variants';
 import { cappedDaily, LAB_CAPPED, LAB_CAPPED_HASH } from './capped';
 import { bestPrice, closingFair, priceRowsReader, LAB_PRICE_EVIDENCE, LAB_PRICE_EVIDENCE_HASH } from './prices';
 import { DatabaseSync as PlainReader } from 'node:sqlite';
@@ -25,6 +25,8 @@ interface Row { strategy: LabStrategyId; family: string; evaluationId: string; e
 export interface LabPick extends ComparisonPick {
   strategy: LabStrategyId; evaluationId: string; slate: string; startsAt: string; side: 'over' | 'under'; shrunkEV: number | null; conservativeEV: number | null;
   player: string; prop: string; line: number; bookmaker: string; market: string; settledAt: string | null; units: number | null; stakeProfitAUD: number | null;
+  /** Amendment 14: the Aggressive earned stake under the A$500 daily limit (null when skipped or not yet sized), and the value rank within its check. */
+  aggressiveAUD?: number | null; aggressiveSkipped?: boolean; valueRank?: number; valueRankOf?: number;
   /** Legacy A and B only: the original bounded paper allocation on the strategy's own balance (cents). */
   allocationStakeCents?: number;
   /** Amendment 7 price evidence (null when the prices are not stored): the best price at the moment taken, flat units at it,
@@ -162,6 +164,8 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       const staked = labAssignStakes(list);
       picks.set(s.id, staked.map(p => ({ ...p, stakeProfitAUD: stakeProfitAUD(p.stakeAUD, p.units) })));
     }
+    // Amendment 14: every strategy under the Aggressive earned stake with the A$500 daily limit; each pick carries its stake and value rank.
+    const aggressive = new Map(LAB_STRATEGIES.map(s => { const r = cappedDaily(s.id, s.name, picks.get(s.id) ?? []); picks.set(s.id, (picks.get(s.id) ?? []).map(p => { const c = r.picks[p.id]; return c ? { ...p, aggressiveAUD: c.stakeAUD, aggressiveSkipped: c.skipped, valueRank: c.rank, valueRankOf: c.of } : p; })); return [s.id, r] as const; }));
     // Holm family: each non-control strategy's CLV p-value over all its graded picks (at its 250 checkpoint once reached).
     const strict = picks.get('strict') ?? [], control = picks.get('coin-flip') ?? [];
     const reviews = new Map(LAB_STRATEGIES.map(s => [s.id, labCheckpoints(picks.get(s.id) ?? [], strict, control)]));
@@ -181,17 +185,17 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
         suggestedStakeBalanceAUD: eq.balanceAUD, meanCLV: m.meanCLV, clvN: m.clvN, clvCI95: m.clvCI95, clvP: m.clvTest.p, holmAdjustedP: s.control ? null : adjusted[s.id] ?? null, maxDrawdown: m.maxDrawdown,
         status: s.control ? (cps.some(c => c.reached) ? `${Math.max(...cps.filter(c => c.reached).map(c => c.n))} reached` : 'collecting') : reviewStatus(cps, promotion),
         checkpoints: cps, promotion, equity: thin(legacy ? legacy.equity : eq.equity), gateCounts: gates,
-        priceEvidence: priceEvidence(list), daily: dailyPerformance(list), stakeVariants: stakeVariants(list),
+        priceEvidence: priceEvidence(list), daily: dailyPerformance(list), stakeVariants: stakeVariants(list), aggressive: cappedSummary(aggressive.get(s.id)!),
       };
     });
     // 3-leg multi (amendment 3): derived from Legacy A and B legs and their grades.
-    const multi = labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-a-v2') ?? []), ...(picks.get('legacy-b') ?? [])], slates);
+    const multi = withAggressive(labMulti([...(picks.get('legacy-a') ?? []), ...(picks.get('legacy-a-v2') ?? []), ...(picks.get('legacy-b') ?? [])], slates));
     // Amendment 6: the Opus tab's own multi, from the Opus challengers' legs.
-    const opusMulti = labMulti(OPUS_MULTI_POLICY.legsFrom.flatMap(id => picks.get(id) ?? []), slates, OPUS_MULTI_POLICY);
+    const opusMulti = withAggressive(labMulti(OPUS_MULTI_POLICY.legsFrom.flatMap(id => picks.get(id) ?? []), slates, OPUS_MULTI_POLICY));
     // Amendment 9: the Steady parlays (3 and 4 legs), from the Steady parlay legs, locked at 09:20 Melbourne.
-    const steadyMulti = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY_MULTI_POLICY, at), steady4Multi = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY4_MULTI_POLICY, at);
+    const steadyMulti = withAggressive(labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY_MULTI_POLICY, at)), steady4Multi = withAggressive(labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY4_MULTI_POLICY, at));
     // Amendment 11: Agreement and Opus · Agreement under the earned stake rule with an A$500 daily limit.
-    const capped = LAB_CAPPED.lines.map(l => { const seen = new Set<string>(), list = l.from.flatMap(id => picks.get(id) ?? []).sort((a, b) => a.at.localeCompare(b.at)).filter(p => { if (seen.has(p.evaluationId)) return false; seen.add(p.evaluationId); return true; }); return cappedDaily(l.id, l.name, list, l.from); });
+    const capped = LAB_CAPPED.lines.map(l => { const seen = new Set<string>(), list = l.from.flatMap(id => picks.get(id) ?? []).sort((a, b) => a.at.localeCompare(b.at)).filter(p => { if (seen.has(p.evaluationId)) return false; seen.add(p.evaluationId); return true; }); return cappedSummary(cappedDaily(l.id, l.name, list, l.from)); });
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
@@ -206,6 +210,17 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
       picksByStrategy: picks,
     };
   } finally { reader?.close(); priceDb?.close(); }
+}
+/** A capped result without its per-pick map, days newest first (at most 60). */
+const cappedSummary = (r: ReturnType<typeof cappedDaily>) => { const { picks: _p, ...rest } = r; return { ...rest, days: rest.days.slice(0, 60) }; };
+const MULTI_RESULT: Record<string, string | null> = { won: 'won', lost: 'lost', void: 'void', pending: null, unverified: null };
+/** Amendment 14: a parlay model under the Aggressive earned stake with the A$500 daily limit; each multi carries its stake. */
+function withAggressive<M extends { policy: { name: string; version: string }; days: { slate: string; multi: Multi | null }[] }>(m: M) {
+  const list = m.days.flatMap((d, i) => d.multi ? [{ key: `${d.slate}#${i}`, m: d.multi }] : []);
+  const vp: VariantPick[] = list.map(({ key, m: x }) => ({ id: key, at: x.placedAt, slate: x.slate, startsAt: x.legs.map(l => l.startsAt).sort()[0] ?? x.placedAt, odds: x.odds, conservativeEV: x.claimed === null ? null : x.claimed * x.odds - 1, units: MULTI_RESULT[x.result] ? x.units : null, result: MULTI_RESULT[x.result], settledAt: x.settledAt, stakeAUD: x.stakeAUD }));
+  const r = cappedDaily(m.policy.version, m.policy.name, vp);
+  const days = m.days.map((d, i) => d.multi ? { ...d, multi: { ...d.multi, aggressiveAUD: r.picks[`${d.slate}#${i}`]?.stakeAUD ?? null, aggressiveSkipped: r.picks[`${d.slate}#${i}`]?.skipped ?? false } } : d);
+  return { ...m, days, aggressive: cappedSummary(r) };
 }
 function mergeAll(xs: GateCounts[]) { return xs.reduce((a, b) => mergeCounts(a, b), { evaluations: 0, passes: 0, newPicks: 0, gates: {}, nearMiss: {}, bytes: 0, firstStartMs: null, lastAt: null } as GateCounts); }
 
@@ -235,7 +250,7 @@ export function labLedger(id: string, from: string, to: string, at = new Date().
   const row = d.strategies.find(x => x.id === s.id)!;
   return { strategy: s.id, name: s.name, rule: s.rule, policyHash: LAB_POLICY_HASHES[s.id], from, to, count: list.length, limit: LEDGER_LIMIT, picks: list.slice(0, LEDGER_LIMIT).map(ledgerRow), equity: row.equity, gateCounts: row.gateCounts, checkpoints: row.checkpoints, promotion: row.promotion };
 }
-export const ledgerRow = (p: LabPick) => ({ bestOdds: p.bestOdds ?? null, bestBook: p.bestBook ?? null, bestUnits: p.bestUnits ?? null, closeFair: p.closeFair ?? null, marketCLV: p.marketCLV ?? null, id: p.id, at: p.at, slate: p.slate, startsAt: p.startsAt, player: p.player, prop: p.prop, market: p.market, side: p.side, line: p.line, bookmaker: p.bookmaker, odds: p.odds, claimed: p.claimed, shrunkEV: p.shrunkEV, conservativeEV: p.conservativeEV, result: p.result, flatUnits: p.units, clv: p.clv, suggestedStakeAUD: p.stakeAUD, stakeProfitAUD: p.stakeProfitAUD });
+export const ledgerRow = (p: LabPick) => ({ aggressiveAUD: p.aggressiveAUD ?? null, aggressiveSkipped: p.aggressiveSkipped ?? false, valueRank: p.valueRank ?? null, valueRankOf: p.valueRankOf ?? null, bestOdds: p.bestOdds ?? null, bestBook: p.bestBook ?? null, bestUnits: p.bestUnits ?? null, closeFair: p.closeFair ?? null, marketCLV: p.marketCLV ?? null, id: p.id, at: p.at, slate: p.slate, startsAt: p.startsAt, player: p.player, prop: p.prop, market: p.market, side: p.side, line: p.line, bookmaker: p.bookmaker, odds: p.odds, claimed: p.claimed, shrunkEV: p.shrunkEV, conservativeEV: p.conservativeEV, result: p.result, flatUnits: p.units, clv: p.clv, suggestedStakeAUD: p.stakeAUD, stakeProfitAUD: p.stakeProfitAUD });
 
 /** Amendment 7: each strategy's results at the best price on offer when taken, and against the closing market price. */
 export function priceEvidence(list: readonly LabPick[]) {
