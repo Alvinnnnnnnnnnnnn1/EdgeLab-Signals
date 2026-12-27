@@ -285,3 +285,10 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Unchanged rules:** the stake rule (Aggressive earned on its own A$5,000), the A$500 daily limit, first come first served, skipped picks counted, no look-ahead.
   - **Status:** reporting only. It is not a strategy for §4 and changes no pick, hash, checkpoint or promotion criterion.
 - **Disclosure:** the Legacy A line was chosen after seeing its first 4 slates (38 bets, 23–15, +6.79 flat units), so those slates are not evidence for it. Paper only; live issuance stays paused.
+
+**Amendment 13 (27 December 2026, owner request): Standouts tab.** The owner asked for a tab showing only the three strategies with the best profit, taking volume and hit rate into account, as prospects for live betting.
+
+- **Ranking** (`lab-standouts/1`, hash `d36d8fb24baeb53983e72bd8e403ae66d998775ab2fe2cdb2e71d5a978fe0553`): expected flat units per slate = flat units ÷ (decided bets + 50) × min(bets per slate, 15). The 50 pretend break-even bets pull small samples towards zero. The 15-bet limit stops a strategy ranking on volume nobody would bet (about A$500 a day at A$30–35 a bet). Ties go to suggested-stake profit.
+- **Eligible:** active strategies with at least 30 decided bets and positive flat units. Not the coin-flip control, the parlay leg pool, or retired strategies.
+- **Status:** reporting only, derived when the Lab is read. It is not the §4 route to live and changes no pick, hash, checkpoint or promotion criterion. Going live still needs the 250-bet review and owner approval.
+- **Disclosure:** the formula was written after seeing 5 slates. At the time it ranked Agreement, Unders only and No injury holds first to third. Paper only; live issuance stays paused.
