@@ -277,3 +277,11 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Status:** reporting only. It is not a strategy for §4 and changes no pick.
 - **Unchanged:** every other strategy's rules and hash, the checkpoints, the promotion criteria and LAB_COMMON. The Lab policy hash becomes `0fedc5aeab18f308edd41f29500ebb43f6e8fbec5b431bc9194431213e0afac2`. The rules and review code hash becomes `69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e`, because the verdict code gains the Opus · Agreement rule.
 - **Disclosure:** the choice of Agreement was made after seeing 6 slates of its results, so its first 6 slates are not evidence for it. Opus · Agreement has no earlier results. Paper only; live issuance stays paused.
+
+**Amendment 12 (27 December 2026, owner request): Legacy A line in the capped test.** The owner asked to see Legacy A and its successor Legacy A v2 as one record, under the same capped $500-a-day test.
+
+- **Capped test** (`lab-capped-daily/2`, hash `88783a050d4e1973060ed7441fab19ec1ef748d55b510af1914a12c9ffe8f9f6`):
+  - **Lines:** each line combines one or more strategies' picks. A pick from the same evaluation in two of a line's strategies is bet once. The new line, **Legacy A + Legacy A v2**, is Legacy A's picks until it was retired on 24 December (amendment 4), then Legacy A v2's picks from its 09:00 and 11:00 checks. Their picks never overlap in time.
+  - **Unchanged rules:** the stake rule (Aggressive earned on its own A$5,000), the A$500 daily limit, first come first served, skipped picks counted, no look-ahead.
+  - **Status:** reporting only. It is not a strategy for §4 and changes no pick, hash, checkpoint or promotion criterion.
+- **Disclosure:** the Legacy A line was chosen after seeing its first 4 slates (38 bets, 23–15, +6.79 flat units), so those slates are not evidence for it. Paper only; live issuance stays paused.

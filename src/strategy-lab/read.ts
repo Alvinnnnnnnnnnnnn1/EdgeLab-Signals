@@ -191,7 +191,7 @@ export function computeLab(at = new Date().toISOString(), since = LAB_START) {
     // Amendment 9: the Steady parlays (3 and 4 legs), from the Steady parlay legs, locked at 09:20 Melbourne.
     const steadyMulti = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY_MULTI_POLICY, at), steady4Multi = labSteadyMulti(picks.get('steady-leg') ?? [], slates, STEADY4_MULTI_POLICY, at);
     // Amendment 11: Agreement and Opus · Agreement under the earned stake rule with an A$500 daily limit.
-    const capped = LAB_CAPPED.strategies.map(id => cappedDaily(id, LAB_STRATEGIES.find(s => s.id === id)!.name, picks.get(id) ?? []));
+    const capped = LAB_CAPPED.lines.map(l => { const seen = new Set<string>(), list = l.from.flatMap(id => picks.get(id) ?? []).sort((a, b) => a.at.localeCompare(b.at)).filter(p => { if (seen.has(p.evaluationId)) return false; seen.add(p.evaluationId); return true; }); return cappedDaily(l.id, l.name, list, l.from); });
     const days = [...storage.entries()].sort().map(([slate, bytes]) => ({ slate, bytes }));
     return {
       ...base, available: true as const, slatesObserved: slates.length, slates, strategies,
