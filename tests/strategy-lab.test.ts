@@ -28,9 +28,9 @@ function inputs(x: Partial<LabInputs> = {}): LabInputs {
 const ev = (v: P) => unitReturn(ODDS, v).expected;
 const consAt = (s: P[], f: (v: P) => P) => { const e = s.map(v => ev(f(v))).sort((a, b) => a - b); return e[Math.floor((e.length - 1) * .25)]; };
 
-test('policy: twenty-six fixed strategies (three retired, seven Opus, one parlay leg pool), one frozen hash each, never fitted, fourteen in the Holm family', () => {
-  assert.equal(LAB_STRATEGIES.length, 26); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 26 }, (_, i) => i + 1));
-  assert.equal(new Set(LAB_IDS).size, 26); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 26);
+test('policy: twenty-seven fixed strategies (three retired, eight Opus, one parlay leg pool), one frozen hash each, never fitted, fourteen in the Holm family', () => {
+  assert.equal(LAB_STRATEGIES.length, 27); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 27 }, (_, i) => i + 1));
+  assert.equal(new Set(LAB_IDS).size, 27); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 27);
   assert.deepEqual(Object.keys(LAB_RETIRED).sort(), ['best-3', 'legacy-a', 'volume']);
   // Amendment 2 left the original fourteen hashes unchanged.
   assert.equal(LAB_POLICY_HASHES.volume, '1cf216fd27cd4618eebd0545964179b6000e2cfd825b28e093' + LAB_POLICY_HASHES.volume.slice(50));

@@ -133,3 +133,4 @@ button:not(.sort):hover{filter:brightness(1.08)}
 .how-to-read .glossary { margin: .75rem 0 0; padding-left: 1.1rem; display: grid; gap: .45rem; }
 .how-to-read .glossary li { line-height: 1.45; }
 .daily-grid td small { display: block; opacity: .7; font-size: .75em; }
+.capped-days{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-top:14px}.capped-days h3{margin:0 0 6px;font-size:15px}
