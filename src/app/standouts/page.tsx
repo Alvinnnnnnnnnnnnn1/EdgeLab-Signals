@@ -2,6 +2,8 @@ import { labData } from '../../strategy-lab/read';
 import { LAB_STANDOUTS, standouts } from '../../strategy-lab/standouts';
 import { LAB_STRATEGIES } from '../../strategy-lab/policy';
 import { PROMOTION_CHECKPOINT } from '../../strategy-lab/review';
+import { alertText } from '../../delivery/alert';
+import { labPickAlert } from '../../delivery/live-alerts';
 import { Heading } from '../ui';
 import { aud, units } from '../tabs-view';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
@@ -25,6 +27,8 @@ function Body({ d }: { d: Extract<ReturnType<typeof labData>, { available: true 
     {top.length ? <div className="standouts">{top.map(s => {
       const decided = s.record.won + s.record.lost, hit = decided ? s.record.won / decided * 100 : null, v = s.stakeVariants, rule = LAB_STRATEGIES.find(x => x.id === s.id)!.rule;
       const days = s.daily.filter(x => x.picks > 0).slice(-8).reverse();
+      const latest = [...(d.picksByStrategy.get(s.id as any) ?? [])].filter(p => !p.aggressiveSkipped && p.aggressiveAUD).sort((a, b) => b.at.localeCompare(a.at))[0];
+      let preview: string | null = null; try { preview = latest ? alertText(labPickAlert(latest, s.name)) : null; } catch { preview = null; }
       return <section key={s.id} className="panel padded standout">
         <header><span className="rank">#{s.rank}</span><div><h2>{s.name}</h2><small>{s.group === 'opus' ? 'Opus v2 forecaster' : 'Current forecaster'} · {decided} bets graded over {s.daily.filter(x => x.picks > 0).length} slates</small></div></header>
         <p className="note">{rule}</p>
@@ -40,6 +44,10 @@ function Body({ d }: { d: Extract<ReturnType<typeof labData>, { available: true 
         <div className="table-scroll"><table><thead><tr><th>Slate</th><th>Bets</th><th>Won–Lost</th><th>Flat units</th><th>Suggested stake $</th></tr></thead><tbody>
           {days.map(x => <tr key={x.slate}><td>{x.slate}</td><td>{x.picks}{x.pending ? <small>{x.pending} pending</small> : null}</td><td>{x.won}–{x.lost}</td><td className={tone(x.units)}>{units(x.units)}</td><td className={tone(x.stakeProfitAUD)}>{aud(x.stakeProfitAUD, 2)}</td></tr>)}
         </tbody></table></div>
+        {preview && <details className="alert-preview"><summary><strong>Its Telegram alert</strong> (the latest bet, as it would arrive if this went live)</summary>
+          {/* alertText escapes every field; its only markup is its own bold tags. */}
+          <pre dangerouslySetInnerHTML={{ __html: preview }} />
+        </details>}
         <p className="note muted">How reliable so far: the model claimed {s.claimedPct === null ? '—' : `${s.claimedPct.toFixed(1)}%`} wins and hit {s.realisedPct === null ? '—' : `${s.realisedPct.toFixed(1)}%`} ({s.claimedMinusRealisedPts === null ? '—' : `${Math.abs(s.claimedMinusRealisedPts).toFixed(1)} points ${s.claimedMinusRealisedPts > 0 ? 'over-confident' : 'under-confident'}`}). Review: {decided} of {PROMOTION_CHECKPOINT} graded bets ({s.status}). Score {s.score.toFixed(2)} expected units a day.</p>
       </section>;
     })}</div> : <section className="panel padded"><p className="note muted">No strategy has {S.minimumDecided} graded bets and a profit yet.</p></section>}

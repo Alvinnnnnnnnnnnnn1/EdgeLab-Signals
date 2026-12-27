@@ -1,59 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Store,type Signal } from '../src/core/store';
+import { Store } from '../src/core/store';
 import { configSchema } from '../src/core/config';
-import { Telegram,enqueueTelegramCanary,dispatchTelegramStatus,enqueueResearchDigest } from '../src/core/telegram';
+import { Telegram, dispatchTelegramStatus, enqueueOperationalWarning } from '../src/core/telegram';
+import { melbourneInstant } from '../src/research/schedule';
 
-function setup(send?:(n:number)=>Promise<Response>){
-  const store=new Store(':memory:'),config=configSchema.parse({networkEnabled:true,telegram:{allowlist:['123']}}),old={token:process.env.TELEGRAM_BOT_TOKEN,chat:process.env.TELEGRAM_CHAT_ID};process.env.TELEGRAM_BOT_TOKEN='TEST_ONLY_TOKEN';process.env.TELEGRAM_CHAT_ID='123';let at='2026-11-21T11:00:00.000Z',sends=0;
-  const transport=new Telegram(config,store,async input=>{const method=new URL(input).pathname.split('/').at(-1);if(method==='getMe')return Response.json({ok:true,result:{id:7,is_bot:true}});if(method==='getChat')return Response.json({ok:true,result:{id:123,type:'private'}});sends++;return send?send(sends):Response.json({ok:true,result:{message_id:88,chat:{id:123,type:'private'}}});},()=>at);
-  return{store,config,transport,clock:()=>at,tick:(ms:number)=>{at=new Date(Date.parse(at)+ms).toISOString();},sends:()=>sends,close:()=>{store.close();for(const [k,v] of [['TELEGRAM_BOT_TOKEN',old.token],['TELEGRAM_CHAT_ID',old.chat]])if(v===undefined)delete process.env[k!];else process.env[k!]=v;}};
+// TEST-ONLY: every HTTP call is answered by a local stub; nothing reaches Telegram.
+function setup(opts: { send?: (n: number) => Promise<Response>; at?: string; config?: Record<string, unknown> } = {}) {
+  const store = new Store(':memory:'), config = configSchema.parse({ networkEnabled: true, liveSuggestionsEnabled: true, operatingMode: 'shadow', telegram: { allowlist: ['123'], statusEnabled: true, liveAlertsEnabled: true }, ...opts.config });
+  const old = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, pause: process.env.EDGELAB_LIVE_PAUSE };
+  process.env.TELEGRAM_BOT_TOKEN = 'TEST_ONLY_TOKEN'; process.env.TELEGRAM_CHAT_ID = '123';
+  let at = opts.at ?? '2026-11-21T01:00:00.000Z', sends = 0; const bodies: any[] = [];
+  const transport = new Telegram(config, store, async (input, init) => {
+    const method = new URL(String(input)).pathname.split('/').at(-1);
+    if (method === 'getMe') return Response.json({ ok: true, result: { id: 7, is_bot: true } });
+    if (method === 'getChat') return Response.json({ ok: true, result: { id: 123, type: 'private' } });
+    sends++; bodies.push(JSON.parse(String(init?.body)));
+    return opts.send ? opts.send(sends) : Response.json({ ok: true, result: { message_id: 88, chat: { id: 123, type: 'private' } } });
+  }, () => at);
+  return { store, config, transport, bodies, clock: () => at, set: (x: string) => { at = x; }, sends: () => sends,
+    close: () => { store.close(); for (const [k, v] of [['TELEGRAM_BOT_TOKEN', old.token], ['TELEGRAM_CHAT_ID', old.chat], ['EDGELAB_LIVE_PAUSE', old.pause]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
 }
-test('integrated canary verifies exact private destination, persists acceptance and prevents duplicate sends',async()=>{
-  const d=setup();try{await d.transport.verify();const id=enqueueTelegramCanary(d.store,d.clock());const result=await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(result.accepted,1);assert.equal(d.sends(),1);assert.equal((await d.transport.status()).deliveredAt,null);
-    assert.equal((await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:enqueueTelegramCanary(d.store,d.clock()),clock:d.clock})).accepted,0);assert.equal(d.sends(),1);assert.equal(d.config.deliveryEnabled,false);assert.equal(d.config.telegram.statusEnabled,false);
-    assert.throws(()=>d.store.db.prepare('UPDATE telegram_outbox SET body=?').run('{}'),/immutable/);
-  }finally{d.close();}
-});
-test('unknown send outcomes and interrupted claims are never blindly retried or logged with credentials',async()=>{
-  const d=setup(async()=>{throw new Error('https://api.telegram.org/botTEST_ONLY_TOKEN/sendMessage private chat 123');});try{await d.transport.verify();const id=enqueueTelegramCanary(d.store,d.clock());await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox').get()!.state,'uncertain');await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(d.sends(),1);
-    const row=JSON.stringify(d.store.db.prepare('SELECT * FROM telegram_outbox').get());assert.ok(!row.includes('TEST_ONLY_TOKEN'));assert.ok(!row.includes('private chat 123'));
-    d.store.db.prepare("UPDATE telegram_outbox SET state='sending'").run();await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(d.sends(),1);assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox').get()!.state,'uncertain');
-  }finally{d.close();}
-});
-test('Telegram 429 defers a bounded retry, whereas status delivery cannot enable qualified transport',async()=>{
-  const d=setup(async n=>n===1?Response.json({ok:false,error_code:429,parameters:{retry_after:2}},{status:429}):Response.json({ok:true,result:{message_id:89,chat:{id:123,type:'private'}}}));try{await d.transport.verify();const id=enqueueTelegramCanary(d.store,d.clock());await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox').get()!.state,'retryable_failed');await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock});assert.equal(d.sends(),1);d.tick(3000);assert.equal((await dispatchTelegramStatus(d.store,d.config,d.transport,{canaryId:id,clock:d.clock})).accepted,1);assert.equal(d.sends(),2);
-    await assert.rejects(d.transport.send({simulated:false,decision:{qualified:true}} as Signal,'invalid opportunity'),/disabled_or_ineligible/);assert.equal(d.sends(),2);
-  }finally{d.close();}
-});
-test('status digests require an actual journal and explicit opt-in; nonallowlisted destinations fail',async()=>{
-  const d=setup();try{assert.throws(()=>enqueueResearchDigest(d.store,'missing',d.clock()),/journal/);await d.transport.verify();d.store.db.prepare('INSERT INTO research_runs VALUES (?,?,?)').run('run',d.clock(),JSON.stringify({state:'deferred',fixturesReviewed:2,playersExamined:3,forecastsFrozen:0,forecastsGraded:0,playersExcluded:3,marketStatus:'MARKET_DATA_NOT_AUTHORISED'}));enqueueResearchDigest(d.store,'run',d.clock());await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:d.clock});assert.equal(d.sends(),0);
-    process.env.TELEGRAM_CHAT_ID='456';await assert.rejects(d.transport.verify(),/not_allowlisted/);assert.equal(d.transport.verified(),false);
-  }finally{d.close();}
+
+test('verification checks the exact allowlisted private chat; another chat fails and nothing is sent', async () => {
+  const d = setup(); try {
+    await d.transport.verify(); assert.equal(d.transport.verified(), true); assert.equal(d.sends(), 0);
+    process.env.TELEGRAM_CHAT_ID = '456'; await assert.rejects(d.transport.verify(), /not_allowlisted/); assert.equal(d.transport.verified(), false);
+  } finally { d.close(); }
 });
 
-test('overnight digest is audit-retained and never drains as a morning burst',async()=>{
-  const d=setup();try{
-    d.config.telegram.statusEnabled=true;await d.transport.verify();d.tick(2*3600000); // 01:00 Melbourne
-    d.store.db.prepare('INSERT INTO research_runs VALUES (?,?,?)').run('overnight',d.clock(),JSON.stringify({state:'deferred',fixturesReviewed:2,playersExamined:3,forecastsFrozen:0,forecastsGraded:0,playersExcluded:3,marketStatus:'MARKET_DATA_NOT_AUTHORISED'}));
-    const id=enqueueResearchDigest(d.store,'overnight',d.clock());await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:d.clock});
-    let row=d.store.db.prepare('SELECT state,attempts,next_at FROM telegram_outbox WHERE id=?').get(id)!;assert.equal(row.state,'rejected');assert.equal(row.attempts,0);assert.equal(d.sends(),0);
-    d.tick(6*3600000-1000);await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:d.clock});assert.equal(d.sends(),0);
-    d.tick(1000);await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:d.clock});await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:d.clock});
-    row=d.store.db.prepare('SELECT state,attempts FROM telegram_outbox WHERE id=?').get(id)!;assert.equal(row.state,'rejected');assert.equal(row.attempts,0);assert.equal(d.sends(),0);
-  }finally{d.close();}
-});
-test('Telegram opportunity policy expires early fixtures instead of releasing them after quiet hours',()=>{
-  const d=setup();try{d.tick(2*3600000);const signal={decision:{quote:{quotedAt:d.clock(),expiresAt:'2026-11-21T14:03:00.000Z',event:{startsAt:'2026-11-21T17:00:00.000Z'}}}} as Signal;
-    assert.equal(d.transport.deliveryWindow(signal,d.clock()).state,'expired');assert.equal(d.sends(),0);
-  }finally{d.close();}
+test('bet alerts are HTML and protected; operational warnings are plain text; both go only to the verified chat', async () => {
+  const d = setup(); try {
+    await d.transport.verify(); await d.transport.sendSuggestions('🏀 <b>BET</b> · TEST ONLY'); await d.transport.sendResearch('TEST ONLY warning');
+    assert.deepEqual(d.bodies.map(b => [b.chat_id, b.parse_mode ?? null, b.protect_content]), [['123', 'HTML', true], ['123', null, true]]);
+  } finally { d.close(); }
 });
 
-test('crossing 23:00 between claim and final HTTP boundary suppresses the digest',async()=>{
-  const d=setup();try{d.config.telegram.statusEnabled=true;await d.transport.verify();d.tick(60*60000);
-    d.store.db.prepare('INSERT INTO research_runs VALUES (?,?,?)').run('boundary',d.clock(),JSON.stringify({state:'completed',fixturesReviewed:0,playersExamined:0,forecastsFrozen:0,forecastsGraded:0,playersExcluded:0,marketStatus:'MARKET_DATA_NOT_AUTHORISED'}));
-    const id=enqueueResearchDigest(d.store,'boundary','2026-11-21T11:59:59.000Z');
-    await dispatchTelegramStatus(d.store,d.config,d.transport,{clock:()=> '2026-11-21T11:59:59.000Z'});
-    const row=d.store.db.prepare('SELECT state,attempts,next_at FROM telegram_outbox WHERE id=?').get(id)!;assert.equal(row.state,'rejected');assert.equal(row.attempts,0);assert.equal(d.sends(),0);
-  }finally{d.close();}
+test('operational warnings: one send per identity, records immutable, unknown outcomes never resent, no credentials kept', async () => {
+  const d = setup({ send: async () => { throw new Error('https://api.telegram.org/botTEST_ONLY_TOKEN/sendMessage private chat 123'); } }); try {
+    await d.transport.verify();
+    const id = enqueueOperationalWarning(d.store, 'TEST-ONLY-job', 'TEST ONLY warning', d.clock());
+    assert.equal(enqueueOperationalWarning(d.store, 'TEST-ONLY-job', 'TEST ONLY warning', d.clock()), id);
+    await dispatchTelegramStatus(d.store, d.config, d.transport, { clock: d.clock });
+    await dispatchTelegramStatus(d.store, d.config, d.transport, { clock: d.clock });
+    assert.equal(d.sends(), 1); assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox WHERE id=?').get(id)!.state, 'uncertain');
+    const row = JSON.stringify(d.store.db.prepare('SELECT * FROM telegram_outbox').get()); assert.ok(!row.includes('TEST_ONLY_TOKEN')); assert.ok(!row.includes('private chat 123'));
+    assert.throws(() => d.store.db.prepare('UPDATE telegram_outbox SET body=?').run('{}'), /immutable/);
+  } finally { d.close(); }
+});
+
+test('Telegram 429 is a bounded retry, not a failure', async () => {
+  const d = setup({ send: async n => n === 1 ? Response.json({ ok: false, error_code: 429, parameters: { retry_after: 2 } }, { status: 429 }) : Response.json({ ok: true, result: { message_id: 89, chat: { id: 123, type: 'private' } } }) }); try {
+    await d.transport.verify(); const id = enqueueOperationalWarning(d.store, 'TEST-ONLY-429', 'TEST ONLY', d.clock());
+    await dispatchTelegramStatus(d.store, d.config, d.transport, { clock: d.clock });
+    assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox WHERE id=?').get(id)!.state, 'retryable_failed');
+    d.set(new Date(Date.parse(d.clock()) + 3000).toISOString()); await dispatchTelegramStatus(d.store, d.config, d.transport, { clock: d.clock });
+    assert.equal(d.store.db.prepare('SELECT state FROM telegram_outbox WHERE id=?').get(id)!.state, 'accepted'); assert.equal(d.sends(), 2);
+  } finally { d.close(); }
+});
+
+test('Melbourne quiet hours (23:00–07:00) stop every send at the final HTTP boundary, across daylight-saving changes', async () => {
+  for (const date of ['2026-12-09', '2026-10-04', '2027-04-04']) for (const [time, quiet] of [['22:59', false], ['23:00', true], ['06:59', true], ['07:00', false]] as const) {
+    const d = setup({ at: melbourneInstant(date, time) }); try {
+      await d.transport.verify();
+      for (const send of [() => d.transport.sendSuggestions('TEST ONLY'), () => d.transport.sendAlert('TEST ONLY'), () => d.transport.sendResearch('TEST ONLY')]) {
+        if (quiet) await assert.rejects(send(), /telegram_quiet_hours/); else await send();
+      }
+      assert.equal(d.sends(), quiet ? 0 : 3, `${date} ${time}`);
+    } finally { d.close(); }
+  }
+});
+
+test('the live pause and the live-alerts switch each stop bet alerts before any HTTP send', async () => {
+  const paused = setup(); try { await paused.transport.verify(); process.env.EDGELAB_LIVE_PAUSE = '1'; await assert.rejects(paused.transport.sendAlert('TEST ONLY'), /live_issuance_paused/); await assert.rejects(paused.transport.sendSuggestions('TEST ONLY'), /live_issuance_paused/); assert.equal(paused.sends(), 0); } finally { paused.close(); }
+  const off = setup({ config: { telegram: { allowlist: ['123'], liveAlertsEnabled: false } } }); try { await off.transport.verify(); await assert.rejects(off.transport.sendAlert('TEST ONLY'), /live_alerts_disabled/); assert.equal(off.sends(), 0); } finally { off.close(); }
+  assert.equal(configSchema.parse({}).telegram.liveAlertsEnabled, false, 'off by default');
 });

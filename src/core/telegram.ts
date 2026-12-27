@@ -1,15 +1,17 @@
 import{livePause}from'../strategy-lab/pause';
 import { z } from 'zod';
 import type { Config } from './config';
-import { Store,type Signal } from './store';
+import { Store } from './store';
 import { hash,ms,nowISO } from './domain';
-import { TransportFailure,type NotificationTransport } from './messaging';
+import { TransportFailure } from './messaging';
 import type { Fetcher } from '../providers/http';
 import { notificationWindow } from '../research/schedule';
 
 export class TelegramFailure extends TransportFailure {constructor(kind:string,uncertain:boolean,public retryAfter:number|null=null,public deferUntil:string|null=null){super(kind,uncertain);}}
 export const telegramBinding=()=>hash([process.env.TELEGRAM_BOT_TOKEN??'',process.env.TELEGRAM_CHAT_ID??'']);
-export class Telegram implements NotificationTransport{
+// The Telegram transport. It sends to one allowlisted private chat only, never during Melbourne quiet hours, and
+// never while live issuance is paused. Bet alerts are HTML (src/delivery/alert.ts); operational warnings are plain text.
+export class Telegram{
   constructor(private config:Config,private store:Store,private fetcher:Fetcher=fetch,private clock=nowISO){}
   private notificationAllowed(text:string,category:string){
     const at=this.clock(),window=notificationWindow(at);if(!window.quiet)return;
@@ -42,40 +44,23 @@ export class Telegram implements NotificationTransport{
     const v=this.store.get<{binding:string;at:string}>('telegram:verification');
     return!!process.env.TELEGRAM_BOT_TOKEN&&!!process.env.TELEGRAM_CHAT_ID&&this.config.telegram.allowlist.includes(process.env.TELEGRAM_CHAT_ID)&&!!v&&v.binding===telegramBinding()&&ms(v.at)<=ms(at)&&ms(at)-ms(v.at)<30*86400000;
   }
-  private async submit(text:string,category:string){
+  private async submit(text:string,category:string,parseHtml:boolean){
     if(!this.config.networkEnabled||!this.verified())throw new TelegramFailure('telegram_unverified_or_network_disabled',false);
-    const presentation=['🏀 <b>EdgeLab | NBA Signal</b>\n\nFixture: ','🏀 <b>EdgeLab M2 | NBA Signal</b>\n\nFixture: '].some(prefix=>text.startsWith(prefix))&&text.includes('\n\n✅ <b>CORE</b>\n\n<b>Model probability:</b> ')?{parse_mode:'HTML' as const}:{};
-    const chat=this.destination(),data=await this.request('sendMessage',{chat_id:chat,text,...presentation,protect_content:true},category) as {message_id?:number;chat?:{id?:number;type?:string}};
+    const chat=this.destination(),data=await this.request('sendMessage',{chat_id:chat,text,...(parseHtml?{parse_mode:'HTML' as const}:{}),protect_content:true},category) as {message_id?:number;chat?:{id?:number;type?:string}};
     if(!Number.isSafeInteger(data?.message_id)||String(data.chat?.id)!==chat||data.chat?.type!=='private')throw new TelegramFailure('telegram_submission_identity_uncertain',true);
     return{guid:String(data.message_id),deliveredAt:null};
   }
-  async send(signal:Signal,text:string){
-    if(signal.simulated||!signal.decision.qualified||!this.config.deliveryEnabled||!this.config.telegram.qualifiedEnabled||this.config.operatingMode!=='qualified')throw new TelegramFailure('qualified_telegram_disabled_or_ineligible',false);
-    this.notificationAllowed(text,'qualified');
-    if(this.deliveryWindow(signal,this.clock()).state!=='ready')throw new TelegramFailure('telegram_quiet_or_expired',false);
-    return this.submit(text,'qualified');
-  }
-  deliveryWindow(signal:Signal,at:string){const q=signal.decision.quote,w=notificationWindow(at,new Date(Math.min(ms(q.expiresAt),ms(q.event.startsAt)-120000,ms(q.quotedAt)+this.config.screen.maxQuoteAgeSeconds*1000)).toISOString());return{...w,state:w.quiet||notificationWindow(signal.issuedAt).quiet?'expired' as const:w.state,...(w.quiet||notificationWindow(signal.issuedAt).quiet?{reason:'MELBOURNE_QUIET_HOURS_SUPPRESSED'}:{})};}
-  async status(){return{deliveredAt:null,failed:false};} // Bot API has no device delivery/read receipt.
-  async sendSuggestions(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.liveSuggestionsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_suggestions_disabled',false);return this.submit(text,'core');}
-  async sendResearch(text:string,canary=false){if(!canary&&!this.config.telegram.statusEnabled)throw new TelegramFailure('research_status_delivery_disabled',false);return this.submit(text,canary?'system':'research');}
+  async sendSuggestions(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.liveSuggestionsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_suggestions_disabled',false);return this.submit(text,'core',true);}
+  /** A promoted Strategy Lab strategy's bet alert (src/delivery/live-alerts.ts): only with the owner's live approval and the live-alerts switch on. */
+  async sendAlert(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.telegram.liveAlertsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_alerts_disabled',false);return this.submit(text,'core',true);}
+  async sendResearch(text:string){if(!this.config.telegram.statusEnabled)throw new TelegramFailure('research_status_delivery_disabled',false);return this.submit(text,'research',false);}
 }
 
-const digestSchema=z.object({fixtures:z.number().int().nonnegative(),players:z.number().int().nonnegative(),frozen:z.number().int().nonnegative(),graded:z.number().int().nonnegative(),excluded:z.number().int().nonnegative()}).strict();
-export function enqueueResearchDigest(store:Store,runId:string,at=nowISO()){
-  const row=store.db.prepare('SELECT body FROM research_runs WHERE id=?').get(runId) as {body:string}|undefined;if(!row)throw new Error('Genuine research journal required for digest');
-  const r=JSON.parse(row.body),d=digestSchema.parse({fixtures:r.fixturesReviewed,players:r.playersExamined,frozen:r.forecastsFrozen,graded:r.forecastsGraded,excluded:r.playersExcluded});
-  const text=['EdgeLab Signals — NBA Research',`Cycle: ${r.state}`,`Fixtures reviewed: ${d.fixtures}`,`Players examined: ${d.players}`,`Forecasts frozen: ${d.frozen}`,`Forecasts graded: ${d.graded}`,`Excluded: ${d.excluded}`,'Qualified opportunities: 0',`Model status: ${String(r.mode??'research').toUpperCase()} / NOT PROMOTED`,`Market evidence: ${r.marketStatus}`,'Research status only; no betting recommendation.'].join('\n');
-  return enqueueTelegram(store,'research-status',hash(['daily-digest',new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Melbourne',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at)),telegramBinding()]),text,at);
-}
 export function enqueueOperationalWarning(store:Store,identity:string,text:string,at:string,occurredAt=at){const id=enqueueTelegram(store,'research-status',hash(['operational-warning',identity,telegramBinding()]),text,at,{occurredAt});if(notificationWindow(occurredAt).quiet||notificationWindow(at).quiet)store.db.prepare("UPDATE telegram_outbox SET state='rejected',error='MELBOURNE_QUIET_HOURS_SUPPRESSED'WHERE id=?AND state IN('pending','retryable_failed')").run(id);return id;}
-function enqueueTelegram(store:Store,kind:'test'|'research-status',id:string,text:string,at:string,evidence?:unknown){
+function enqueueTelegram(store:Store,kind:'research-status',id:string,text:string,at:string,evidence?:unknown){
   store.db.prepare("INSERT OR IGNORE INTO telegram_outbox(id,kind,state,next_at,binding,body,created_at) VALUES (?,?,'pending',?,?,?,?)").run(id,kind,at,telegramBinding(),JSON.stringify({text,...(evidence?{evidence}:{})}),at);return id;
 }
-export function enqueueTelegramCanary(store:Store,at=nowISO()){
-  return enqueueTelegram(store,'test',hash(['v14-integrated-canary',telegramBinding()]),'EdgeLab Signals — Telegram research transport test\nIntegrated outbox canary. Research-status delivery remains opt-in. Qualified opportunity alerts are disabled. Provider acceptance is not device delivery confirmation.',at);
-}
-export async function dispatchTelegramStatus(store:Store,config:Config,transport=new Telegram(config,store),options:{canaryId?:string;clock?:()=>string}={}){
+export async function dispatchTelegramStatus(store:Store,config:Config,transport=new Telegram(config,store),options:{clock?:()=>string}={}){
   const clock=options.clock??nowISO,lease=store.acquire('telegram-status',clock(),60);if(!lease)return{accepted:0,state:'busy'};
   let accepted=0;
   try{
@@ -84,10 +69,10 @@ export async function dispatchTelegramStatus(store:Store,config:Config,transport
     const rows=store.db.prepare("SELECT * FROM telegram_outbox WHERE state IN ('pending','retryable_failed') AND next_at<=? ORDER BY created_at LIMIT 5").all(clock()) as {id:string;kind:string;created_at:string;attempts:number;binding:string;body:string}[];
     for(const row of rows){
       if(!store.renew('telegram-status',lease,clock(),60))break;
-      const canary=row.kind==='test'&&row.id===options.canaryId;if(row.kind==='test'&&!canary||row.kind==='research-status'&&!config.telegram.statusEnabled||row.binding!==telegramBinding()||row.attempts>=3)continue;
+      if(row.kind!=='research-status'||!config.telegram.statusEnabled||row.binding!==telegramBinding()||row.attempts>=3)continue;
       if(notificationWindow(clock()).quiet||notificationWindow(row.created_at).quiet){store.db.prepare("UPDATE telegram_outbox SET state='rejected',error='MELBOURNE_QUIET_HOURS_SUPPRESSED' WHERE id=?").run(row.id);continue;}
       if(!store.db.prepare("UPDATE telegram_outbox SET state='sending',attempts=attempts+1 WHERE id=? AND state IN ('pending','retryable_failed')").run(row.id).changes)continue;
-      try{const result=await transport.sendResearch(JSON.parse(row.body).text,canary);store.db.prepare("UPDATE telegram_outbox SET state='accepted',message_id=?,error=NULL WHERE id=?").run(result.guid,row.id);accepted++;}
+      try{const result=await transport.sendResearch(JSON.parse(row.body).text);store.db.prepare("UPDATE telegram_outbox SET state='accepted',message_id=?,error=NULL WHERE id=?").run(result.guid,row.id);accepted++;}
       catch(e){const failure=e instanceof TelegramFailure?e:new TelegramFailure('telegram_unknown_failure',true),retry=failure.retryAfter!==null;
         if(failure.kind==='telegram_quiet_hours'){store.db.prepare("UPDATE telegram_outbox SET state='rejected',attempts=attempts-1,error='MELBOURNE_QUIET_HOURS_SUPPRESSED' WHERE id=?").run(row.id);continue;}
         store.db.prepare('UPDATE telegram_outbox SET state=?,error=?,next_at=? WHERE id=?').run(failure.uncertain?'uncertain':retry?'retryable_failed':'rejected',failure.kind,new Date(ms(clock())+(failure.retryAfter??60)*1000).toISOString(),row.id);}
