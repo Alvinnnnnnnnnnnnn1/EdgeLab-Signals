@@ -62,6 +62,6 @@ test('Opus · Price + model: Opus shrunk to the consensus must show EV > 0 and t
 });
 
 test('earlier slate checks: evening-before keys are accepted by the grant schema and marked paper only', () => {
-  assert.deepEqual(LAB_CHECKPOINTS.stages.map(s => s.key), ['C-1900', 'C-2300', 'C-0500', 'C-0900', 'C-1100']); assert.equal(LAB_CHECKPOINTS.paperOnly, true);
+  assert.deepEqual(LAB_CHECKPOINTS.stages.map(s => s.key), ['C-1900', 'C-2300', 'C-0500', 'C-0730', 'C-0900', 'C-1100']); assert.equal(LAB_CHECKPOINTS.paperOnly, true);
   assert.ok(v16GrantSchema.shape.stages.element.options.includes('C-1900'));
 });

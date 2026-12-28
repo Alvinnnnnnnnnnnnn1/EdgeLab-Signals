@@ -302,3 +302,21 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Unchanged rules:** the Aggressive earned stake rule (lab-stake-variants/1) and the limit.
 - **Status:** reporting only. No pick, strategy hash, checkpoint or promotion criterion changes, and flat units stay primary for the review.
 - **Disclosure:** the rule was written after seeing 5 slates. Paper only; live issuance stays paused.
+
+**Amendment 15 (28 December 2026, owner request): the 05:00 check moves to 07:30.** The owner said they will often be asleep at 05:00 Melbourne, so bets found then could not be placed live. The Lab should test what can actually be bet.
+
+- **Checks** (`lab-slate-checkpoints/3`): 19:00 and 23:00 Melbourne the evening before, then **07:30**, 09:00 and 11:00 on the slate date. Same rules as before: a 20-minute window, at least 10 minutes before tip, paper only, never issued.
+- **Retired 05:00 check:** `C-0500` stays defined only so that jobs queued before the change still validate. No new 05:00 checks are seeded, even under a grant that still lists it. A queued 05:00 job under a grant without `C-0500` is closed without a request.
+- **Grant:** the market grant is reissued with `C-0730` in place of `C-0500`, as an owner-approved scope change. The number of checks, the Odds API limits and the M2 policy hash are unchanged.
+- **Unchanged:** every strategy and its hash, the stake rules, the capped test and the §4 criteria. Each strategy still takes a bet at the first check where it qualifies. All bets already registered at 05:00 stay on record and count.
+- **Expected effect, stated before any 07:30 result:**
+  - **Results by check so far** (all strategies, 1–28 December):
+
+    | Check | Bets | Hit rate | Flat units | Mean CLV |
+    |---|---|---|---|---|
+    | 05:00 | 213 | 62.4% | +42.48 | +1.83% |
+    | 09:00 | 204 | 61.8% | +39.00 | +0.57% |
+
+  - **Expectation:** the price advantage shrinks as tip-off nears, so 07:30 bets should beat the closing price by roughly +1.2%. That is about half a point less per bet than at 05:00. Some bets will move to 07:30 or 09:00 at a different price, and a few will no longer qualify.
+  - **Review:** results by check will be compared after 100 bets at 07:30.
+- **Disclosure:** the change was made after seeing results by check. It was requested so that every bet can be placed, not because of those results. Paper only; live issuance stays paused.
