@@ -10,9 +10,13 @@ export const M2_POLICY_HASH=hash(M2_POLICY);
  * Separate from M2_STAGES, so the M2 acquisition policy and its hash are unchanged; a grant authorises them by listing the keys. */
 /** Lab amendment 8 (owner request of 25 Dec 2026): three earlier full-slate checks, where stored prices were most often 3%+
  * better than the closing price (19:00 and 23:00 Melbourne the evening before the slate, 05:00 on the slate date). */
-export const LAB_CHECKPOINTS=Object.freeze({version:'lab-slate-checkpoints/2',timezone:'Australia/Melbourne',stages:[{key:'C-1900',minutesOfDay:1140,dayOffset:-1},{key:'C-2300',minutesOfDay:1380,dayOffset:-1},{key:'C-0500',minutesOfDay:300,dayOffset:0},{key:'C-0900',minutesOfDay:540,dayOffset:0},{key:'C-1100',minutesOfDay:660,dayOffset:0}],windowMinutes:20,minLeadMinutes:10,paperOnly:true});
+/** Lab amendment 15 (owner request of 28 Dec 2026): the 05:00 check moves to 07:30 Melbourne, a time the owner can act on.
+ * C-0500 stays defined only so jobs queued before the change still validate (a grant without it closes them unrequested);
+ * new checks are seeded only for LAB_ACTIVE_CHECKPOINT_KEYS. */
+export const LAB_CHECKPOINTS=Object.freeze({version:'lab-slate-checkpoints/3',timezone:'Australia/Melbourne',stages:[{key:'C-1900',minutesOfDay:1140,dayOffset:-1},{key:'C-2300',minutesOfDay:1380,dayOffset:-1},{key:'C-0500',minutesOfDay:300,dayOffset:0,retired:'2026-12-28'},{key:'C-0730',minutesOfDay:450,dayOffset:0},{key:'C-0900',minutesOfDay:540,dayOffset:0},{key:'C-1100',minutesOfDay:660,dayOffset:0}],windowMinutes:20,minLeadMinutes:10,paperOnly:true});
 export const LAB_CHECKPOINTS_HASH=hash(LAB_CHECKPOINTS);
-export const LAB_CHECKPOINT_KEYS=['C-1900','C-2300','C-0500','C-0900','C-1100']as const;
+export const LAB_CHECKPOINT_KEYS=['C-1900','C-2300','C-0500','C-0730','C-0900','C-1100']as const;
+export const LAB_ACTIVE_CHECKPOINT_KEYS=['C-1900','C-2300','C-0730','C-0900','C-1100']as const;
 export const isLabCheckpoint=(key:string)=>(LAB_CHECKPOINT_KEYS as readonly string[]).includes(key);
 const melbourneParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Melbourne',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const wall=(t:number)=>{const p=Object.fromEntries(melbourneParts.formatToParts(new Date(t)).map(x=>[x.type,x.value]));return{y:+p.year,m:+p.month,d:+p.day,minutes:+p.hour*60+ +p.minute};};
