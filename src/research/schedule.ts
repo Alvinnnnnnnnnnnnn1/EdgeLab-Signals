@@ -22,6 +22,11 @@ export function researchSchedule(at:string){
   return {timeZone:MELBOURNE,heartbeatSeconds:60,windows:RESEARCH_WINDOWS,windowMinutes:WINDOW_MINUTES,activeWindow:active,nextWindow:slots.find(t=>ms(t)>ms(at))!,pregameMinutes:PREGAME_MINUTES};
 }
 export function nextRoutineAt(at:string){const schedule=researchSchedule(at);return schedule.activeWindow?at:schedule.nextWindow;}
+/** Live bet alerts (owner decision of 29 Dec 2026): quiet only 00:00–07:00 Melbourne, so the 23:00 check can alert. */
+export function liveAlertWindow(at:string){
+  const p=localParts(at),quiet=p.minutes<7*60;
+  return {quiet,quietHours:'00:00–07:00',timeZone:MELBOURNE,nextAt:quiet?melbourneInstant(p.date,'07:00'):at,state:quiet?'deferred':'ready'} as const;
+}
 export function notificationWindow(at:string,deadline:string|null=null){
   const p=localParts(at),quiet=p.minutes>=23*60||p.minutes<7*60;
   const nextAt=quiet?melbourneInstant(p.minutes>=23*60?dayAfter(p.date):p.date,'07:00'):at;

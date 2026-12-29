@@ -1,0 +1,60 @@
+import { existsSync } from 'node:fs';
+import { labData, type LabPick } from '../../strategy-lab/read';
+import { LAB_STRATEGIES } from '../../strategy-lab/policy';
+import { Store } from '../../core/store';
+import { LIVE_ALERTS, liveApproval, readLiveLedger, type LiveApproval, type LiveLedger } from '../../delivery/live-alerts';
+import { Heading } from '../ui';
+import { aud } from '../tabs-view';
+export const dynamic = 'force-dynamic'; export const runtime = 'nodejs';
+
+const tone = (n: number | null | undefined) => n === null || n === undefined ? '' : n > 0 ? 'positive' : n < 0 ? 'negative' : '';
+const signed = (n: number) => `${n > 0 ? '+' : ''}${aud(n, 2)}`;
+const HELD: Record<string, string> = {
+  NO_OWNER_LIVE_APPROVAL: 'Not live: there is no owner approval.',
+  LIVE_ALERTS_SWITCHED_OFF: 'Not live: the live-alerts service is switched off.',
+  TELEGRAM_NOT_VERIFIED: 'Held: Telegram needs re-verifying (the owner runs verify-telegram). No alerts are sent until then.',
+  LIVE_STOP_LOSS_REACHED: 'Stopped: the bankroll reached its stop-loss. No more alerts until the owner approves again.',
+};
+const STATE: Record<string, string> = { accepted: 'Sent', pending: 'Queued', sending: 'Sending', uncertain: 'Sent? (uncertain)', retryable_failed: 'Retrying', rejected: 'Not sent', expired: 'Not sent in time' };
+
+/** Live (owner decision of 29 Dec 2026): the approved strategy's real alerts on their own A$5,000 bankroll. */
+export default function Live() {
+  let approval: LiveApproval | null = null, invalid = false;
+  try { approval = liveApproval(); } catch { invalid = true; }
+  const at = new Date().toISOString(), path = process.env.EDGELAB_LIVE_DB ?? LIVE_ALERTS.databasePath;
+  const d = labData(), picks: LabPick[] = approval && d.available ? (d.picksByStrategy.get(approval.strategy as never) ?? []) : [];
+  let ledger: LiveLedger | null = null, status: { at: string; held: string | null } | null = null;
+  if (approval && existsSync(path)) { const s = new Store(path, true); try { ledger = readLiveLedger(s, picks, approval, at, false).ledger; status = s.get('live:status'); } finally { s.close(); } }
+  const name = approval ? LAB_STRATEGIES.find(s => s.id === approval!.strategy)?.name ?? approval.strategy : null;
+  const fresh = status && Date.parse(at) - Date.parse(status.at) < 5 * 60000, held = invalid ? 'The approval file is invalid: nothing is sent.' : !approval ? HELD.NO_OWNER_LIVE_APPROVAL : !status ? 'Not running yet: the live-alerts service has not reported.' : !fresh ? 'The live-alerts service has not reported for over 5 minutes.' : status.held ? HELD[status.held] ?? status.held : null;
+  return <div className="analytics">
+    <div className={`notice ${held ? 'warning' : 'info'}`} role="status"><strong>{held ?? `LIVE: ${name} alerts are on.`}</strong> {approval ? `From the ${approval.firstSlate} slate · bankroll ${aud(approval.startingBankrollAUD)} · up to ${aud(approval.dailyLimitAUD)} a day · stop-loss ${approval.stopLossPct}%.` : ''}</div>
+    <Heading eyebrow="LIVE" title={name ? `Live: ${name}` : 'Live'} description="Every bet alerted to Telegram, at the alerted price and stake, on its own bankroll. Stakes are the Aggressive rule on this bankroll under the daily limit; a bet the limit cannot fit is skipped and never alerted. Everything else in the Lab stays paper." />
+    {!approval || !ledger ? <section className="panel padded"><p className="note muted">No live bets yet.</p></section> : <Body l={ledger} a={approval} />}
+  </div>;
+}
+
+function Body({ l, a }: { l: LiveLedger; a: LiveApproval }) {
+  const settled = l.won + l.lost, left = Math.max(0, l.balanceAUD - l.stopLossAUD);
+  return <>
+    <section className="panel padded"><div className="tiles">
+      <div className="tile"><span>Balance</span><strong className={tone(l.profitAUD)}>{aud(l.balanceAUD, 2)}</strong><small>from {aud(l.bankrollAUD)}</small></div>
+      <div className="tile"><span>Profit</span><strong className={tone(l.profitAUD)}>{signed(l.profitAUD)}</strong><small>ROI {l.roiPct === null ? '—' : `${l.roiPct > 0 ? '+' : ''}${l.roiPct.toFixed(1)}%`}</small></div>
+      <div className="tile"><span>Bets</span><strong>{l.won}–{l.lost}</strong><small>{settled ? `${(l.won / settled * 100).toFixed(0)}% won · ` : ''}{l.pending} pending · {l.skipped} skipped</small></div>
+      <div className="tile"><span>Open stakes</span><strong>{aud(l.openAUD)}</strong><small>total staked {aud(l.stakedAUD)}</small></div>
+      <div className="tile"><span>Stop-loss</span><strong className={l.stopped ? 'negative' : ''}>{aud(l.stopLossAUD)}</strong><small>{l.stopped ? 'reached: stopped' : `${aud(left, 0)} above it`}</small></div>
+    </div></section>
+    <section className="panel padded"><h3>By day</h3>
+      {l.days.length ? <table className="table"><thead><tr><th>Slate</th><th>Bets</th><th>Won–lost</th><th>Pending</th><th>Skipped</th><th>Staked</th><th>Profit</th><th>Balance</th></tr></thead><tbody>
+        {l.days.map(d => <tr key={d.slate}><td>{d.slate}</td><td>{d.bets}</td><td>{d.won}–{d.lost}</td><td>{d.pending}</td><td>{d.skipped}</td><td>{aud(d.stakedAUD)}</td><td className={tone(d.profitAUD)}>{signed(d.profitAUD)}</td><td>{aud(d.balanceAUD, 2)}</td></tr>)}
+      </tbody></table> : <p className="note muted">No live bets yet. The first come from the {a.firstSlate} slate&apos;s checks.</p>}
+    </section>
+    <section className="panel padded"><h3>Alerts</h3>
+      {l.list.length ? <div className="live-alerts">{l.list.map(b => <div key={b.id} className="live-alert">
+        {/* alertText escapes every field; its only markup is its own bold tags. */}
+        <pre className="alert-preview-text" dangerouslySetInnerHTML={{ __html: b.text }} />
+        <p className="note">{STATE[b.state] ?? b.state} · stake {aud(b.stakeAUD)} · {b.settled ? <span className={tone(b.profitAUD)}>{b.result} {signed(b.profitAUD!)}</span> : 'pending'}</p>
+      </div>)}</div> : <p className="note muted">None yet.</p>}
+    </section>
+  </>;
+}

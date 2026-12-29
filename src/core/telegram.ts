@@ -5,7 +5,8 @@ import { Store } from './store';
 import { hash,ms,nowISO } from './domain';
 import { TransportFailure } from './messaging';
 import type { Fetcher } from '../providers/http';
-import { notificationWindow } from '../research/schedule';
+import { notificationWindow,liveAlertWindow } from '../research/schedule';
+import { liveSwitchOn } from '../delivery/switch';
 
 export class TelegramFailure extends TransportFailure {constructor(kind:string,uncertain:boolean,public retryAfter:number|null=null,public deferUntil:string|null=null){super(kind,uncertain);}}
 export const telegramBinding=()=>hash([process.env.TELEGRAM_BOT_TOKEN??'',process.env.TELEGRAM_CHAT_ID??'']);
@@ -14,7 +15,7 @@ export const telegramBinding=()=>hash([process.env.TELEGRAM_BOT_TOKEN??'',proces
 export class Telegram{
   constructor(private config:Config,private store:Store,private fetcher:Fetcher=fetch,private clock=nowISO){}
   private notificationAllowed(text:string,category:string){
-    const at=this.clock(),window=notificationWindow(at);if(!window.quiet)return;
+    const at=this.clock(),window=category==='live-alert'?liveAlertWindow(at):notificationWindow(at);if(!window.quiet)return;
     const evidence={at,reason:'MELBOURNE_QUIET_HOURS_SUPPRESSED',timeZone:window.timeZone,quietHours:window.quietHours,category,textHash:hash(text),binding:telegramBinding()};
     try{this.store.db.prepare('INSERT OR IGNORE INTO meta(key,value)VALUES(?,?)').run('telegram:suppression:'+hash(evidence),JSON.stringify(evidence));}
     catch{console.error(JSON.stringify({type:'TELEGRAM_SUPPRESSION',...evidence}));}
@@ -51,8 +52,9 @@ export class Telegram{
     return{guid:String(data.message_id),deliveredAt:null};
   }
   async sendSuggestions(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.liveSuggestionsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_suggestions_disabled',false);return this.submit(text,'core',true);}
-  /** A promoted Strategy Lab strategy's bet alert (src/delivery/live-alerts.ts): only with the owner's live approval and the live-alerts switch on. */
-  async sendAlert(text:string){if(livePause())throw new TelegramFailure('live_issuance_paused',false);if(!this.config.telegram.liveAlertsEnabled||this.config.operatingMode==='disabled')throw new TelegramFailure('live_alerts_disabled',false);return this.submit(text,'core',true);}
+  /** The owner-approved live strategy's bet alert (src/delivery/live-alerts.ts): only from the live-alerts service with its switch on.
+   * Not stopped by the M2 live pause, which keeps M2 issuance paused; quiet hours for these are 00:00–07:00. */
+  async sendAlert(text:string){if(!liveSwitchOn()||this.config.operatingMode==='disabled')throw new TelegramFailure('live_alerts_disabled',false);return this.submit(text,'live-alert',true);}
   async sendResearch(text:string){if(!this.config.telegram.statusEnabled)throw new TelegramFailure('research_status_delivery_disabled',false);return this.submit(text,'research',false);}
 }
 

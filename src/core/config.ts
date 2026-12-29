@@ -12,7 +12,7 @@ export const configSchema = z.object({
   liveSuggestionsEnabled:z.boolean().default(false),
   suggestionsGrantFile:z.string().nullable().default(null),
   research:z.object({maxRequestsPerCycle:z.number().int().min(1).max(2).default(1),maxCandidatesPerFixture:z.number().int().min(1).max(100).default(30),historicalBackfill:z.boolean().default(true),fixtureHours:z.number().min(1).max(24).default(6),rosterHours:z.number().min(1).max(48).default(24),injuryHours:z.number().min(1).max(12).default(4)}).prefault({}),
-  telegram:z.object({allowlist:z.array(z.string().regex(/^[1-9]\d*$/)).default([]),statusEnabled:z.boolean().default(false),/** Retired 27 Dec 2026 (no qualified-signal path); kept so existing configs parse. */qualifiedEnabled:z.boolean().default(false),/** Bet alerts for a promoted Strategy Lab strategy (src/delivery/live-alerts.ts); off until the owner approves going live. */liveAlertsEnabled:z.boolean().default(false),digestHour:z.number().int().min(0).max(23).default(9)}).prefault({}),
+  telegram:z.object({allowlist:z.array(z.string().regex(/^[1-9]\d*$/)).default([]),statusEnabled:z.boolean().default(false),/** Retired 27 Dec 2026 (no qualified-signal path); kept so existing configs parse. */qualifiedEnabled:z.boolean().default(false),digestHour:z.number().int().min(0).max(23).default(9)}).prefault({}),
   bookmaker: z.literal('sportsbet').default('sportsbet'), leagues: z.array(leagueSchema).default(['NBA', 'NBL']),
   providers: z.object({ balldontlie: provider.default(() => provider.parse({})), odds: provider.default(() => provider.parse({})) }).default(() => ({ balldontlie: provider.parse({}), odds: provider.parse({}) })),
   /** Retired iMessage relay (removed 27 Dec 2026); kept so existing configs parse. */

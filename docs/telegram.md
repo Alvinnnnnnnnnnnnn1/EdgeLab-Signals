@@ -45,31 +45,31 @@ The Standouts tab shows each standout's latest bet as this alert.
 - every past record and outbox row;
 - the allowlisted private-chat check;
 - protected content;
-- the Melbourne quiet hours (23:00–07:00) at the final send;
-- the live pause;
+- the Melbourne quiet hours (23:00–07:00; live bet alerts 00:00–07:00) at the final send;
+- the live pause for M2;
 - no blind resend after an uncertain send;
 - the redaction of credentials from errors.
 
 **Config:** the retired `telegram.qualifiedEnabled` and `bluebubbles` keys stay in the config schema only so existing configs still parse. Both are ignored.
 
-## How going live will work
+## Live: Agreement from the 31 December 2026 slate (owner decision of 29 Dec 2026)
 
-`src/delivery/live-alerts.ts` (`edgelab-live-alerts/1`) sends the bets of **one** promoted Strategy Lab strategy. It is built and tested, but **off**, and nothing calls it on a schedule yet.
+The live-alerts service (`src/delivery/live-service.ts`, launched by `scripts/live-alerts-service.mjs` as `com.edgelab.signals.live-alerts`) runs `src/delivery/live-alerts.ts` (`edgelab-live-alerts/2`) once a minute. It reads the Lab journal and the signals database read-only. Its own records are in `.local/live/live-alerts.sqlite` (append-only), and the Live tab shows them.
 
 A bet is alerted only when **all** of these hold:
-1. **Owner approval file:** `.local/live-approval.json` (`owner-live-approval/1`) names the strategy, the approval time, a daily limit of at most $500, and the review evidence. Without it, nothing is sent.
-2. **Live issuance is not paused.**
-3. **Switch on:** `telegram.liveAlertsEnabled` is true. It is false by default.
-4. **Telegram verified:** the chat was verified in the last 30 days.
-5. **Outside quiet hours:** it is not 23:00–07:00 in Melbourne at the moment of sending.
-6. **The pick qualifies:** it was registered in the last 30 minutes, its game starts more than 5 minutes later, and it has an Aggressive stake. A pick skipped because the day's limit was used is never alerted.
+1. **Owner approval file:** `.local/live-approval.json` (`owner-live-approval/2`) names the strategy, the first slate, the bankroll, a daily limit of at most $500 and the stop-loss. Without it, nothing is sent.
+2. **Switch on:** the service runs with `EDGELAB_LIVE_ALERTS=on`, and the network is on. Nothing else sets it. The M2 live pause still stops M2 sends, but not these alerts.
+3. **Telegram verified:** the chat was verified in the last 30 days.
+4. **Above the stop-loss:** the settled live balance is above 85% of the bankroll ($4,250). At or below it, alerting stops, one notice is sent, and only a new owner approval resumes it.
+5. **Outside live quiet hours:** it is not 00:00–07:00 in Melbourne at the moment of sending, so the 23:00 check alerts. Other messages keep 23:00–07:00.
+6. **The pick qualifies:** it is the approved strategy's pick from the first slate on, registered in the last 30 minutes, with its game more than 5 minutes away.
 
-Each bet is alerted at most once (its evaluation ID is the key). Alert records are append-only.
+**Stake:** the Aggressive earned rule on the live bankroll (its multiplier is earned from the live record, 1× until 30 live bets), under the A$500 daily limit, best value first within a check. A bet the limit cannot fit is recorded as skipped and never alerted. The stake is fixed when queued and shown in the alert. A queued bet not sent within 30 minutes, or by 5 minutes before tip, is expired and never sent late.
 
-## Go-live checklist (owner approval needed for steps 1, 2 and 4)
+Each bet is alerted at most once. The live record is what was alerted, at the alerted price and stake. There are no bookmaker links, execution or stake controls.
 
-1. **The review:** the strategy passes its §4 review at 250 graded bets under `docs/forecasting-review/preregistrations/strategy-lab.md`, and the owner approves going live.
-2. **Approval and resume:** write the approval file. The owner approves resuming live issuance (the pause file comes off the markets service).
-3. **Verify the chat:** the owner runs `npm run signals -- verify-telegram`. It reads the bot and the chat only; it sends nothing.
-4. **Switch on:** set `telegram.liveAlertsEnabled` and deploy the small change that calls `enqueueLiveAlerts` and `dispatchLiveAlerts` after each Lab check. Deploy it with the usual guarded procedure.
-5. **Watch the first slate:** the first real alert is the first live bet. There is no test message.
+## Owner steps
+
+1. **Verify the chat:** the owner runs `npm run signals -- verify-telegram`. It reads the bot and the chat only; it sends nothing.
+2. **Deploy:** the approval file, the new launchd service and the `/live` gateway page go in with the guarded procedure.
+3. **Watch the first slate (31 Dec):** the first real alert is the first live bet. There is no test message.
