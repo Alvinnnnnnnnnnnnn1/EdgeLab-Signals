@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { hash, ms, receiptSchema, termsSchema, type Receipt, type Terms } from '../core/domain';
 import type { Store } from '../core/store';
 
@@ -9,10 +10,17 @@ export const TERMS_RENEWAL_POLICY = Object.freeze({
   version: 'terms-renewal/1',
   maxAgeDays: 30,
   rule: 'same provider and endpoint; settlement content identical to the retained original bytes; ids and rule fields unchanged',
-  comparison: 'help-centre JSON: article id and article.body; any other source: exact bytes',
+  comparison: 'help-centre JSON: article id and article.body; a retained PDF (pdf-base64-with-derived-text/1): the SHA-256 of the fetched raw bytes equals the retained rawSHA256 and the retained rawBase64; any other source: exact bytes',
+  pdfRenewal: 'the new receipt body is the retained PDF record unchanged (same raw bytes, same derived text) plus a renewal note {policy, retrievedAt, rawSHA256}',
 });
 
-export interface Fetched { provider: string; endpoint: string; body: string; retrievedAt: string }
+/** A fetched source: its text, and its raw bytes when the source is a binary document. */
+export interface Fetched { provider: string; endpoint: string; body: string; retrievedAt: string; bytes?: Uint8Array }
+const PDF = 'pdf-base64-with-derived-text/1';
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+function retainedPdf(body: string): { rawSHA256: string; rawBase64: string } & Record<string, unknown> | null {
+  try { const c = JSON.parse(body); return c && c.encoding === PDF && typeof c.rawSHA256 === 'string' && typeof c.rawBase64 === 'string' ? c : null; } catch { return null; }
+}
 type Scoped = { terms: Terms[]; marketTerms: Record<string, string>; review: { at: string; sourceHashes: string[]; reference: string } };
 
 /** The part of a source that carries the settlement rules. */
@@ -37,6 +45,14 @@ export function planRenewal(s: Store, fetched: readonly Fetched[], at: string) {
     const f = fetched.find(x => x.provider === old.provider && x.endpoint === old.endpoint);
     if (!f) { decisions.push({ old, status: 'NOT_FETCHED' }); continue; }
     if (!(ms(f.retrievedAt) <= ms(at)) || ms(f.retrievedAt) <= ms(old.retrievedAt) || !f.body) { decisions.push({ old, status: 'INVALID_FETCH' }); continue; }
+    const pdf = retainedPdf(row.body);
+    if (pdf) {
+      // A retained PDF is stored as a record of its raw bytes and derived text: compare the fetched bytes with it.
+      if (!f.bytes || sha(f.bytes) !== pdf.rawSHA256 || sha(Buffer.from(pdf.rawBase64, 'base64')) !== pdf.rawSHA256) { decisions.push({ old, status: 'CONTENT_CHANGED' }); continue; }
+      const body = JSON.stringify({ ...pdf, renewal: { policy: TERMS_RENEWAL_POLICY.version, retrievedAt: f.retrievedAt, rawSHA256: sha(f.bytes) } });
+      decisions.push({ old, status: 'RENEW', next: receiptSchema.parse({ provider: old.provider, endpoint: old.endpoint, retrievedAt: f.retrievedAt, publishedAt: null, hash: hash(body), simulated: false }), body });
+      continue;
+    }
     if (settlementContent(f.body) !== settlementContent(row.body)) { decisions.push({ old, status: 'CONTENT_CHANGED' }); continue; }
     const next = receiptSchema.parse({ provider: old.provider, endpoint: old.endpoint, retrievedAt: f.retrievedAt, publishedAt: null, hash: hash(f.body), simulated: false });
     decisions.push({ old, status: 'RENEW', next, body: f.body });

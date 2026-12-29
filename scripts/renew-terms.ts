@@ -18,9 +18,9 @@ try {
   for (const r of due) {
     const key = r.provider + '|' + r.endpoint; if (seen.has(key)) continue; seen.add(key);
     try {
-      const res = await fetch(r.endpoint, { headers: { accept: 'application/json, text/html;q=0.9', 'user-agent': 'edgelab-terms-renewal/1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
-      const body = await res.text();
-      if (res.ok) fetched.push({ provider: r.provider, endpoint: r.endpoint, body, retrievedAt: new Date().toISOString() }); else console.log('FETCH_STATUS', res.status, r.endpoint);
+      const res = await fetch(r.endpoint, { headers: { accept: 'application/json, text/html;q=0.9, application/pdf;q=0.8', 'user-agent': 'edgelab-terms-renewal/1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+      const bytes = new Uint8Array(await res.arrayBuffer()), body = new TextDecoder().decode(bytes);
+      if (res.ok) fetched.push({ provider: r.provider, endpoint: r.endpoint, body, bytes, retrievedAt: new Date().toISOString() }); else console.log('FETCH_STATUS', res.status, r.endpoint);
     } catch (e) { console.log('FETCH_FAILED', r.endpoint, (e as Error).message); }
   }
   const at = new Date().toISOString(), decisions = planRenewal(store, fetched, at).filter(d => due.some(r => r.hash === d.old.hash));
