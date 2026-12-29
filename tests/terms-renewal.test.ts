@@ -71,3 +71,41 @@ test('terms renewal: a retained PDF renews only when the fetched raw bytes are i
     assert.deepEqual(s.get<any>('v16:verified-terms').terms.map((t: Terms) => t.id), terms.map(t => t.id));
   } finally { s.close(); }
 });
+
+// TEST-ONLY bookmaker pages shaped like the reviewed PointsBet article and Dabble page.
+const PB = 'https://support.pointsbet.com.au/api/v2/help_center/en-au/articles/15152059329551.json', DAB = 'https://helpdesk.dabble.com.au/en/articles/9783616-basketball';
+const pbArticle = (header: string, nba = 'Player markets: the relevant player must take the court and play in the match for bets to stand.') => JSON.stringify({ article: { id: 15152059329551, body: `<p>Last Updated: ${header}</p><p>In a two-way market that involves a flat line or total, if the result lands exactly on the specified number it is a push and the bet will be void and the stake will be returned.</p><h2>2.5 BASKETBALL (NBA)</h2><p>All NBA markets, including statistical markets, are settled using official results from NBA.com.</p><p>When overtime is required, bets are settled at the completion of the required overtime.</p><p>${nba}</p><h2>2.6 BOXING</h2><p>Boxing rules.</p>` } });
+const dabRules = '6.2.1 Should overtime be required, all bets are settled on the score at the completion of overtime. 6.2.2 Other. 6.16.1 You are betting on the selected player to get above or below the quoted line in the relevant market. Player stats markets include total points, total rebounds and total assists. 6.16.2 Bets will be void with stakes refunded if the selected player does not take to the court during the entire match, all other bets stand. 6.16.3 Resulting. 6.17 Futures';
+const dabExtract = JSON.stringify({ version: 'official-web-extract/1', pageURL: DAB, retrievedAt: '2026-12-04T12:50:29.295Z', toolResponse: 'Total lines: 210\n' + dabRules.split('. ').map((x, i) => `L${i + 1}: ${x}.`).join('\n') + '\n# Basketball – Same Game Multi\nL99: SGM.' });
+function seedBook(s: Store, provider: string, endpoint: string, body: string, terms: Omit<Terms, 'source' | 'id'>[]) {
+  const r: Receipt = { provider, endpoint, retrievedAt: '2026-11-29T00:00:00.000Z', publishedAt: null, hash: hash(body), simulated: false }; s.receipt(r, body);
+  const t = terms.map(x => ({ ...x, id: hash(['TEST-ONLY', provider, x.prop]), source: r }) as Terms);
+  s.set('v16:verified-terms', { terms: t, marketTerms: {}, review: { at: '2026-12-04T13:00:00.000Z', sourceHashes: [r.hash], reference: 'TEST-ONLY' } }); return r;
+}
+const at2 = '2026-12-30T01:00:00.000Z', got = '2026-12-30T00:59:00.000Z';
+
+test('section review: a page changed elsewhere renews only with --section-review and an identical NBA settlement section that still passes its rule check', () => {
+  const s = new Store(':memory:');
+  try {
+    const r = seedBook(s, 'pointsbetau-public-rules', PB, pbArticle('12 October 2026'), [{ bookmaker: 'pointsbetau', prop: 'points', league: 'NBA', includesOvertime: true, integerPush: true, dnpVoid: true }]);
+    const plan = (body: string, sectionReview = true) => planRenewal(s, [{ provider: r.provider, endpoint: PB, body, retrievedAt: got }], at2, { sectionReview })[0];
+    assert.equal(plan(pbArticle('16 December 2026'), false).status, 'CONTENT_CHANGED', 'off by default');
+    assert.equal(plan(pbArticle('16 December 2026', 'Player markets: bets stand whether or not the player plays.')).status, 'CONTENT_CHANGED', 'NBA section changed');
+    const d = plan(pbArticle('16 December 2026')); assert.equal(d.status, 'RENEW_SECTION_UNCHANGED');
+    assert.throws(() => scopedTerms(s, at2), /V16_VERIFIED_MARKET_TERMS_REQUIRED/);
+    assert.equal(applyRenewal(s, [d], at2).renewed, 1); assert.doesNotThrow(() => scopedTerms(s, at2));
+    assert.equal(s.get<any>(`terms:renewal:${at2}`).renewed[0].how, 'RENEW_SECTION_UNCHANGED');
+  } finally { s.close(); }
+});
+
+test('section review: Dabble renews from its page HTML when clauses 6.2.1, 6.16.1 and 6.16.2 are unchanged; the HTML copy passes the Dabble rule check', () => {
+  const s = new Store(':memory:');
+  try {
+    const r = seedBook(s, 'dabble_au-public-rules-web-extract', DAB, dabExtract, [{ bookmaker: 'dabble_au', prop: 'points', league: 'NBA', includesOvertime: true, integerPush: null, dnpVoid: true, lineScope: 'HALF_ONLY' }] as any);
+    const html = (rules: string) => `<!doctype html><html><body><nav>Basketball – Same Game Multi</nav><h1>Basketball</h1><p>${rules.replace(/\. (?=6\.)/g, '.</p><p>')}</p><h2>Basketball – Same Game Multi</h2><p>SGM rules.</p></body></html>`;
+    const plan = (body: string) => planRenewal(s, [{ provider: r.provider, endpoint: DAB, body, retrievedAt: got }], at2, { sectionReview: true })[0].status;
+    assert.equal(plan(html(dabRules.replace('all other bets stand', 'bets stand'))), 'CONTENT_CHANGED');
+    assert.equal(plan('{"not":"a page"}'), 'CONTENT_CHANGED');
+    assert.equal(plan(html(dabRules)), 'RENEW_SECTION_UNCHANGED');
+  } finally { s.close(); }
+});
