@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { hash, ms, receiptSchema, termsSchema, type Receipt, type Terms } from '../core/domain';
+import { validateAdditionalBookTerms, dabbleRulesText } from './bookmaker-terms';
 import type { Store } from '../core/store';
 
 /** Settlement-terms renewal (owner request of 23 Dec 2026). Retained bookmaker settlement evidence is trusted for 30 days.
@@ -7,12 +8,33 @@ import type { Store } from '../core/store';
  * original bytes: a help-centre article's id and body HTML, otherwise every byte. Anything else fails closed and needs a new
  * owner review. Term ids, rules and every old receipt stay unchanged; only a new immutable source receipt is added. */
 export const TERMS_RENEWAL_POLICY = Object.freeze({
-  version: 'terms-renewal/1',
+  version: 'terms-renewal/2',
   maxAgeDays: 30,
   rule: 'same provider and endpoint; settlement content identical to the retained original bytes; ids and rule fields unchanged',
   comparison: 'help-centre JSON: article id and article.body; a retained PDF (pdf-base64-with-derived-text/1): the SHA-256 of the fetched raw bytes equals the retained rawSHA256 and the retained rawBase64; any other source: exact bytes',
   pdfRenewal: 'the new receipt body is the retained PDF record unchanged (same raw bytes, same derived text) plus a renewal note {policy, retrievedAt, rawSHA256}',
+  sectionReview: 'only with --section-review (owner-approved re-review of 30 Dec 2026): a source whose page changed elsewhere renews when the bookmaker\'s own NBA settlement section is word for word unchanged and every term on it passes its existing rule check',
+  sections: 'PointsBet: 2.5 BASKETBALL (NBA) to 2.6 BOXING, plus the flat-line push clause; BetRight: 4.5. Basketball to 4.6.; Dabble: clauses 6.2.1, 6.16.1 and 6.16.2',
 });
+
+const compact = (x: string) => x.replace(/\s+/g, ' ').trim();
+const articleText = (body: string) => { try { const a = JSON.parse(body)?.article; return typeof a?.body === 'string' ? compact(a.body.replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|#160);/g, ' ')) : null; } catch { return null; } };
+const between = (t: string, a: string, b: string) => { const i = t.indexOf(a), j = t.indexOf(b, i + a.length); return i >= 0 && j > i ? t.slice(i, j).trim() : null; };
+/** The bookmaker's own NBA settlement section of a source, or null when it cannot be found exactly. */
+export function settlementSection(provider: string, body: string): string | null {
+  if (provider === 'pointsbetau-public-rules') {
+    const t = articleText(body); if (!t) return null;
+    const a = t.lastIndexOf('2.5 BASKETBALL (NBA)'), e = t.indexOf('2.6 BOXING', a), push = t.match(/in a two-way market that involves a flat line or total[^.]*\.[^.]*\./i)?.[0];
+    return a >= 0 && e > a && push ? t.slice(a, e) + ' | ' + push : null;
+  }
+  if (provider === 'betright-public-rules') { const t = articleText(body); return t ? between(t, '4.5. Basketball', '4.6.') : null; }
+  if (provider === 'dabble_au-public-rules-web-extract') {
+    const t = dabbleRulesText(body); if (!t) return null;
+    const parts = [between(t, '6.2.1 ', '6.2.2 '), between(t, '6.16.1 ', '6.16.2 '), between(t, '6.16.2 ', '6.16.3 ')];
+    return parts.every(Boolean) ? parts.join(' | ') : null;
+  }
+  return null;
+}
 
 /** A fetched source: its text, and its raw bytes when the source is a binary document. */
 export interface Fetched { provider: string; endpoint: string; body: string; retrievedAt: string; bytes?: Uint8Array }
@@ -37,8 +59,9 @@ export function termSources(s: Store) {
 }
 
 /** Decides each source's renewal. Pure apart from reading retained bodies. */
-export function planRenewal(s: Store, fetched: readonly Fetched[], at: string) {
-  const decisions: { old: Receipt; status: 'RENEW' | 'CONTENT_CHANGED' | 'NOT_FETCHED' | 'ORIGINAL_BYTES_MISSING' | 'INVALID_FETCH'; next?: Receipt; body?: string }[] = [];
+export function planRenewal(s: Store, fetched: readonly Fetched[], at: string, options: { sectionReview?: boolean } = {}) {
+  const decisions: { old: Receipt; status: 'RENEW' | 'RENEW_SECTION_UNCHANGED' | 'CONTENT_CHANGED' | 'NOT_FETCHED' | 'ORIGINAL_BYTES_MISSING' | 'INVALID_FETCH'; next?: Receipt; body?: string }[] = [];
+  const allTerms = [...(s.get<{ terms: Terms[] }>('suggestions:terms')?.terms ?? []), ...(s.get<Scoped>('v16:verified-terms')?.terms ?? [])];
   for (const old of termSources(s)) {
     const row = s.db.prepare('SELECT body FROM receipts WHERE hash=?').get(old.hash) as { body: string } | undefined;
     if (!row || hash(row.body) !== old.hash) { decisions.push({ old, status: 'ORIGINAL_BYTES_MISSING' }); continue; }
@@ -53,7 +76,17 @@ export function planRenewal(s: Store, fetched: readonly Fetched[], at: string) {
       decisions.push({ old, status: 'RENEW', next: receiptSchema.parse({ provider: old.provider, endpoint: old.endpoint, retrievedAt: f.retrievedAt, publishedAt: null, hash: hash(body), simulated: false }), body });
       continue;
     }
-    if (settlementContent(f.body) !== settlementContent(row.body)) { decisions.push({ old, status: 'CONTENT_CHANGED' }); continue; }
+    if (settlementContent(f.body) !== settlementContent(row.body)) {
+      const was = options.sectionReview ? settlementSection(old.provider, row.body) : null, now = was ? settlementSection(old.provider, f.body) : null;
+      if (was && now === was) {
+        const next = receiptSchema.parse({ provider: old.provider, endpoint: old.endpoint, retrievedAt: f.retrievedAt, publishedAt: null, hash: hash(f.body), simulated: false });
+        const own = allTerms.filter(t => t.source.hash === old.hash);
+        try { for (const t of own) validateAdditionalBookTerms({ ...t, source: next }, { receipt: next, body: f.body }, new Map()); }
+        catch { decisions.push({ old, status: 'CONTENT_CHANGED' }); continue; }
+        if (own.length) { decisions.push({ old, status: 'RENEW_SECTION_UNCHANGED', next, body: f.body }); continue; }
+      }
+      decisions.push({ old, status: 'CONTENT_CHANGED' }); continue;
+    }
     const next = receiptSchema.parse({ provider: old.provider, endpoint: old.endpoint, retrievedAt: f.retrievedAt, publishedAt: null, hash: hash(f.body), simulated: false });
     decisions.push({ old, status: 'RENEW', next, body: f.body });
   }
@@ -62,7 +95,7 @@ export function planRenewal(s: Store, fetched: readonly Fetched[], at: string) {
 
 /** Applies the renewals in one transaction: new receipts, then the same terms with their new source. */
 export function applyRenewal(s: Store, decisions: ReturnType<typeof planRenewal>, at: string) {
-  const renew = new Map(decisions.filter(d => d.status === 'RENEW').map(d => [d.old.hash, d]));
+  const renew = new Map(decisions.filter(d => d.status === 'RENEW' || d.status === 'RENEW_SECTION_UNCHANGED').map(d => [d.old.hash, d]));
   if (!renew.size) return { renewed: 0 };
   const swap = (t: Terms): Terms => { const d = renew.get(t.source.hash); return d ? termsSchema.parse({ ...t, source: d.next! }) : t; };
   s.db.exec('BEGIN IMMEDIATE');
@@ -72,7 +105,7 @@ export function applyRenewal(s: Store, decisions: ReturnType<typeof planRenewal>
     if (base) s.set('suggestions:terms', { ...base, terms: base.terms.map(swap) });
     const extra = s.get<Scoped>('v16:verified-terms');
     if (extra) s.set('v16:verified-terms', { ...extra, terms: extra.terms.map(swap), review: { ...extra.review, sourceHashes: [...new Set([...extra.review.sourceHashes, ...[...renew.values()].map(d => d.next!.hash)])] } });
-    s.set('terms:renewal:' + at, { at, policy: TERMS_RENEWAL_POLICY, renewed: [...renew.values()].map(d => ({ provider: d.old.provider, endpoint: d.old.endpoint, from: d.old.hash, to: d.next!.hash, previousRetrievedAt: d.old.retrievedAt, retrievedAt: d.next!.retrievedAt })) });
+    s.set('terms:renewal:' + at, { at, policy: TERMS_RENEWAL_POLICY, renewed: [...renew.values()].map(d => ({ provider: d.old.provider, endpoint: d.old.endpoint, how: d.status, from: d.old.hash, to: d.next!.hash, previousRetrievedAt: d.old.retrievedAt, retrievedAt: d.next!.retrievedAt })) });
     s.db.exec('COMMIT');
   } catch (e) { s.db.exec('ROLLBACK'); throw e; }
   return { renewed: renew.size };

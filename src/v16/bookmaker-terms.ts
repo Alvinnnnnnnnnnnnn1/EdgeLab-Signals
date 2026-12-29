@@ -8,6 +8,15 @@ const requireRule=(yes:boolean)=>{if(!yes)throw Error('EXACT_ADDITIONAL_BOOK_SET
 /** Verify original retained official bytes, exact brand, individual full-game
  * OU scope, OT and DNP. Unknown integer push treatment stays null and permits
  * only half-integer lines; it is never borrowed from another market or book. */
+/** Dabble's basketball rules as text: from the retained official web extract (official-web-extract/1, 210 lines),
+ * or from the page's own HTML as fetched by the terms renewal (terms-renewal/2). Null for anything else. */
+export function dabbleRulesText(body:string):string|null{
+ try{const c=JSON.parse(body);if(c?.version==='official-web-extract/1'&&c.pageURL===endpoints.dabble_au&&typeof c.toolResponse==='string'&&c.toolResponse.includes('Total lines: 210'))return compact(c.toolResponse.replace(/^L\d+:\s?/gm,'').split('# Basketball – Same Game Multi')[0]);return null;}catch{/* page HTML */}
+ if(!/^\s*<(?:!doctype|html)/i.test(body))return null;
+ const t=compact(body.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&rsquo;|&#x27;/g,"'").replace(/&quot;/g,'"').replace(/&ndash;/g,'–'));
+ // Only the main rules: from 6.1 to the end of 6.16 (the Same Game Multi rules come after).
+ const a=t.indexOf('6.2.1 '),b=t.indexOf('6.17 ',a);return a>=0&&b>a?t.slice(a,b):null;
+}
 export function validateAdditionalBookTerms(t:Terms,x:Source,sources:Map<string,Source>){
  if(t.league!=='NBA')throw Error('UNREVIEWED_BOOK_OR_LEAGUE');
  if(t.bookmaker==='pointsbetau'||t.bookmaker==='betright'){
@@ -53,8 +62,7 @@ export function validateAdditionalBookTerms(t:Terms,x:Source,sources:Map<string,
  }
  if(t.bookmaker==='dabble_au'){
   requireRule(x.receipt.endpoint===endpoints.dabble_au&&x.receipt.provider==='dabble_au-public-rules-web-extract');
-  const c=JSON.parse(x.body);requireRule(c.version==='official-web-extract/1'&&c.pageURL===endpoints.dabble_au&&typeof c.toolResponse==='string'&&c.toolResponse.includes('Total lines: 210'));
-  const text=compact(c.toolResponse.replace(/^L\d+:\s?/gm,'').split('# Basketball – Same Game Multi')[0]);
+  const text=dabbleRulesText(x.body)??"";requireRule(!!text);
   requireRule(/6\.2\.1 Should overtime be required.*completion of overtime/i.test(text)&&/6\.16\.1.*above or below the quoted line.*total points, total rebounds and total assists/i.test(text)&&/6\.16\.2 Bets will be void with stakes refunded if the selected player does not take to the court during the entire match, all other bets stand/i.test(text)&&t.prop!=='threes'&&t.integerPush===null&&t.lineScope==='HALF_ONLY');return;
  }
  throw Error('UNREVIEWED_BOOK_OR_LEAGUE');
