@@ -15,7 +15,7 @@ const pctx = (n: number | null | undefined, d = 1) => n === null || n === undefi
 export default function Standouts() {
   const d = labData(), S = LAB_STANDOUTS;
   return <div className="analytics">
-    <div className="notice warning" role="status"><strong>PAUSED: no live picks or Telegram.</strong> These are paper results only. Going live needs your approval.</div>
+    <div className="notice warning" role="status"><strong>PAPER: these are paper results.</strong> Only the owner-approved strategy alerts live, on the Live tab.</div>
     <Heading eyebrow="STANDOUTS" title="Standouts: the top three prospects" description="The three strategies, from either forecaster, that have made the most profit you could realistically bet each day. They balance profit per bet (from the hit rate and the odds) against how many bets a day they make, counting at most 15 a day so a strategy can’t rank on volume nobody would bet. Updated with every graded result." tag="Paper" />
     {!d.available ? <section className="panel padded"><p className="note muted">No results yet.</p></section> : <Body d={d} />}
   </div>;

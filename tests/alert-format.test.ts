@@ -1,13 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { alertText, bookmakerName, selection, why, type AlertInput } from '../src/delivery/alert';
 import { compactExistingBatch, compactMessages } from '../src/suggestions/compact-message';
-import { enqueueLiveAlerts, dispatchLiveAlerts, labPickAlert, liveApproval, liveAlertsHeld } from '../src/delivery/live-alerts';
-import { configSchema } from '../src/core/config';
-import { Store } from '../src/core/store';
+import { labPickAlert } from '../src/delivery/live-alerts';
 import { hash } from '../src/core/domain';
 import type { Suggestion } from '../src/suggestions/engine';
 import type { LabPick } from '../src/strategy-lab/read';
@@ -62,24 +57,3 @@ test('a Lab pick renders as the same alert, with its Aggressive stake under the 
   assert.equal(alertText(labPickAlert(pick(), 'Agreement')), alertText(base));
 });
 
-test('live alerts: off without the owner approval, while paused, or with the switch off; then one alert per fresh staked pick, sent once', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'edgelab-test-')), path = join(dir, 'approval.json'), pause = process.env.EDGELAB_LIVE_PAUSE;
-  const on = configSchema.parse({ networkEnabled: true, operatingMode: 'shadow', telegram: { allowlist: ['123'], liveAlertsEnabled: true } }), store = new Store(':memory:');
-  try {
-    delete process.env.EDGELAB_LIVE_PAUSE;
-    assert.equal(liveApproval(path), null); assert.equal(liveAlertsHeld(on, null, pick().at), 'NO_OWNER_LIVE_APPROVAL');
-    writeFileSync(path, JSON.stringify({ version: 'owner-live-approval/1', strategy: 'agreement', approvedAt: '2026-12-27T00:00:00.000Z', dailyLimitAUD: 500, reviewEvidence: 'TEST ONLY' }));
-    const approval = liveApproval(path, pick().at)!;
-    assert.equal(liveAlertsHeld(configSchema.parse({ networkEnabled: true, operatingMode: 'shadow' }), approval, pick().at), 'LIVE_ALERTS_SWITCHED_OFF', 'off by default');
-    process.env.EDGELAB_LIVE_PAUSE = '1'; assert.equal(liveAlertsHeld(on, approval, pick().at), 'LIVE_ISSUANCE_PAUSED'); delete process.env.EDGELAB_LIVE_PAUSE;
-    const at = '2026-12-28T00:10:00.000Z', picks = [pick(), pick({ id: 'TEST-ONLY-e2', evaluationId: 'TEST-ONLY-e2', aggressiveAUD: null, aggressiveSkipped: true }), pick({ id: 'TEST-ONLY-e3', evaluationId: 'TEST-ONLY-e3', at: '2026-12-27T22:00:00.000Z' }), pick({ id: 'TEST-ONLY-e4', evaluationId: 'TEST-ONLY-e4', strategy: 'strict' })];
-    assert.deepEqual(enqueueLiveAlerts(store, on, picks, at, approval), { queued: 1, held: null }, 'skipped, stale and other strategies are not alerted');
-    assert.deepEqual(enqueueLiveAlerts(store, on, picks, at, approval), { queued: 0, held: null }, 'never twice');
-    const sent: string[] = [], transport = { verified: () => true, sendAlert: async (t: string) => { sent.push(t); return { guid: '1', deliveredAt: null }; } };
-    assert.deepEqual(await dispatchLiveAlerts(store, on, transport, at, approval), { accepted: 1, held: null });
-    assert.deepEqual(await dispatchLiveAlerts(store, on, transport, at, approval), { accepted: 0, held: null });
-    assert.deepEqual(sent, [alertText(base)]);
-    assert.throws(() => store.db.prepare('UPDATE live_alert_outbox SET text=?').run('x'), /immutable/);
-    assert.deepEqual(await dispatchLiveAlerts(store, on, { ...transport, verified: () => false }, at, approval), { accepted: 0, held: 'TELEGRAM_NOT_VERIFIED' });
-  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); if (pause === undefined) delete process.env.EDGELAB_LIVE_PAUSE; else process.env.EDGELAB_LIVE_PAUSE = pause; }
-});

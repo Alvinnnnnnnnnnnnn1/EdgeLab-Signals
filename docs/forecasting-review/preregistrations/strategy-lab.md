@@ -320,3 +320,12 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
   - **Expectation:** the price advantage shrinks as tip-off nears, so 07:30 bets should beat the closing price by roughly +1.2%. That is about half a point less per bet than at 05:00. Some bets will move to 07:30 or 09:00 at a different price, and a few will no longer qualify.
   - **Review:** results by check will be compared after 100 bets at 07:30.
 - **Disclosure:** the change was made after seeing results by check. It was requested so that every bet can be placed, not because of those results. Paper only; live issuance stays paused.
+
+**Amendment 16 (29 December 2026, owner decision): Agreement goes live from the 31 December slate.** The owner chose to bet Agreement live before its §4 review, at their own accepted risk, while the Lab keeps running. At the time Agreement had 70 graded paper bets: 45–25 and +16.53 flat units.
+
+- **What goes live** (`edgelab-live-alerts/2`): Agreement's new picks from the 31 December 2026 slate on, each alerted once to Telegram. An alert is sent only within 30 minutes of the pick being registered and more than 5 minutes before tip. The alert shows the bet, the player's team, the bookmaker and price, the stake and a one-line reason.
+- **Stake:** the Aggressive earned rule (lab-stake-variants/1) on a separate live bankroll of A$5,000, with the multiplier earned from the live record itself (1× until 30 live bets). The A$500 daily limit applies, best value first within a check. A bet the limit cannot fit is recorded as skipped and never alerted. The stake is fixed when the bet is queued and stored with it, and the live record is never recomputed.
+- **Stop-loss:** at a settled live balance of A$4,250 or below (15%), alerting stops, one notice is sent, and only a new owner approval resumes it.
+- **Quiet hours:** live alerts are quiet only 00:00–07:00 Melbourne, so the 23:00 check alerts. Other messages keep 23:00–07:00.
+- **Not changed:** the paper Lab and every strategy, stake rule and hash, including Agreement's paper record. Agreement's §4 review at 250 paper bets still decides whether it is proven; the live record is reported separately on the Live tab. M2 issuance stays paused.
+- **Disclosure:** the decision was made after seeing Agreement's paper results. It is a deviation from §4, which required the 250-bet review before going live.
