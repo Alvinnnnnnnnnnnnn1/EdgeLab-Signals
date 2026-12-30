@@ -278,3 +278,21 @@ export function dailyPerformance(list: readonly LabPick[]) {
     stakeProfitAUD: Math.round(ps.reduce((n, p) => n + (p.stakeProfitAUD ?? 0), 0) * 100) / 100,
   }));
 }
+
+/** Grade bets on the same player and game at another line, side or price (the owner's placed bets on the Live tab):
+ * the evaluation's own frozen quote with only those three changed, graded on the same official final. Read-only. */
+export function gradeAtLine(items: readonly { key: string; evaluationId: string; issuedAt: string; side: 'over' | 'under'; line: number; odds: number }[], at = new Date().toISOString()) {
+  const out = new Map<string, { result: Result | null; settledAt: string | null; units: number | null }>();
+  const journal = process.env.EDGELAB_V16_JOURNAL, signals = process.env.EDGELAB_DB;
+  if (!items.length || !journal || !signals || !existsSync(journal) || !existsSync(signals)) return out;
+  const db = new CompactReader(journal, { readOnly: true }), reader = outcomeReader(signals, at);
+  try {
+    db.exec('PRAGMA busy_timeout=200'); const body = db.prepare('SELECT edgelab_expand(body) b FROM paper_quote_evaluations WHERE id=?');
+    for (const x of items) {
+      const b = body.get(x.evaluationId) as { b: string } | undefined; if (!b) { out.set(x.key, { result: null, settledAt: null, units: null }); continue; }
+      const q = { ...(JSON.parse(b.b).quote as Quote), side: x.side, line: x.line, decimalOdds: x.odds } as Quote, f = reader.final(x.evaluationId, x.issuedAt, q);
+      out.set(x.key, { result: f?.result ?? null, settledAt: f?.observedAt ?? null, units: !f ? null : f.result === 'won' ? x.odds - 1 : f.result === 'lost' ? -1 : 0 });
+    }
+  } finally { db.close(); reader.close(); }
+  return out;
+}
