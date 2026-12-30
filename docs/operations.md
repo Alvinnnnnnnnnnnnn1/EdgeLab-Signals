@@ -94,6 +94,21 @@ Each writes a dated, content-bound report array to `.local/evaluations`. The CLI
 
 The iMessage relay (BlueBubbles) was removed on 27 December 2026. Telegram is the only bet channel. See [`docs/telegram.md`](telegram.md) for the alert format, the safety rules and the go-live checklist.
 
+## Bookmaker settlement terms (daily renewal)
+
+Every market check needs each bookmaker's saved settlement rules to be under 30 days old. One expired copy blocks every check, as happened on 30 Dec 2026, when Neds and Ladbrokes lapsed.
+
+**The daily job:** `com.edgelab.signals.terms-renewal` runs `scripts/terms-renewal-job.mjs` once a day at 16:40 Melbourne (`terms-renewal-job/1`). It does the following:
+- re-reads the public page of every source within 7 days of its limit, or past it;
+- renews only copies whose content is identical to the reviewed one (exact bytes, a help-centre article body, or a PDF's raw bytes);
+- lists anything that changed for owner review and leaves it as it is. It never uses `--section-review`.
+
+It writes `terms:renewal:status` to the signals database and logs to `.local/logs/terms-renewal.jsonl`. The Status tab shows the next expiry and any source that needs review.
+
+**Manual runs:**
+- Dry run: `node --import tsx scripts/renew-terms.ts .local/signals.sqlite`
+- Owner-approved section review: add `--section-review --apply`. This renews a page that changed elsewhere when its NBA settlement section is unchanged.
+
 ## Supervision, sleep and shutdown
 
 The example LaunchAgent label is `com.edgelab.signals.worker`, separate from V6. The systemd template is for a single always-on research host. Neither is installed or enabled. Review paths, secret storage and account quotas before deliberate installation. Ctrl-C/SIGTERM stops the foreground worker; its persisted outbox/checkpoints support later recovery. It exits between ticks only in response to shutdown, and records stopped status.

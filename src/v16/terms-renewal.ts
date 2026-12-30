@@ -110,3 +110,46 @@ export function applyRenewal(s: Store, decisions: ReturnType<typeof planRenewal>
   } catch (e) { s.db.exec('ROLLBACK'); throw e; }
   return { renewed: renew.size };
 }
+
+export const TERMS_RENEWAL_JOB = Object.freeze({
+  version: 'terms-renewal-job/1',
+  statusKey: 'terms:renewal:status',
+  withinDays: 7,
+  rule: 'daily (owner request of 30 Dec 2026): renew every source within 7 days of its 30-day limit whose content is identical to the reviewed copy (exact bytes, help-centre article body, or PDF raw bytes). Never section review; a source whose content changed is listed for owner review and left as it is.',
+});
+type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Fetch the sources within `withinDays` of their limit (or past it) and plan, optionally applying, their renewal. */
+export async function renewDue(s: Store, options: { withinDays?: number; apply?: boolean; sectionReview?: boolean; fetcher?: Fetcher; now?: () => string } = {}) {
+  const now = options.now ?? (() => new Date().toISOString()), fetcher = options.fetcher ?? fetch, within = options.withinDays ?? TERMS_RENEWAL_JOB.withinDays, limit = TERMS_RENEWAL_POLICY.maxAgeDays * 86400000, start = now();
+  const due = termSources(s).filter(r => ms(start) - ms(r.retrievedAt) > limit - within * 86400000 && /^https:\/\//.test(r.endpoint));
+  const fetched: Fetched[] = [], failures: { endpoint: string; reason: string }[] = [], seen = new Set<string>();
+  for (const r of due) {
+    const key = r.provider + '|' + r.endpoint; if (seen.has(key)) continue; seen.add(key);
+    try {
+      const res = await fetcher(r.endpoint, { headers: { accept: 'application/json, text/html;q=0.9, application/pdf;q=0.8', 'user-agent': 'edgelab-terms-renewal/1' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (res.ok) fetched.push({ provider: r.provider, endpoint: r.endpoint, body: new TextDecoder().decode(bytes), bytes, retrievedAt: now() }); else failures.push({ endpoint: r.endpoint, reason: 'HTTP_' + res.status });
+    } catch (e) { failures.push({ endpoint: r.endpoint, reason: String((e as Error).message).slice(0, 120) }); }
+  }
+  const at = now(), decisions = planRenewal(s, fetched, at, { sectionReview: options.sectionReview }).filter(d => due.some(r => r.hash === d.old.hash));
+  const applied = options.apply ? applyRenewal(s, decisions, at) : { renewed: 0 };
+  return { at, due: due.length, decisions, failures, applied };
+}
+
+/** When each current source passes its 30-day limit, earliest first. */
+export function termsExpiry(s: Store) {
+  return termSources(s).map(r => ({ provider: r.provider, retrievedAt: r.retrievedAt, expiresAt: new Date(ms(r.retrievedAt) + TERMS_RENEWAL_POLICY.maxAgeDays * 86400000).toISOString() })).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+}
+
+/** The daily job: exact renewal only, applied, with a status record for the dashboard. */
+export async function runRenewalJob(s: Store, options: { fetcher?: Fetcher; now?: () => string } = {}) {
+  const r = await renewDue(s, { ...options, apply: true, sectionReview: false, withinDays: TERMS_RENEWAL_JOB.withinDays });
+  const expiry = termsExpiry(s), status = {
+    version: TERMS_RENEWAL_JOB.version, at: r.at, due: r.due, renewed: r.applied.renewed,
+    needsReview: r.decisions.filter(d => d.status !== 'RENEW').map(d => ({ provider: d.old.provider, status: d.status, expiresAt: new Date(ms(d.old.retrievedAt) + TERMS_RENEWAL_POLICY.maxAgeDays * 86400000).toISOString() })),
+    failures: r.failures, nextExpiry: expiry[0] ?? null,
+  };
+  s.set(TERMS_RENEWAL_JOB.statusKey, status);
+  return status;
+}
