@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { Store } from '../src/core/store';
 import { hash, type Receipt, type Terms } from '../src/core/domain';
-import { planRenewal, applyRenewal, settlementContent } from '../src/v16/terms-renewal';
+import { planRenewal, applyRenewal, settlementContent, runRenewalJob, TERMS_RENEWAL_JOB } from '../src/v16/terms-renewal';
 import { scopedTerms } from '../src/v16/terms';
 
 const article = (body: string, updated = '2026-11-01') => JSON.stringify({ article: { id: 115013564287, body, updated_at: updated, vote_sum: 3 } });
@@ -107,5 +107,27 @@ test('section review: Dabble renews from its page HTML when clauses 6.2.1, 6.16.
     assert.equal(plan(html(dabRules.replace('all other bets stand', 'bets stand'))), 'CONTENT_CHANGED');
     assert.equal(plan('{"not":"a page"}'), 'CONTENT_CHANGED');
     assert.equal(plan(html(dabRules)), 'RENEW_SECTION_UNCHANGED');
+  } finally { s.close(); }
+});
+
+test('daily renewal job: renews identical copies near their limit, lists changed ones for review, never section-reviews, records status', async () => {
+  const s = new Store(':memory:');
+  try {
+    const r = seedBook(s, 'pointsbetau-public-rules', PB, pbArticle('12 October 2026'), [{ bookmaker: 'pointsbetau', prop: 'points', league: 'NBA', includesOvertime: true, integerPush: true, dnpVoid: true }]);
+    const now = () => '2026-12-26T00:00:00.000Z', calls: string[] = [];
+    const serve = (body: string) => (async (url: string) => { calls.push(url); return new Response(body, { status: 200 }); }) as any;
+    // Changed elsewhere (header only): the job does not section-review, so it is left for owner review.
+    let st = await runRenewalJob(s, { fetcher: serve(pbArticle('16 December 2026')), now });
+    assert.deepEqual([st.due, st.renewed, st.needsReview.map(x => x.status)], [1, 0, ['CONTENT_CHANGED']]);
+    assert.equal(s.get<any>(TERMS_RENEWAL_JOB.statusKey).needsReview[0].provider, 'pointsbetau-public-rules');
+    // Identical copy: renewed, and the next expiry moves 30 days on.
+    st = await runRenewalJob(s, { fetcher: serve(pbArticle('12 October 2026')), now });
+    assert.deepEqual([st.renewed, st.needsReview.length], [1, 0]); assert.equal(st.nextExpiry!.expiresAt, '2027-01-25T00:00:00.000Z');
+    // Not within 7 days: nothing fetched.
+    calls.length = 0; st = await runRenewalJob(s, { fetcher: serve('x'), now });
+    assert.deepEqual([st.due, calls.length], [0, 0]);
+    // A failed fetch is recorded, nothing changes.
+    const s2 = new Store(':memory:'); try { seedBook(s2, 'pointsbetau-public-rules', PB, pbArticle('x'), [{ bookmaker: 'pointsbetau', prop: 'points', league: 'NBA', includesOvertime: true, integerPush: true, dnpVoid: true }]); const f = await runRenewalJob(s2, { fetcher: (async () => new Response('no', { status: 503 })) as any, now }); assert.deepEqual([f.renewed, f.failures[0].reason], [0, 'HTTP_503']); } finally { s2.close(); }
+    assert.ok(r);
   } finally { s.close(); }
 });
