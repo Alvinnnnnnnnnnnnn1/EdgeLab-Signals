@@ -46,3 +46,23 @@ test('an unfetchable page (bot checkpoint) is carried forward only while under 3
   const late = await reviewBundle(bundle(), { instructionHash: 'new', now: () => '2027-01-04T00:00:00.000Z', validate, fetcher: site(pages) as any });
   assert.equal(late.ok, false); assert.equal(late.blocked![0].status, 'NOT_FETCHED_EXPIRED');
 });
+
+test('Neds/Ladbrokes: a newer document named by the index is adopted only when both relied-on clauses are word for word present', async () => {
+  const REG = 'https://www.neds.com.au/cdn/contentful/api/spaces/5pu2kqpl2a5n/environments/master/entries?content_type=rulesTermsAndConditions&limit=100&include=3';
+  const clauses = '1.19 Totals Markets Where a total lands on exactly the same number as the total given, single bets will be refunded unless otherwise specified. (r) Player Props (i) Player prop markets are inclusive of any overtime played and are settled on official results supplied by NBA.com. Nominated player must play some part of the match for bets to stand, otherwise bets on that individual will be made void.';
+  const catalog = (file: string) => JSON.stringify({ items: [{ sys: { id: 'E1' }, fields: { brand: 'Neds', name: 'Racing and Sports Betting Rules', document: { sys: { id: 'A1' } } } }], includes: { Asset: [{ sys: { id: 'A1' }, fields: { file: { url: '//test.invalid/' + file } } }] } });
+  const reg = rec('neds-public-current-rules-registry', REG, catalog('old.pdf'));
+  const oldPdf = rec('neds-public-rules-binary-container', 'https://test.invalid/old.pdf', JSON.stringify({ encoding: 'pdf-base64-with-derived-text/1', rawBase64: pdfBytes.toString('base64'), rawSHA256: rawSHA, extractedText: 'TEST ' + clauses, textSHA256: hash('TEST ' + clauses), registryHash: reg.receipt.hash, registryEntryId: 'E1' }));
+  const b = (): TermsBundle => ({ version: 'reviewed-au-book-terms/2', reviewedAt: '2026-12-04T13:20:00.000Z', instructionHash: 'old', sources: [reg, oldPdf] as any, terms: [{ ...term('n1', oldPdf), bookmaker: 'neds' }] as any, marketTerms: {} });
+  const newBytes = Buffer.from('%PDF-TEST-ONLY newer'), pages = { [REG]: { body: catalog('new.pdf') }, 'https://test.invalid/old.pdf': { body: pdfBytes }, 'https://test.invalid/new.pdf': { body: newBytes } };
+  const ok = await reviewBundle(b(), { instructionHash: 'new', now: () => at, validate, fetcher: site(pages) as any, extractPdf: async () => ({ text: 'TEST newer ' + clauses, extractor: 'TEST' }) });
+  assert.ok(ok.ok); const s = ok.bundle!.sources[1], c = JSON.parse(s.body);
+  assert.equal(s.receipt.endpoint, 'https://test.invalid/new.pdf'); assert.equal(c.rawSHA256, createHash('sha256').update(newBytes).digest('hex')); assert.equal(c.textSHA256, hash('TEST newer ' + clauses));
+  assert.equal(c.registryHash, ok.bundle!.sources[0].receipt.hash, 'linked to the refreshed index'); assert.equal(c.review.replaces, 'https://test.invalid/old.pdf'); assert.equal(ok.bundle!.terms[0].source.endpoint, 'https://test.invalid/new.pdf');
+  assert.ok(ok.report.some(x => x.status === 'NEW_DOCUMENT_SAME_CLAUSES'));
+  assert.ok(ok.bundle!.sources.every(x => x.receipt.retrievedAt <= ok.bundle!.reviewedAt), 'reviewed after every fetch');
+  const changed = await reviewBundle(b(), { instructionHash: 'new', now: () => at, validate, fetcher: site(pages) as any, extractPdf: async () => ({ text: 'TEST newer rules without the totals clause', extractor: 'TEST' }) });
+  assert.equal(changed.ok, false); assert.match(changed.blocked![0].detail, /clauses not found/);
+  const noTool = await reviewBundle(b(), { instructionHash: 'new', now: () => at, validate, fetcher: site(pages) as any });
+  assert.equal(noTool.ok, false, 'without an extractor a newer document blocks');
+});
