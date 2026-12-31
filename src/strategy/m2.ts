@@ -1,6 +1,6 @@
 import type {Store} from '../core/store';
 import {hash,ms,type Event,type Quote} from '../core/domain';
-import {AU_POLICY_HASH,ACQUISITION_VERSION,M2_ACQUISITION_VERSION,M2_POLICY_HASH,M2_STAGES,stageDeadline,isLabCheckpoint,checkpointDue} from '../au-intelligence/policy';
+import {AU_POLICY_HASH,ACQUISITION_VERSION,M2_ACQUISITION_VERSION,M2_POLICY_HASH,M2_STAGES,stageDeadline,isLabCheckpoint,checkpointDue,LEGACY_CHECKPOINT_WINDOW_MINUTES} from '../au-intelligence/policy';
 
 import{M2_STRATEGY,UNIFIED_STRATEGY,knownM2Strategy,MIN_CORE_ODDS,assertCoreEnvironment}from'./policy';
 export{M2_STRATEGY,UNIFIED_STRATEGY,MIN_CORE_ODDS}from'./policy';
@@ -42,7 +42,7 @@ export function assertStrategyStage(s:Store,event:Event,job:{stage:string;due_at
  if(a.strategy==='M1')return;
  const stage=M2_STAGES.find(x=>x.key===job.stage),b=job.body?JSON.parse(job.body):null;
  // Lab full-slate checks: exact clock window, same fixture assignment; acquisition and paper evaluation only.
- if(isLabCheckpoint(job.stage)){if(ms(job.due_at)!==checkpointDue(event.startsAt,job.stage)||ms(job.deadline)!==stageDeadline(event.startsAt,job.stage)||ms(at)<ms(job.due_at)||ms(at)>=ms(job.deadline)||b&&b.fixtureStrategyId!==(a.acquisitionAssignmentId??a.id))throw Error('M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED');return;}
+ if(isLabCheckpoint(job.stage)){if(ms(job.due_at)!==checkpointDue(event.startsAt,job.stage)||![stageDeadline(event.startsAt,job.stage),stageDeadline(event.startsAt,job.stage,LEGACY_CHECKPOINT_WINDOW_MINUTES)].includes(ms(job.deadline))||ms(at)<ms(job.due_at)||ms(at)>=ms(job.deadline)||b&&b.fixtureStrategyId!==(a.acquisitionAssignmentId??a.id))throw Error('M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED');return;}
  if(!stage||ms(job.due_at)!==ms(event.startsAt)-stage.minutes*60000||ms(job.deadline)!==stageDeadline(event.startsAt,job.stage)||ms(at)<ms(job.due_at)||ms(at)>=ms(job.deadline)||b&&b.fixtureStrategyId!==(a.acquisitionAssignmentId??a.id))throw Error('M2_EXACT_FOUR_WINDOW_SCOPE_REQUIRED');
 }
 export function issuanceStrategy(s:Store,q:Quote,at:string,context?:{forecast:{id:string;modelVersion?:string};market?:{jobId:string}}):{strategy?:StrategyLineage}{
