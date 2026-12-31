@@ -9,7 +9,7 @@ import { unitReturn } from '../src/alternate-policy/returns';
 import { shrinkProbabilities } from '../src/alternate-policy/shrinkage';
 import { ALTERNATE_POLICY } from '../src/alternate-policy/policy';
 import { LAB_STRATEGIES, LAB_IDS, LAB_POLICY_HASHES, LAB_COMMON, HOLM_FAMILY, PER_EVALUATION_IDS, LAB_STORAGE_ALERT_BYTES_PER_DAY, LAB_RETIRED, LAB_PREREGISTRATION_PATH, LAB_PREREGISTRATION_HASH, LAB_ANALYSIS_CODE, LAB_ANALYSIS_CODE_HASH, LAB_POLICY_HASH } from '../src/strategy-lab/policy';
-import { labVerdicts, type LabInputs, type P } from '../src/strategy-lab/verdicts';
+import { labVerdicts, clearUnder, type LabInputs, type P } from '../src/strategy-lab/verdicts';
 import { labWriter, inWindows, coinDraw, melbourneDay, inMorningWindow, familyKey, type LabRecord } from '../src/strategy-lab/writer';
 import { selectPicks, legacyAllocation, type LabPick } from '../src/strategy-lab/read';
 import { holm, studentUpper, clusteredOneSided, labCheckpoints, promotionTest, reviewStatus, incompleteBeta } from '../src/strategy-lab/review';
@@ -28,18 +28,18 @@ function inputs(x: Partial<LabInputs> = {}): LabInputs {
 const ev = (v: P) => unitReturn(ODDS, v).expected;
 const consAt = (s: P[], f: (v: P) => P) => { const e = s.map(v => ev(f(v))).sort((a, b) => a - b); return e[Math.floor((e.length - 1) * .25)]; };
 
-test('policy: twenty-seven fixed strategies (three retired, eight Opus, one parlay leg pool), one frozen hash each, never fitted, fourteen in the Holm family', () => {
-  assert.equal(LAB_STRATEGIES.length, 27); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 27 }, (_, i) => i + 1));
-  assert.equal(new Set(LAB_IDS).size, 27); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 27);
+test('policy: twenty-eight fixed strategies (three retired, eight Opus, one parlay leg pool), one frozen hash each, never fitted, fifteen in the Holm family', () => {
+  assert.equal(LAB_STRATEGIES.length, 28); assert.deepEqual(LAB_STRATEGIES.map(s => s.n), Array.from({ length: 28 }, (_, i) => i + 1));
+  assert.equal(new Set(LAB_IDS).size, 28); assert.equal(new Set(Object.values(LAB_POLICY_HASHES)).size, 28);
   assert.deepEqual(Object.keys(LAB_RETIRED).sort(), ['best-3', 'legacy-a', 'volume']);
   // Amendment 2 left the original fourteen hashes unchanged.
   assert.equal(LAB_POLICY_HASHES.volume, '1cf216fd27cd4618eebd0545964179b6000e2cfd825b28e093' + LAB_POLICY_HASHES.volume.slice(50));
   assert.ok(readFileSync(LAB_PREREGISTRATION_PATH, 'utf8').split('## 3. Review')[0].includes(LAB_POLICY_HASHES.strict), 'original table hash still current');
   for (const h of Object.values(LAB_POLICY_HASHES)) assert.match(h, /^[a-f0-9]{64}$/);
   assert.equal(LAB_COMMON.alternatePolicy, ALTERNATE_POLICY.version, 'bound alternate policy version'); assert.equal(LAB_COMMON.fittedToOutcomes, false); assert.equal(LAB_COMMON.automaticPromotion, false);
-  assert.deepEqual(HOLM_FAMILY, LAB_IDS.filter(id => !['coin-flip', 'volume', 'best-3', 'legacy-a'].includes(id) && !id.startsWith('opus-') && id !== 'steady-leg')); assert.equal(HOLM_FAMILY.length, 14);
+  assert.deepEqual(HOLM_FAMILY, LAB_IDS.filter(id => !['coin-flip', 'volume', 'best-3', 'legacy-a'].includes(id) && !id.startsWith('opus-') && id !== 'steady-leg')); assert.equal(HOLM_FAMILY.length, 15);
   const spec = Object.fromEntries(LAB_STRATEGIES.filter(s => !s.group).map(s => [s.id, [s.weight, s.conservativeGate]]));
-  assert.deepEqual(spec, { 'legacy-a': [null, true], 'legacy-b': [null, true], strict: [0.2, true], 'no-pessimistic': [0.2, false], 'model-30': [0.3, true], volume: [0.5, false], 'best-3': [0.5, false], 'big-edge': [0.3, true], 'no-injury-holds': [0.2, false], 'unders-only': [0.2, false], agreement: [0.3, true], 'late-price': [0.2, false], 'alt-lines': [0.3, true], 'coin-flip': [null, false], 'price-edge': [null, false], 'price-model': [0.2, false] , 'legacy-a-v2': [null, true], 'sharp-consensus': [null, false] });
+  assert.deepEqual(spec, { 'legacy-a': [null, true], 'legacy-b': [null, true], strict: [0.2, true], 'no-pessimistic': [0.2, false], 'model-30': [0.3, true], volume: [0.5, false], 'best-3': [0.5, false], 'big-edge': [0.3, true], 'no-injury-holds': [0.2, false], 'unders-only': [0.2, false], agreement: [0.3, true], 'late-price': [0.2, false], 'alt-lines': [0.3, true], 'coin-flip': [null, false], 'price-edge': [null, false], 'price-model': [0.2, false] , 'legacy-a-v2': [null, true], 'sharp-consensus': [null, false], 'agreement-clear-unders': [0.3, true] });
   assert.deepEqual(PER_EVALUATION_IDS, LAB_IDS.filter(id => !['best-3', 'volume', 'legacy-a'].includes(id)));
 });
 
@@ -192,4 +192,14 @@ test('Legacy A v2: every qualifying quote evaluated in the 09:00-09:20 and 11:00
   assert.deepEqual(got, [fam(1), fam(2), fam(4)].sort());
   assert.equal(picksOf(db, 'legacy-a-v2').find(r => r.family_key === fam(1)).evaluation_id, 'TEST-ev-1-' + at('22:05'), 'the 09:00 check keeps the family');
   assert.equal(inWindows(at('22:00'), [{ fromMinutes: 540, toMinutes: 560 }]), true);
+});
+
+test('amendment 18: Agreement · Clear unders needs an under whose projection, rounded up, is still below the line', () => {
+  assert.equal(clearUnder({ side: 'under', projectionMean: 2.0, line: 2.5 }), true);
+  assert.equal(clearUnder({ side: 'under', projectionMean: 2.2, line: 2.5 }), false, '2.2 rounds up to 3, above an under 2.5');
+  assert.equal(clearUnder({ side: 'under', projectionMean: 8.9, line: 9.5 }), true);
+  assert.equal(clearUnder({ side: 'over', projectionMean: 12, line: 9.5 }), false, 'overs never qualify');
+  assert.equal(clearUnder({ side: 'under', projectionMean: null, line: 9.5 }), false, 'no projection, no pick');
+  const s = LAB_STRATEGIES.find(x => x.id === 'agreement-clear-unders')!;
+  assert.equal(s.probability, 'agreement'); assert.equal(s.side, 'under'); assert.equal(s.weight, 0.3); assert.equal(s.conservativeGate, true);
 });

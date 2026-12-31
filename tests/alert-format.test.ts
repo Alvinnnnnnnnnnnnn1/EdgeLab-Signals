@@ -16,7 +16,7 @@ test('the alert: header, bet with team, game and tip, bookmaker and price with s
     '<b>Nikola Jokic (Nuggets) — OVER 11.5 Rebounds</b>',
     'Nuggets @ Jazz · Mon 28 Dec, 1:00pm',
     '<b>Sportsbet @ 1.91</b> · stake $35',
-    '💡 Both models agree · projects 13.2 reb (last 10: 12.4) · 61% to win, 52% needed',
+    '💡 Both models agree · projects 13 reb (last 10: 12) · 61% to win, 52% needed',
   ].join('\n'));
   assert.ok(alertText(base).length < 300, 'short enough to read at a glance');
 });
@@ -27,7 +27,7 @@ test('alternate half-line overs read as X+; unders and integer lines stay exact;
   assert.equal(selection({ ...base, line: 12 }), 'OVER 12 Rebounds');
   const bare = alertText({ ...base, team: null, stakeAUD: null, probability: null, projectionMean: null, last10: null });
   assert.match(bare, /<b>Nikola Jokic — OVER 11\.5 Rebounds<\/b>/); assert.doesNotMatch(bare, /stake|projects|to win/); assert.match(bare, /💡 Both models agree$/);
-  assert.equal(why({ ...base, last10: { games: 0, average: 3 } }), 'Both models agree · projects 13.2 reb · 61% to win, 52% needed');
+  assert.equal(why({ ...base, last10: { games: 0, average: 3 } }), 'Both models agree · projects 13 reb · 61% to win, 52% needed');
 });
 
 test('bookmaker keys become names; every text field is HTML-escaped', () => {
@@ -42,7 +42,7 @@ const suggestion = () => ({ id: 'TEST-ONLY-m2', forecastId: 'TEST-ONLY-f', forec
 
 test('M2 outbox text uses the same alert, one per recommendation, with IDs and inputs unchanged', () => {
   const r = suggestion(), before = hash(r), m = compactExistingBatch([r], [r.id]);
-  assert.equal(m.text, ['🏀 <b>BET</b> · M2', '<b>Kobe Sanders (Pacers) — UNDER 9.5 Points</b>', 'Pacers @ Clippers · Mon 21 Dec, 2:00pm', '<b>Dabble @ 1.88</b> · stake $20', '💡 CORE criteria passed · projects 5.5 pts (last 10: 3.6) · 58% to win, 53% needed'].join('\n'));
+  assert.equal(m.text, ['🏀 <b>BET</b> · M2', '<b>Kobe Sanders (Pacers) — UNDER 9.5 Points</b>', 'Pacers @ Clippers · Mon 21 Dec, 2:00pm', '<b>Dabble @ 1.88</b> · stake $20', '💡 CORE criteria passed · projects 6 pts (last 10: 4) · 58% to win, 53% needed'].join('\n'));
   assert.equal(hash(r), before); assert.deepEqual(m.ids, [r.id]); assert.equal(m.id, hash(['suggestion-batch', [r.id]]));
   const other = { ...suggestion(), id: 'TEST-ONLY-2', quote: { ...suggestion().quote, playerId: 'TEST-ONLY-q', player: 'Other' } } as Suggestion;
   assert.equal(compactMessages([r, other]).length, 2, 'one message per bet');
