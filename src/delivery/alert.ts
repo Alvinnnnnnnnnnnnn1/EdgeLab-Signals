@@ -52,7 +52,6 @@ export const teamShort = (name: string) => NICKNAMES[name] ?? name;
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
 const html = (s: string) => clean(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const num = (n: number) => Number.isInteger(n) ? String(n) : n.toFixed(1);
 const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
 /** "OVER 11.5 Rebounds", or "12+ Rebounds" for an alternate half-line over. */
@@ -64,8 +63,8 @@ export function selection(a: Pick<AlertInput, 'side' | 'line' | 'alternate' | 'p
 export function why(a: AlertInput) {
   const parts = [clean(a.lead).replace(/[.\s]+$/, '')];
   if (ok(a.projectionMean) && a.projectionMean >= 0) {
-    const l10 = a.last10 && Number.isInteger(a.last10.games) && a.last10.games > 0 && a.last10.games <= 10 && ok(a.last10.average) && a.last10.average >= 0 ? ` (last ${a.last10.games}: ${num(a.last10.average)})` : '';
-    parts.push(`projects ${a.projectionMean.toFixed(1)} ${PROP_SHORT[a.prop]}${l10}`);
+    const l10 = a.last10 && Number.isInteger(a.last10.games) && a.last10.games > 0 && a.last10.games <= 10 && ok(a.last10.average) && a.last10.average >= 0 ? ` (last ${a.last10.games}: ${Math.round(a.last10.average)})` : '';
+    parts.push(`projects ${Math.round(a.projectionMean)} ${PROP_SHORT[a.prop]}${l10}`);
   }
   if (ok(a.probability) && a.probability > 0 && a.probability < 1 && a.odds > 1) parts.push(`${Math.round(a.probability * 100)}% to win, ${Math.round(100 / a.odds)}% needed`);
   return parts.filter(Boolean).join(' · ');

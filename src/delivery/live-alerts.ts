@@ -64,7 +64,7 @@ export const approvalHash = (a: LiveApproval) => hash(a);
 
 /** Each strategy's reason in a few words; the projection and win chance are added after it. */
 export const STRATEGY_LEADS: Partial<Record<LabStrategyId, string>> = {
-  agreement: 'Both models agree', 'opus-agreement': 'Both models agree',
+  agreement: 'Both models agree', 'opus-agreement': 'Both models agree', 'agreement-clear-unders': 'Both models agree, clear under',
   'unders-only': 'Model edge on the under', 'no-injury-holds': 'Model edge, no injury doubt', strict: 'Clears every check',
   'legacy-a-v2': 'Morning full-slate value', 'opus-legacy-a-v2': 'Morning full-slate value', 'price-model': 'Best price and model agree',
   'price-edge': 'Beats the market price', 'sharp-consensus': 'Sharp books agree', 'big-edge': 'Large model edge', 'late-price': 'Late value',

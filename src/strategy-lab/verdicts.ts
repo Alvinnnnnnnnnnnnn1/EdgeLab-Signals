@@ -26,6 +26,9 @@ export interface LabInputs {
   /** Amendment 6: the Opus v2 forecaster's probability, its 32 rate scenarios and whether its median is on the bet's side.
    * Null when it could not be formed (fewer than 5 games); absent on alternate lines. */
   opus?: { raw: P; scenarios: readonly P[]; achievable: boolean } | null;
+  /** Amendment 18: the projection's mean and the quote's line (absent before amendment 18). */
+  projectionMean?: number | null;
+  line?: number | null;
 }
 /** One strategy's numeric decision on one evaluation. `single` names the gate when it is the only one failing. */
 export interface LabVerdict { pass: boolean; gate: string | null; single: string | null; shrunkEV: number; conservativeEV: number; claimed: number }
@@ -94,11 +97,15 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
     if (s.probability === 'agreement') { const be = 1 / x.odds; checks.push({ code: 'LAB_MODELS_AGREE', pass: conditional(x.raw) > be && conditional(x.legacy) > be }); }
     if (s.minShrunkEV !== null) checks.push({ code: 'LAB_MIN_SHRUNK_EV', pass: n.ev >= s.minShrunkEV });
     if (s.side) checks.push({ code: 'LAB_SIDE_' + s.side.toUpperCase(), pass: x.side === s.side });
+    if ('clearUnderMargin' in s && s.clearUnderMargin) checks.push({ code: 'LAB_CLEAR_UNDER_MARGIN', pass: clearUnder(x) });
     const fails = checks.filter(c => !c.pass).map(c => c.code);
     out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: n.ev, conservativeEV: n.cons, claimed: n.claimed };
   }
   return out;
 }
+
+/** Amendment 18: an under whose projection, rounded up to a whole number, is still below the line. */
+export const clearUnder = (x: Pick<LabInputs, 'side' | 'projectionMean' | 'line'>) => x.side === 'under' && typeof x.projectionMean === 'number' && Number.isFinite(x.projectionMean) && typeof x.line === 'number' && Number.isFinite(x.line) && Math.ceil(x.projectionMean) < x.line;
 
 /** Amendment 6: a mirrored rule on the Opus v2 probability. The same gates as the strategy it mirrors, except that the
  * achievable-threshold check uses the v2 median; standard lines only. */

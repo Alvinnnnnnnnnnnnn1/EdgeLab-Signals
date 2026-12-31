@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -67,6 +67,8 @@ export interface LabStrategy {
   /** Amendment 9 only (parlay legs): the odds range that replaces the 1.75 core minimum. */
   readonly minOdds?: number;
   readonly maxOdds?: number;
+  /** Amendment 18 only: the projection, rounded up to a whole number, must still be below the under line. */
+  readonly clearUnderMargin?: 'rounded-up-below-line';
 }
 
 const base = {
@@ -165,6 +167,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'opus-agreement', n: 27, name: 'Opus · Agreement', group: 'opus', mirrors: 'agreement', probability: 'opus-agreement', engine: OPUS_ENGINE_HASH, weight: 0.3,
     rule: 'Agreement (strategy 11) on the Opus v2 forecaster: both the Opus model and the M1 model are above break-even on the same side; their average is used, weighted 30% (w = 0.3); all gates, standard lines.',
     tests: 'Whether the v2 forecaster improves Agreement.' },
+  // Amendment 18 (owner request of 1 Jan 2027): Agreement, unders only, with a clear margin between the projection and the line.
+  { ...base, id: 'agreement-clear-unders', n: 28, name: 'Agreement · Clear unders', weight: 0.3, probability: 'agreement', side: 'under', clearUnderMargin: 'rounded-up-below-line',
+    rule: 'Agreement (strategy 11), under sides only, and the projection rounded up to a whole number must still be below the line: an under 2.5 needs a projection of 2.0 or less, an under 9.5 one of 9.0 or less. Both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates, standard lines.',
+    tests: 'Whether Agreement unders with a clear margin below the line are profitable and beat the closing price.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -220,6 +226,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = 'd4f3565dee59e60b3acc7e749973706b683733273ad7c747df8669a9595a1e05';
+export const LAB_PREREGISTRATION_HASH = 'e8313f6e745b400c53372a973778f11c82075fb0ef0d7652dd9c5480c65cf0d8';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '69ec4d6beb359dbed151acfd938bff7c84adf71efcc3e0d1770ef5a4248d4a5e';
+export const LAB_ANALYSIS_CODE_HASH = '8a291e666a3392a3e3c02530f9d3b7322d3bcca435268b16d09a3ed55b624f54';
