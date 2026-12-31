@@ -109,6 +109,16 @@ It writes `terms:renewal:status` to the signals database and logs to `.local/log
 - Dry run: `node --import tsx scripts/renew-terms.ts .local/signals.sqlite`
 - Owner-approved section review: add `--section-review --apply`. This renews a page that changed elsewhere when its NBA settlement section is unchanged.
 
+### Fresh terms review before a markets deploy (terms-review/1)
+
+A markets deploy re-validates the reviewed terms bundle, which needs **every** document in it, index pages included, under 30 days old. The daily renewal keeps only the rule documents current, so before a markets deploy rebuild the bundle:
+
+```bash
+node --import tsx scripts/terms-review.ts --from <current bundle> --owner <owner instruction json> --out <new bundle>
+```
+
+It re-reads every document from its own public endpoint (no other site, no account), accepts a rule document only when its settlement content is unchanged (PDF raw bytes; help-centre article body; or the NBA settlement section), refreshes index pages, re-links each PDF record to its refreshed index page, and runs the unchanged `validateTermsBundle` on the result. A page that cannot be fetched (for example the RWWA legislation page behind a Vercel bot checkpoint) is carried forward unchanged only while it is under 30 days old and is listed with its expiry; it is never fetched around a checkpoint. Any changed rule content blocks it, and nothing is written. Point the deploy at the written bundle.
+
 ## Supervision, sleep and shutdown
 
 The example LaunchAgent label is `com.edgelab.signals.worker`, separate from V6. The systemd template is for a single always-on research host. Neither is installed or enabled. Review paths, secret storage and account quotas before deliberate installation. Ctrl-C/SIGTERM stops the foreground worker; its persisted outbox/checkpoints support later recovery. It exits between ticks only in response to shutdown, and records stopped status.
