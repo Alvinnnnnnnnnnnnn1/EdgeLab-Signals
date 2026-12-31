@@ -151,3 +151,7 @@ V1.4.5 operational extension: `npm run reliability -- health` provides a read-on
 ## V1.4.5.1 recommendation families
 
 The prepared policy permits one recommendation per `hash([event.id, playerId, prop])` permanently, including all prior issued rows regardless of delivery/grading state. Independent price research continues. See [v1451-permanent-recommendation-dedup.md](v1451-permanent-recommendation-dedup.md) for the eight-family historical audit, atomic database guard, delivery safeguards, tests and market-only deployment/rollback plan. The market worker requires a separately approved restart; do not restart SHADOW or migrate the live guard during preparation.
+
+## Extending queued slate checks to the 60-minute window
+
+Lab amendment 17 widened a slate check's window from 20 to 60 minutes for checks planned after it was deployed. Checks queued before then keep their stored 20-minute deadline. `scripts/extend-checkpoint-windows.ts` (`lab-checkpoint-window-extension/1`) extends those: only queued slate checks (C-xxxx) with no error, at least 10 minutes before they start, whose stored deadline is exactly the old 20-minute one. Nothing else about a check changes. Every change is kept with the original row in the append-only table `lab_checkpoint_window_extensions`. Without `--apply` it only lists what would change; `--stages` narrows it. It needs an owner reference and the owner's words.
