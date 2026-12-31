@@ -305,7 +305,7 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 
 **Amendment 15 (28 December 2026, owner request): the 05:00 check moves to 07:30.** The owner said they will often be asleep at 05:00 Melbourne, so bets found then could not be placed live. The Lab should test what can actually be bet.
 
-- **Checks** (`lab-slate-checkpoints/3`): 19:00 and 23:00 Melbourne the evening before, then **07:30**, 09:00 and 11:00 on the slate date. Same rules as before: a 20-minute window, at least 10 minutes before tip, paper only, never issued.
+- **Checks** (`lab-slate-checkpoints/3`, window widened to 60 minutes by Amendment 17 as `lab-slate-checkpoints/4`): 19:00 and 23:00 Melbourne the evening before, then **07:30**, 09:00 and 11:00 on the slate date. Same rules as before: a 20-minute window, at least 10 minutes before tip, paper only, never issued.
 - **Retired 05:00 check:** `C-0500` stays defined only so that jobs queued before the change still validate. No new 05:00 checks are seeded, even under a grant that still lists it. A queued 05:00 job under a grant without `C-0500` is closed without a request.
 - **Grant:** the market grant is reissued with `C-0730` in place of `C-0500`, as an owner-approved scope change. The number of checks, the Odds API limits and the M2 policy hash are unchanged.
 - **Unchanged:** every strategy and its hash, the stake rules, the capped test and the §4 criteria. Each strategy still takes a bet at the first check where it qualifies. All bets already registered at 05:00 stay on record and count.
@@ -329,3 +329,10 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 - **Quiet hours:** live alerts are quiet only 00:00–07:00 Melbourne, so the 23:00 check alerts. Other messages keep 23:00–07:00.
 - **Not changed:** the paper Lab and every strategy, stake rule and hash, including Agreement's paper record. Agreement's §4 review at 250 paper bets still decides whether it is proven; the live record is reported separately on the Live tab. M2 issuance stays paused.
 - **Disclosure:** the decision was made after seeing Agreement's paper results. It is a deviation from §4, which required the 250-bet review before going live.
+
+**Amendment 17 (31 December 2026, owner request): a slate check stays open for 60 minutes.** On the 31 December slate (first tips 11:00 and 11:30 Melbourne), the 11:00 check reached only 2 of its 5 games: the 2-hour, 1-hour, 30- and 15-minute refreshes of the early games fell in the same 20-minute window and, being due sooner, ran first, so 3 checks expired unrun. The owner asked for a fix.
+
+- **Change** (`lab-slate-checkpoints/4`): a full-slate check (19:00, 23:00, 07:30, 09:00, 11:00) may run until 60 minutes after its time, never later than 2 minutes before tip (was 20 minutes). Jobs are still run earliest deadline first, so the pre-game refreshes of imminent games keep priority, and a check that waited now runs afterwards instead of expiring.
+- **Applies to** checks seeded after deployment; checks already queued keep their 20-minute window.
+- **Not changed:** the check times, the pre-game refreshes, the grant's stages and caps, every strategy, stake rule and hash, and the live alert rule (an alert within 30 minutes of the pick and more than 5 minutes before tip). A pick from a late-running check is registered and stamped at the time it actually ran.
+- **Disclosure:** decided after one slate lost checks; it changes when picks can be found, not how they are chosen.

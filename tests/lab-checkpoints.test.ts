@@ -18,7 +18,7 @@ test('checkpoint times follow Melbourne wall clock on the slate date, across day
   assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-0900')).toISOString(), '2026-12-11T22:00:00.000Z', 'AEDT');
   assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-1100')).toISOString(), '2026-12-12T00:00:00.000Z');
   assert.equal(new Date(checkpointDue('2027-06-12T03:30:00.000Z', 'C-0900')).toISOString(), '2027-06-11T23:00:00.000Z', 'AEST');
-  assert.equal(new Date(stageDeadline('2026-12-12T01:30:00.000Z', 'C-0900')).toISOString(), '2026-12-11T22:20:00.000Z');
+  assert.equal(new Date(stageDeadline('2026-12-12T01:30:00.000Z', 'C-0900')).toISOString(), '2026-12-11T23:00:00.000Z', 'checkpoints/4: 60 minutes');
   assert.equal(new Date(stageDeadline('2026-12-12T00:15:00.000Z', 'C-1100')).toISOString(), '2026-12-12T00:13:00.000Z', 'never past tip minus 2 minutes');
   assert.ok(isLabCheckpoint('C-0900') && !isLabCheckpoint('T-120'));
   assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-0730')).toISOString(), '2026-12-11T20:30:00.000Z', '07:30 AEDT');
@@ -42,7 +42,7 @@ test('M2 fixtures get the full-slate checks (19:00 and 23:00 the evening before,
     assert.deepEqual(first.map(j => [j.event_id, j.stage]), [['TEST-ONLY-CP-1', 'C-0730'], ['TEST-ONLY-CP-1', 'C-0900'], ['TEST-ONLY-CP-1', 'C-1100'], ['TEST-ONLY-CP-1', 'C-1900'], ['TEST-ONLY-CP-1', 'C-2300'], ['TEST-ONLY-CP-2', 'C-0730'], ['TEST-ONLY-CP-2', 'C-0900'], ['TEST-ONLY-CP-2', 'C-1900'], ['TEST-ONLY-CP-2', 'C-2300'], ['TEST-ONLY-CP-3', 'C-0730'], ['TEST-ONLY-CP-3', 'C-1900'], ['TEST-ONLY-CP-3', 'C-2300']], '11:05 tip has no 11:00 check; 09:05 tip has neither');
     assert.equal(new Date(checkpointDue('2026-12-12T01:30:00.000Z', 'C-1900')).toISOString(), '2026-12-11T08:00:00.000Z', '19:00 AEDT the evening before');
     assert.equal(new Date(checkpointDue('2027-01-01T01:30:00.000Z', 'C-2300')).toISOString(), '2026-12-31T12:00:00.000Z', 'across a month and year end');
-    assert.ok(first.every(j => JSON.parse(j.body).researchOnly === true && JSON.parse(j.body).labCheckpoint === 'lab-slate-checkpoints/3'));
+    assert.ok(first.every(j => JSON.parse(j.body).researchOnly === true && JSON.parse(j.body).labCheckpoint === 'lab-slate-checkpoints/4'));
     assert.equal(s.db.prepare("SELECT count(*) n FROM recurring_market_jobs WHERE stage LIKE 'T-%'").get()!.n, 12, 'the four regular windows are unchanged');
     seedAU(s, grant, '2026-12-11T06:05:00.000Z'); assert.deepEqual(jobs(s), first);
   } finally { s.close(); }
@@ -56,9 +56,15 @@ test('checkpoint jobs pass the exact stage scope only inside their window', () =
     begin(s, grant); const e = event(1, '2026-12-12T03:30:00.000Z'); put(s, e); seedAU(s, grant, at);
     const j = jobs(s).find(x => x.stage === 'C-0900');
     assert.doesNotThrow(() => assertStrategyStage(s, e, j, '2026-12-11T22:10:00.000Z'));
-    assert.throws(() => assertStrategyStage(s, e, j, '2026-12-11T22:20:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
+    assert.doesNotThrow(() => assertStrategyStage(s, e, j, '2026-12-11T22:50:00.000Z'), 'checkpoints/4: a 60-minute window, so a check queued behind pre-game refreshes still runs');
+    assert.throws(() => assertStrategyStage(s, e, j, '2026-12-11T23:00:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
+    // A check seeded before Amendment 17 keeps its stored 20-minute deadline and stays valid inside it; other deadlines are refused.
+    const legacy = { ...j, deadline: '2026-12-11T22:20:00.000Z' };
+    assert.doesNotThrow(() => assertStrategyStage(s, e, legacy, '2026-12-11T22:10:00.000Z'));
+    assert.throws(() => assertStrategyStage(s, e, legacy, '2026-12-11T22:25:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
+    assert.throws(() => assertStrategyStage(s, e, { ...j, deadline: '2026-12-11T22:40:00.000Z' }, '2026-12-11T22:10:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
     assert.throws(() => assertStrategyStage(s, e, { ...j, due_at: '2026-12-11T22:01:00.000Z' }, '2026-12-11T22:10:00.000Z'), /M2_EXACT_LAB_CHECKPOINT_SCOPE_REQUIRED/);
-    assert.equal(stageCurrent(j, '2026-12-11T22:10:00.000Z'), true); assert.equal(stageCurrent(j, '2026-12-11T22:25:00.000Z'), false);
+    assert.equal(stageCurrent(j, '2026-12-11T22:10:00.000Z'), true); assert.equal(stageCurrent(j, '2026-12-11T22:55:00.000Z'), true); assert.equal(stageCurrent(j, '2026-12-11T23:05:00.000Z'), false);
   } finally { s.close(); }
 });
 
@@ -69,4 +75,11 @@ test('a checkpoint price can never become a live pick', () => {
     const j = jobs(s).find(x => x.stage === 'C-0900'), q = { event: e, retrievedAt: '2026-12-11T22:10:00.000Z', quotedAt: '2026-12-11T22:10:00.000Z', decimalOdds: 2 } as any;
     assert.throws(() => issuanceStrategy(s, q, '2026-12-11T22:10:00.000Z', { forecast: { id: 'TEST-ONLY-F' }, market: { jobId: j.id } }), /M2_LAB_CHECKPOINT_PAPER_ONLY/);
   } finally { s.close(); }
+});
+
+test('checkpoints/4: the window is 60 minutes and never runs past 2 minutes before tip (31 Dec 2026 early-tip slate)', () => {
+  // 11:00 check on 31 Dec 2026 Melbourne = 00:00Z; games at 01:00Z, 02:00Z and 03:00Z expired at 00:20Z under /3.
+  for (const [tip, deadline] of [['2026-12-31T01:00:00.000Z', '2026-12-31T00:58:00.000Z'], ['2026-12-31T02:00:00.000Z', '2026-12-31T01:00:00.000Z'], ['2026-12-31T03:00:00.000Z', '2026-12-31T01:00:00.000Z'], ['2026-12-31T00:30:00.000Z', '2026-12-31T00:28:00.000Z']])
+    assert.equal(new Date(stageDeadline(tip, 'C-1100')).toISOString(), deadline, tip);
+  assert.equal(new Date(stageDeadline('2026-12-31T02:00:00.000Z', 'C-1900')).toISOString(), '2026-12-30T09:00:00.000Z', '19:00 check open until 20:00');
 });
