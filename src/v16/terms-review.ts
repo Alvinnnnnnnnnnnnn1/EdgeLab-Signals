@@ -93,7 +93,9 @@ export async function reviewBundle(old: TermsBundle, options: { instructionHash:
   const sources = old.sources.map(s => next.get(s.receipt.hash)!);
   const byOld = new Map(old.sources.map(s => [s.receipt.hash, next.get(s.receipt.hash)!.receipt]));
   const terms = old.terms.map(t => termsSchema.parse({ ...t, source: byOld.get(t.source.hash) ?? t.source }));
-  const bundle: TermsBundle = { version: old.version, reviewedAt: at, instructionHash: options.instructionHash, sources, terms, marketTerms: old.marketTerms };
-  validate(bundle, at, options.instructionHash);
-  return { ok: true as const, at, report, bundle, bundleHash: hash(bundle) };
+  // Stamp the review after the last fetch, so no document is retrieved after the review time.
+  const reviewedAt = [now(), ...sources.map(x => x.receipt.retrievedAt)].sort((x, y) => ms(y) - ms(x))[0];
+  const bundle: TermsBundle = { version: old.version, reviewedAt, instructionHash: options.instructionHash, sources, terms, marketTerms: old.marketTerms };
+  validate(bundle, reviewedAt, options.instructionHash);
+  return { ok: true as const, at: reviewedAt, report, bundle, bundleHash: hash(bundle) };
 }

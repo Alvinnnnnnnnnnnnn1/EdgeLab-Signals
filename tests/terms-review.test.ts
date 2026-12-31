@@ -60,6 +60,7 @@ test('Neds/Ladbrokes: a newer document named by the index is adopted only when b
   assert.equal(s.receipt.endpoint, 'https://test.invalid/new.pdf'); assert.equal(c.rawSHA256, createHash('sha256').update(newBytes).digest('hex')); assert.equal(c.textSHA256, hash('TEST newer ' + clauses));
   assert.equal(c.registryHash, ok.bundle!.sources[0].receipt.hash, 'linked to the refreshed index'); assert.equal(c.review.replaces, 'https://test.invalid/old.pdf'); assert.equal(ok.bundle!.terms[0].source.endpoint, 'https://test.invalid/new.pdf');
   assert.ok(ok.report.some(x => x.status === 'NEW_DOCUMENT_SAME_CLAUSES'));
+  assert.ok(ok.bundle!.sources.every(x => x.receipt.retrievedAt <= ok.bundle!.reviewedAt), 'reviewed after every fetch');
   const changed = await reviewBundle(b(), { instructionHash: 'new', now: () => at, validate, fetcher: site(pages) as any, extractPdf: async () => ({ text: 'TEST newer rules without the totals clause', extractor: 'TEST' }) });
   assert.equal(changed.ok, false); assert.match(changed.blocked![0].detail, /clauses not found/);
   const noTool = await reviewBundle(b(), { instructionHash: 'new', now: () => at, validate, fetcher: site(pages) as any });
