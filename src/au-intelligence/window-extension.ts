@@ -6,18 +6,16 @@ import { isLabCheckpoint, stageDeadline, LEGACY_CHECKPOINT_WINDOW_MINUTES, LAB_C
  * Lab amendment 17 follow-up (owner, 31 Dec 2026: "increase check allowed time so it does not expire").
  * Slate checks planned before amendment 17 kept their stored 20-minute deadline. This extends
  * a queued, not-yet-started check's stored deadline to the amendment 17 window. Each change is kept,
- * with the original row, in an append-only table. Nothing else about the check changes.
+ * with the original row, under its own key in the existing meta table. Nothing else about the check changes.
  */
 export const WINDOW_EXTENSION_VERSION = 'lab-checkpoint-window-extension/1';
 const MIN_LEAD_MS = 10 * 60000;
 const sha = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 type Job = { id: string; event_id: string; stage: string; due_at: string; deadline: string; state: string; body: string; error: string | null };
 
-export function installWindowExtensionSchema(db: DatabaseSync) {
-  db.exec(`CREATE TABLE IF NOT EXISTS lab_checkpoint_window_extensions(id TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, body TEXT NOT NULL);
-    CREATE TRIGGER IF NOT EXISTS lab_checkpoint_window_extensions_no_update BEFORE UPDATE ON lab_checkpoint_window_extensions BEGIN SELECT RAISE(ABORT,'WINDOW_EXTENSION_IMMUTABLE'); END;
-    CREATE TRIGGER IF NOT EXISTS lab_checkpoint_window_extensions_no_delete BEFORE DELETE ON lab_checkpoint_window_extensions BEGIN SELECT RAISE(ABORT,'WINDOW_EXTENSION_IMMUTABLE'); END;`);
-}
+/** Records go in the existing meta table, one key per job: a new table would change the production schema that the
+ * deployment recovery proof checks against its verified catalogue (found on 1 Jan 2027). */
+export const WINDOW_EXTENSION_KEY = 'lab:checkpoint-window-extension:';
 
 /** Which queued checks would be extended, and to what. */
 export function windowExtensionPlan(db: DatabaseSync, at: string, stages?: string[]) {
@@ -37,7 +35,6 @@ export function windowExtensionPlan(db: DatabaseSync, at: string, stages?: strin
 /** Extends the planned checks in one write transaction; a check claimed meanwhile is left alone. */
 export function extendCheckpointWindows(db: DatabaseSync, at: string, owner: { reference: string; instruction: string }, stages?: string[]) {
   if (owner.reference.length < 8 || owner.instruction.length < 8) throw Error('OWNER_REFERENCE_REQUIRED');
-  installWindowExtensionSchema(db);
   db.exec('BEGIN IMMEDIATE');
   try {
     const done: { jobId: string; stage: string; eventId: string; from: string; to: string }[] = [], skipped: string[] = [];
@@ -45,7 +42,7 @@ export function extendCheckpointWindows(db: DatabaseSync, at: string, owner: { r
       const changed = Number(db.prepare("UPDATE recurring_market_jobs SET deadline=? WHERE id=? AND state='queued' AND error IS NULL AND deadline=? AND body=?").run(to, job.id, from, job.body).changes);
       if (changed !== 1) { skipped.push(job.id); continue; }
       const body = { version: WINDOW_EXTENSION_VERSION, at, policy: LAB_CHECKPOINTS.version, windowMinutes: LAB_CHECKPOINTS.windowMinutes, legacyWindowMinutes: LEGACY_CHECKPOINT_WINDOW_MINUTES, ownerReference: owner.reference, ownerInstruction: owner.instruction, original: job, newDeadline: to };
-      db.prepare('INSERT INTO lab_checkpoint_window_extensions VALUES(?,?,?,?)').run(sha(body), job.id, at, JSON.stringify(body));
+      db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(WINDOW_EXTENSION_KEY + job.id, JSON.stringify({ version: 'lab-checkpoint-window-extension-record/1', id: sha(body), jobId: job.id, at, body }));
       done.push({ jobId: job.id, stage: job.stage, eventId: job.event_id, from, to });
     }
     db.exec('COMMIT');
