@@ -67,7 +67,7 @@ test('verdicts: Opus strategies decide on the v2 probability and v2 median; curr
 test('policy: five Opus strategies mirror the five best current ones, with their own Holm family and multi', () => {
   const all = LAB_STRATEGIES.filter(s => s.group === 'opus'), opus = all.filter(s => s.probability === 'opus');
   assert.deepEqual(opus.map(s => s.mirrors), ['no-injury-holds', 'unders-only', 'legacy-a-v2', 'no-pessimistic', 'model-30']);
-  assert.deepEqual(all.filter(s => s.probability === 'opus-consensus').map(s => [s.id, s.mirrors ?? null]), [['opus-price-model', 'price-model'], ['opus-steady', null]], 'amendment 8');
+  assert.deepEqual(all.filter(s => s.probability === 'opus-consensus').map(s => [s.id, s.mirrors ?? null]), [['opus-price-model', 'price-model'], ['opus-steady', null], ['opus-price-model-150', null]], 'amendment 8 and 21');
   for (const o of opus) { const m = LAB_STRATEGIES.find(s => s.id === o.mirrors)!; assert.deepEqual([o.weight, o.conservativeGate, o.side, o.ignoreInjuryHolds, o.sizing, o.alternates], [m.weight, m.conservativeGate, m.side, m.ignoreInjuryHolds, m.sizing, false], o.id); assert.ok(o.engine); }
   assert.deepEqual(OPUS_HOLM_FAMILY, all.map(s => s.id)); assert.ok(HOLM_FAMILY.every(id => !id.startsWith('opus-')));
   assert.equal(LAB_POLICY_HASHES.strict.length, 64);

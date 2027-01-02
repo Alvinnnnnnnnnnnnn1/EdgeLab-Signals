@@ -61,7 +61,9 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
     if (s.probability === 'consensus' || s.probability === 'consensus-model' || s.probability === 'consensus-sharp') {
       const c = x.consensus ?? null, checks: { code: string; pass: boolean }[] = [];
       if (x.alternate) checks.push({ code: 'LAB_STANDARD_ONLY', pass: false });
-      for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE'].includes(g.code)) checks.push(g);
+      for (const g of x.gates) if (!['ALT_MODEL_EV', 'PROJECTION_CONSERVATIVE_EV', 'MARKET_FAIR_REFERENCE', ...(s.minOdds !== undefined ? ['CORE_MINIMUM_PRICE'] : [])].includes(g.code)) checks.push(g);
+      // Amendment 21: a lower price floor in place of the 1.75 core minimum.
+      if (s.minOdds !== undefined) checks.push({ code: 'LAB_ODDS_RANGE', pass: x.odds >= s.minOdds && x.odds <= (s.maxOdds ?? Infinity) });
       const edge = c === null ? NaN : c * x.odds - 1;
       checks.push({ code: 'LAB_CONSENSUS_PRICE', pass: c !== null }, { code: 'LAB_CONSENSUS_EDGE', pass: c !== null && edge >= s.minConsensusEV! });
       let ev = edge, claimed = c ?? NaN, cons = edge;
@@ -92,12 +94,15 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
       else if (g.code === 'PROJECTION_CONSERVATIVE_EV') checks.push({ code: g.code, pass: !s.conservativeGate || n.cons > 0 });
       else if (g.code === 'MARKET_FAIR_REFERENCE') { if (s.weight !== null) checks.push({ code: g.code, pass: g.pass }); }
       else if (g.code === 'ALT_LINES_SUSPENDED') { if (!s.alternates) checks.push({ code: g.code, pass: g.pass }); }
+      // Amendment 21: a lower price floor replaces the 1.75 core minimum (checked below).
+      else if (g.code === 'CORE_MINIMUM_PRICE' && s.minOdds !== undefined) continue;
       else checks.push({ code: g.code, pass: g.pass });
     }
     if (s.probability === 'agreement') { const be = 1 / x.odds; checks.push({ code: 'LAB_MODELS_AGREE', pass: conditional(x.raw) > be && conditional(x.legacy) > be }); }
     if (s.minShrunkEV !== null) checks.push({ code: 'LAB_MIN_SHRUNK_EV', pass: n.ev >= s.minShrunkEV });
     if (s.side) checks.push({ code: 'LAB_SIDE_' + s.side.toUpperCase(), pass: x.side === s.side });
     if ('clearUnderMargin' in s && s.clearUnderMargin) checks.push({ code: 'LAB_CLEAR_UNDER_MARGIN', pass: clearUnder(x) });
+    if (s.minOdds !== undefined) checks.push({ code: 'LAB_ODDS_RANGE', pass: x.odds >= s.minOdds });
     // Amendment 19: an upper price limit on top of every gate (Agreement · Capped at 2.00).
     if (s.maxOdds !== undefined) checks.push({ code: 'LAB_MAX_ODDS', pass: x.odds <= s.maxOdds });
     const fails = checks.filter(c => !c.pass).map(c => c.code);

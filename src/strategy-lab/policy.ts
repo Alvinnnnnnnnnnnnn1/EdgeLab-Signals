@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders' | 'agreement-capped' | 'agreement-trade-teammates';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders' | 'agreement-capped' | 'agreement-trade-teammates' | 'unders-only-150' | 'price-edge-150' | 'opus-price-model-150';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -65,7 +65,8 @@ export interface LabStrategy {
   readonly minConsensusProb?: number;
   readonly opusMargin?: number;
   /** Amendment 9 (parlay legs): the odds range that replaces the 1.75 core minimum. Amendment 19 (Agreement · Capped at
-   *  2.00): maxOdds only, an upper limit on top of every gate, the 1.75 core minimum included. */
+   *  2.00): maxOdds only, an upper limit on top of every gate, the 1.75 core minimum included. Amendment 21 (1.50+ copies):
+   *  minOdds 1.50 in place of the 1.75 core minimum, every other gate kept. */
   readonly minOdds?: number;
   readonly maxOdds?: number;
   /** Amendment 18 only: the projection, rounded up to a whole number, must still be below the under line. */
@@ -182,6 +183,17 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'agreement-trade-teammates', n: 30, name: 'Agreement · Trade teammates held', weight: 0.3, probability: 'agreement', teammateTradeHold: true,
     rule: 'Agreement (strategy 11), also holding every player whose team gained or lost a rotation player (15+ minutes over his last 10 games) by trade within the team’s last 3 games, on both the team he joined and the team he left. Both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates, standard lines.',
     tests: 'Whether holding the teammates of a recent trade improves Agreement’s profit and closing-line value.' },
+  // Amendment 21 (owner decision of 2 Jan 2027): the three best strategies by flat units, with a 1.50 price floor in place of
+  // the 1.75 minimum and the Lab's variable stake ($10–$150 by EV). Every other rule is the original's.
+  { ...base, id: 'unders-only-150', n: 31, name: 'Unders only · 1.50+', conservativeGate: false, side: 'under', minOdds: 1.5,
+    rule: 'Unders only (strategy 10) at odds of 1.50 or more instead of 1.75: no pessimistic check, under sides only, every other gate kept.',
+    tests: 'Whether prices between 1.50 and 1.75 add value to Unders only under the variable stake.' },
+  { ...base, id: 'price-edge-150', n: 32, name: 'Price edge · 1.50+', weight: null, conservativeGate: false, probability: 'consensus', minConsensusEV: 0.03, modelVeto: 0.05, minOdds: 1.5,
+    rule: 'Price edge (strategy 15) at odds of 1.50 or more instead of 1.75: a price at least 3% better than the consensus of the other bookmakers, the model only vetoing, every other gate kept.',
+    tests: 'Whether prices between 1.50 and 1.75 add value to Price edge under the variable stake.' },
+  { ...base, id: 'opus-price-model-150', n: 33, name: 'Opus · Price + model · 1.50+', group: 'opus', probability: 'opus-consensus', engine: OPUS_ENGINE_HASH, weight: 0.2, conservativeGate: false, minConsensusEV: 0.01, minOdds: 1.5,
+    rule: 'Opus · Price + model (strategy 24) at odds of 1.50 or more instead of 1.75: the Opus probability pulled 80% towards the consensus must show EV above 0 and the price must beat the consensus by at least 1%, every other gate kept.',
+    tests: 'Whether prices between 1.50 and 1.75 add value to Opus · Price + model under the variable stake.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -237,6 +249,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = 'f5cdba24765b75428c03419913bfb1ec234f65d4fce1dcca0f1189fab0748cde';
+export const LAB_PREREGISTRATION_HASH = '0647611cada1c8b89feb61dc611b9c3cf77a74d5f980f4ce010781671c45c515';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '2694a6729a814a106f0686a7dd1c63a88442387dcb990da756310de386d2736f';
+export const LAB_ANALYSIS_CODE_HASH = '9a6aeeec306de49d88a6ea5dffaef2317b79dc1c65a6f70afe5ba5a30271ad27';

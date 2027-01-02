@@ -65,3 +65,24 @@ test('earlier slate checks: evening-before keys are accepted by the grant schema
   assert.deepEqual(LAB_CHECKPOINTS.stages.map(s => s.key), ['C-1900', 'C-2300', 'C-0500', 'C-0730', 'C-0900', 'C-1100']); assert.equal(LAB_CHECKPOINTS.paperOnly, true);
   assert.ok(v16GrantSchema.shape.stages.element.options.includes('C-1900'));
 });
+
+test('amendment 21: the 1.50+ copies accept 1.50–1.75 prices the originals refuse, and keep every other rule', () => {
+  const low = gates.map(g => ({ ...g, pass: g.code !== 'CORE_MINIMUM_PRICE' })), ok = gates.map(g => ({ ...g, pass: true }));
+  // Price + model at 1.60: consensus 0.66 gives a 5.6% edge; the Opus probability agrees.
+  const at160 = labVerdicts(inputs({ odds: 1.6, gates: low, consensus: 0.66, bestOdds: 1.6, opus: opus(0.7), raw: pr(0.7) }));
+  assert.equal(at160['opus-price-model']!.gate, 'CORE_MINIMUM_PRICE');
+  assert.equal(at160['opus-price-model-150']!.pass, true, JSON.stringify(at160['opus-price-model-150']));
+  assert.equal(at160['price-edge']!.gate, 'CORE_MINIMUM_PRICE');
+  assert.equal(at160['price-edge-150']!.pass, true, JSON.stringify(at160['price-edge-150']));
+  assert.equal(labVerdicts(inputs({ odds: 1.45, gates: low, consensus: 0.75, bestOdds: 1.45, opus: opus(0.8), raw: pr(0.8) }))['price-edge-150']!.gate, 'LAB_ODDS_RANGE', 'below 1.50');
+  // Unders only at 1.60 on the projection model: an under with the model at 70%.
+  const u = (side: 'over' | 'under') => labVerdicts(inputs({ odds: 1.6, side, gates: low, raw: pr(0.7), rawScenarios: Array(64).fill(pr(0.7)) }));
+  assert.equal(u('under')['unders-only']!.gate, 'CORE_MINIMUM_PRICE');
+  assert.equal(u('under')['unders-only-150']!.pass, true, JSON.stringify(u('under')['unders-only-150']));
+  assert.equal(u('over')['unders-only-150']!.gate, 'LAB_SIDE_UNDER', 'still unders only');
+  // Above 1.75 the copy and its original agree.
+  for (const [a, b] of [['unders-only', 'unders-only-150'], ['price-edge', 'price-edge-150'], ['opus-price-model', 'opus-price-model-150']] as const) {
+    const v = labVerdicts(inputs({ odds: 1.9, gates: ok, consensus: 0.56, bestOdds: 1.9, raw: pr(0.6), rawScenarios: Array(64).fill(pr(0.6)) }));
+    assert.equal(v[a]!.pass, v[b]!.pass, a); assert.equal(v[a]!.gate, v[b]!.gate, a);
+  }
+});
