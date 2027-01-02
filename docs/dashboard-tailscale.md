@@ -12,7 +12,7 @@ The owner chose Tailscale to reach the dashboard without ngrok's free-plan "Visi
 - **Private config:** `.local/dashboard-tailscale/gateway.json` (0600, in a 0700 folder):
 
   ```json
-  { "version": "tailscale-gateway/1", "hostname": "<mac>.<tailnet>.ts.net", "ownerLogin": "<owner login, lower case>" }
+  { "version": "tailscale-gateway/1", "hostname": "<mac>.<tailnet>.ts.net", "ownerLogin": "<owner login, lower case; an email or a GitHub-style name@github>" }
   ```
 - **Unchanged:** the dashboard on 127.0.0.1:3000. The ngrok route and its reader feed for the cloud session stay as they are, and can be retired later.
 
