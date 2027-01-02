@@ -32,18 +32,25 @@ test('held without the owner approval, with the switch off or the network off; t
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('only the approved strategy, from the first slate, fresh and before tip; stakes are the Aggressive rule on the live bankroll under the daily limit, best value first; skipped bets are recorded, never alerted', async () => {
+test('only the approved strategy, from the first slate, fresh and before tip; each alert carries the Aggressive and the suggested stake, each under its own daily limit, best value first; a bet neither fits is recorded as skipped, never alerted', async () => {
   const live = new Store(':memory:');
   try {
     const picks = [1, 2, 3, 4, 5].map(i => pick(i)).concat([pick(6, { strategy: 'strict' }), pick(7, { slate: '2026-12-30' }), pick(8, { at: at(-40) }), pick(9, { startsAt: at(3) })]);
-    assert.deepEqual(enqueueLiveAlerts(live, config, picks, at(1), approval, ON), { queued: 4, skipped: 1, held: null });
-    const rows = live.db.prepare("SELECT evaluation_id e,stake_aud s,skipped,rank,state FROM live_alerts WHERE kind='bet' ORDER BY rank").all() as any[];
-    // ½ Kelly at 6% EV and 1.91 is about $165, capped at 3% of $5,000 = $150; the 10% slate cap and $500 day leave $50, then nothing.
-    assert.deepEqual(rows.map(r => [r.e, r.s, r.skipped, r.state]), [['TEST-ONLY-e1', 150, 0, 'pending'], ['TEST-ONLY-e2', 150, 0, 'pending'], ['TEST-ONLY-e3', 150, 0, 'pending'], ['TEST-ONLY-e4', 50, 0, 'pending'], ['TEST-ONLY-e5', 0, 1, 'skipped']]);
+    assert.deepEqual(enqueueLiveAlerts(live, config, picks, at(1), approval, ON), { queued: 5, skipped: 0, held: null });
+    const rows = live.db.prepare("SELECT evaluation_id e,stake_aud s,suggested_aud g,skipped,rank,state FROM live_alerts LEFT JOIN live_alert_stakes ON alert_id=id WHERE kind='bet' ORDER BY rank").all() as any[];
+    // Aggressive: ½ Kelly at 6% EV and 1.91 is about $165, capped at 3% of $5,000 = $150; the 10% slate cap and $500 day
+    // leave $50, then nothing. Suggested: ¼ Kelly at a fixed $2,000 is about $30 each, well inside its own $500 day.
+    assert.deepEqual(rows.map(r => [r.e, r.s, r.g, r.skipped, r.state]), [['TEST-ONLY-e1', 150, 30, 0, 'pending'], ['TEST-ONLY-e2', 150, 30, 0, 'pending'], ['TEST-ONLY-e3', 150, 30, 0, 'pending'], ['TEST-ONLY-e4', 50, 30, 0, 'pending'], ['TEST-ONLY-e5', 0, 30, 0, 'pending']]);
     assert.deepEqual(enqueueLiveAlerts(live, config, picks, at(2), approval, ON), { queued: 0, skipped: 0, held: null }, 'never twice');
     const m = mock();
-    assert.deepEqual(await dispatchLiveAlerts(live, config, m.transport, at(2), approval, ON), { accepted: 4, expired: 0, held: null });
-    assert.equal(m.sent.length, 4); assert.match(m.sent[0], /<b>Sportsbet @ 1\.91<\/b> · stake \$150/); assert.match(m.sent[3], /stake \$50/);
+    assert.deepEqual(await dispatchLiveAlerts(live, config, m.transport, at(2), approval, ON), { accepted: 5, expired: 0, held: null });
+    assert.equal(m.sent.length, 5); assert.match(m.sent[0], /<b>Sportsbet @ 1\.91<\/b>\n💵 Suggested <b>\$30<\/b> · Aggressive <b>\$150<\/b>/); assert.match(m.sent[3], /Aggressive <b>\$50<\/b>/);
+    assert.match(m.sent[4], /Suggested <b>\$30<\/b> · Aggressive <b>— \(daily limit reached\)<\/b>/);
+    assert.doesNotMatch(m.sent[0], /· stake \$/, 'one stake line, not two');
+    // Each stake has its own record from the same bankroll; the Aggressive one keeps the stop-loss.
+    const r = readLiveLedger(live, picks, approval, at(3));
+    assert.equal(r.dual, true); assert.deepEqual([r.ledger.bets, r.ledger.stakedAUD, r.ledger.skipped], [4, 500, 1]); assert.deepEqual([r.suggested.bets, r.suggested.stakedAUD], [5, 150]);
+    assert.throws(() => live.db.prepare('UPDATE live_alert_stakes SET suggested_aud=1').run(), /immutable/);
     assert.deepEqual(await dispatchLiveAlerts(live, config, m.transport, at(3), approval, ON), { accepted: 0, expired: 0, held: null });
     assert.throws(() => live.db.prepare('UPDATE live_alerts SET stake_aud=1').run(), /immutable/);
     assert.throws(() => live.db.prepare('DELETE FROM live_alerts').run(), /immutable/);
