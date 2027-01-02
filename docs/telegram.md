@@ -56,6 +56,8 @@ The Standouts tab shows each standout's latest bet as this alert.
 
 The live-alerts service (`src/delivery/live-service.ts`, launched by `scripts/live-alerts-service.mjs` as `com.edgelab.signals.live-alerts`) runs `src/delivery/live-alerts.ts` (`edgelab-live-alerts/2`) once a minute, and within about five seconds of the approved strategy recording a new pick. Every five seconds it reads a small fingerprint of the strategy's recent picks (their count and newest time), so several picks registered at the same instant are all noticed. It reads the Lab journal and the signals database read-only. Its own records are in `.local/live/live-alerts.sqlite` (append-only), and the Live tab shows them.
 
+Owner amendments in the approval file narrow the live strategy from their recorded time without restarting the live record (their `amendments` are not part of the approval hash). The first, of 2 Jan 2027, caps live odds at 2.00: a pick above the cap is recorded as skipped with text `ODDS_ABOVE_LIVE_CAP:2` and is not alerted.
+
 A bet is alerted only when **all** of these hold:
 1. **Owner approval file:** `.local/live-approval.json` (`owner-live-approval/2`) names the strategy, the first slate, the bankroll, a daily limit of at most $500 and the stop-loss. Without it, nothing is sent.
 2. **Switch on:** the service runs with `EDGELAB_LIVE_ALERTS=on`, and the network is on. Nothing else sets it. The M2 live pause still stops M2 sends, but not these alerts.

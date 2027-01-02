@@ -50,21 +50,34 @@ const approvalSchema = z.object({
   dailyLimitAUD: z.number().positive().max(LIVE_ALERTS.maxDailyLimitAUD),
   stopLossPct: z.number().positive().max(LIVE_ALERTS.maxStopLossPct),
   ownerInstruction: z.string().min(1),
+  /** Owner amendments that narrow the approved strategy from their time on, without restarting the live record (owner
+   *  decision of 2 Jan 2027: an upper price limit of 2.00). They are not part of the approval hash, so the bankroll,
+   *  the stop-loss, the earned stake and every alert already recorded carry on unchanged. */
+  amendments: z.array(z.object({
+    at: z.string().refine(x => Number.isFinite(Date.parse(x))),
+    maxOdds: z.number().gt(1),
+    ownerInstruction: z.string().min(1),
+  }).strict()).optional(),
 }).strict();
 export type LiveApproval = z.infer<typeof approvalSchema>;
+
+/** The tightest upper price limit in force for a pick registered at `at`, or Infinity when none applies. */
+export const liveMaxOdds = (a: LiveApproval, at: string) => Math.min(Infinity, ...(a.amendments ?? []).filter(x => ms(x.at) <= ms(at)).map(x => x.maxOdds));
 
 /** The owner's approval, or null when there is none (the default). A malformed file is refused, never guessed. */
 export function liveApproval(path: string = LIVE_ALERTS.approvalPath, at = new Date().toISOString()): LiveApproval | null {
   if (!existsSync(path)) return null;
   const a = approvalSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
   if (ms(a.approvedAt) > ms(at)) throw new Error('LIVE_APPROVAL_IN_THE_FUTURE');
+  for (const x of a.amendments ?? []) if (ms(x.at) < ms(a.approvedAt) || ms(x.at) > ms(at)) throw new Error('LIVE_AMENDMENT_TIME_INVALID');
   return a;
 }
-export const approvalHash = (a: LiveApproval) => hash(a);
+/** The approval's identity: everything except later amendments, which narrow it without starting a new live record. */
+export const approvalHash = (a: LiveApproval) => { const { amendments: _, ...base } = a; return hash(base); };
 
 /** Each strategy's reason in a few words; the projection and win chance are added after it. */
 export const STRATEGY_LEADS: Partial<Record<LabStrategyId, string>> = {
-  agreement: 'Both models agree', 'opus-agreement': 'Both models agree', 'agreement-clear-unders': 'Both models agree, clear under',
+  agreement: 'Both models agree', 'opus-agreement': 'Both models agree', 'agreement-clear-unders': 'Both models agree, clear under', 'agreement-capped': 'Both models agree',
   'unders-only': 'Model edge on the under', 'no-injury-holds': 'Model edge, no injury doubt', strict: 'Clears every check',
   'legacy-a-v2': 'Morning full-slate value', 'opus-legacy-a-v2': 'Morning full-slate value', 'price-model': 'Best price and model agree',
   'price-edge': 'Beats the market price', 'sharp-consensus': 'Sharp books agree', 'big-edge': 'Large model edge', 'late-price': 'Late value',
@@ -177,7 +190,8 @@ export function enqueueLiveAlerts(live: Store, config: Config, picks: readonly L
     let stake = earnedStake(vp, { balance: ledger.balanceAUD, peak: ledger.peakAUD, openOnSlate: open.get(p.slate) ?? 0 }, earnedMultiplier(history, now));
     const left = a.dailyLimitAUD - (used.get(p.slate) ?? 0);
     if (stake > left) stake = Math.floor(left / E.roundToAUD) * E.roundToAUD;
-    const id = hash(['live-alert', h, p.evaluationId]);
+    const id = hash(['live-alert', h, p.evaluationId]), cap = liveMaxOdds(a, p.at);
+    if (p.odds > cap) { skipped += Number(insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, 0, 1, rank, at, h, `ODDS_ABOVE_LIVE_CAP:${cap}`, 'skipped').changes); continue; }
     if (stake < E.minimumAUD) { skipped += Number(insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, 0, 1, rank, at, h, '', 'skipped').changes); continue; }
     const text = alertText(labPickAlert(p, s.name, stake));
     if (insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, stake, 0, rank, at, h, text, 'pending').changes) {

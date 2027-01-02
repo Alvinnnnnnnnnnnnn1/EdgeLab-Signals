@@ -98,6 +98,8 @@ export function labVerdicts(x: LabInputs): LabVerdicts {
     if (s.minShrunkEV !== null) checks.push({ code: 'LAB_MIN_SHRUNK_EV', pass: n.ev >= s.minShrunkEV });
     if (s.side) checks.push({ code: 'LAB_SIDE_' + s.side.toUpperCase(), pass: x.side === s.side });
     if ('clearUnderMargin' in s && s.clearUnderMargin) checks.push({ code: 'LAB_CLEAR_UNDER_MARGIN', pass: clearUnder(x) });
+    // Amendment 19: an upper price limit on top of every gate (Agreement · Capped at 2.00).
+    if (s.maxOdds !== undefined) checks.push({ code: 'LAB_MAX_ODDS', pass: x.odds <= s.maxOdds });
     const fails = checks.filter(c => !c.pass).map(c => c.code);
     out[s.id] = { pass: !fails.length, gate: fails[0] ?? null, single: fails.length === 1 ? fails[0] : null, shrunkEV: n.ev, conservativeEV: n.cons, claimed: n.claimed };
   }
