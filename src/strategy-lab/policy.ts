@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders' | 'agreement-capped';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -64,7 +64,8 @@ export interface LabStrategy {
    * probability must be at least the consensus plus this margin (negative: Opus may sit this far below, a veto only). */
   readonly minConsensusProb?: number;
   readonly opusMargin?: number;
-  /** Amendment 9 only (parlay legs): the odds range that replaces the 1.75 core minimum. */
+  /** Amendment 9 (parlay legs): the odds range that replaces the 1.75 core minimum. Amendment 19 (Agreement · Capped at
+   *  2.00): maxOdds only, an upper limit on top of every gate, the 1.75 core minimum included. */
   readonly minOdds?: number;
   readonly maxOdds?: number;
   /** Amendment 18 only: the projection, rounded up to a whole number, must still be below the under line. */
@@ -171,6 +172,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'agreement-clear-unders', n: 28, name: 'Agreement · Clear unders', weight: 0.3, probability: 'agreement', side: 'under', clearUnderMargin: 'rounded-up-below-line',
     rule: 'Agreement (strategy 11), under sides only, and the projection rounded up to a whole number must still be below the line: an under 2.5 needs a projection of 2.0 or less, an under 9.5 one of 9.0 or less. Both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates, standard lines.',
     tests: 'Whether Agreement unders with a clear margin below the line are profitable and beat the closing price.' },
+  // Amendment 19 (owner decision of 2 Jan 2027): Agreement with an upper price limit of 2.00, also applied to its live alerts.
+  { ...base, id: 'agreement-capped', n: 29, name: 'Agreement · Capped at 2.00', weight: 0.3, probability: 'agreement', maxOdds: 2.0,
+    rule: 'Agreement (strategy 11) at odds of 2.00 or less: both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates (the 1.75 minimum price included), standard lines, and the best price no higher than 2.00.',
+    tests: 'Whether capping Agreement at 2.00 improves its profit and closing-line value.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -226,6 +231,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = 'e8313f6e745b400c53372a973778f11c82075fb0ef0d7652dd9c5480c65cf0d8';
+export const LAB_PREREGISTRATION_HASH = '745ba94779daf426d41e5ffab293dbd4dfc2ab9ef2ad2c27771d8bf5311f8ddc';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
-export const LAB_ANALYSIS_CODE_HASH = '8a291e666a3392a3e3c02530f9d3b7322d3bcca435268b16d09a3ed55b624f54';
+export const LAB_ANALYSIS_CODE_HASH = '2694a6729a814a106f0686a7dd1c63a88442387dcb990da756310de386d2736f';

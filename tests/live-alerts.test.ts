@@ -116,3 +116,21 @@ test('the live service notices every new pick, including several registered at t
     assert.equal(pickSignature('agreement', now, path), s2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('an owner amendment caps live odds from its time on without restarting the live record', async () => {
+  const { liveMaxOdds, approvalHash } = await import('../src/delivery/live-alerts');
+  const amended: LiveApproval = { ...approval, amendments: [{ at: at(30), maxOdds: 2.0, ownerInstruction: 'TEST-ONLY cap' }] };
+  assert.equal(approvalHash(amended), approvalHash(approval), 'the live record carries on under the amended approval');
+  assert.equal(liveMaxOdds(amended, at(29)), Infinity); assert.equal(liveMaxOdds(amended, at(30)), 2.0); assert.equal(liveMaxOdds(approval, at(60)), Infinity);
+  const dir = mkdtempSync(join(tmpdir(), 'edgelab-live-cap-')), live = new Store(join(dir, 'TEST-ONLY-live.sqlite'));
+  try {
+    const picks = [pick(1, { at: at(31), odds: 1.95 }), pick(2, { at: at(31), odds: 2.0 }), pick(3, { at: at(31), odds: 2.05 }), pick(4, { at: at(10), odds: 2.3 })];
+    const q = enqueueLiveAlerts(live, config, picks, at(32), amended, ON);
+    const rows = live.db.prepare("SELECT evaluation_id e, skipped, stake_aud s, text FROM live_alerts WHERE kind='bet' ORDER BY evaluation_id").all() as any[];
+    const by = Object.fromEntries(rows.map(r => [r.e, r]));
+    assert.equal(by['TEST-ONLY-e1'].skipped, 0); assert.equal(by['TEST-ONLY-e2'].skipped, 0, '2.00 itself is allowed');
+    assert.equal(by['TEST-ONLY-e3'].skipped, 1); assert.equal(by['TEST-ONLY-e3'].s, 0); assert.equal(by['TEST-ONLY-e3'].text, 'ODDS_ABOVE_LIVE_CAP:2');
+    assert.equal(q.skipped >= 1, true);
+    assert.throws(() => { writeFileSync(join(dir, 'a.json'), JSON.stringify({ ...approval, amendments: [{ at: '2026-12-01T00:00:00.000Z', maxOdds: 2, ownerInstruction: 'x' }] })); liveApproval(join(dir, 'a.json'), at(60)); }, /LIVE_AMENDMENT_TIME_INVALID/);
+  } finally { live.close(); rmSync(dir, { recursive: true, force: true }); }
+});
