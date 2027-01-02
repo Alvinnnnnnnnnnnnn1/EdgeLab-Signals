@@ -4,11 +4,11 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const links = [{ href: '/', label: 'Current forecaster' }, { href: '/opus', label: 'Opus v2 challenger' }, { href: '/live', label: 'Live' }, { href: '/standouts', label: 'Standouts' }, { href: '/parlays', label: 'Parlays' }, { href: '/models', label: 'Other models' }, { href: '/status', label: 'Status' }];
+const links = [{ href: '/', label: 'Live' }, { href: '/lab', label: 'Current forecaster' }, { href: '/opus', label: 'Opus v2 challenger' }, { href: '/standouts', label: 'Standouts' }, { href: '/parlays', label: 'Parlays' }, { href: '/models', label: 'Other models' }, { href: '/status', label: 'Status' }];
 
 export function PrimaryNav() {
   const path = usePathname() ?? '/';
   return <nav aria-label="Primary navigation" className="primary-nav">
-    {links.map(l => <Link key={l.href} href={l.href} prefetch={false} aria-current={(l.href === '/' ? path === '/' : path.startsWith(l.href)) ? 'page' : undefined}>{l.label}</Link>)}
+    {links.map(l => <Link key={l.href} href={l.href} prefetch={false} aria-current={(l.href === '/' ? path === '/' || path.startsWith('/live') : path.startsWith(l.href)) ? 'page' : undefined}>{l.label}</Link>)}
   </nav>;
 }

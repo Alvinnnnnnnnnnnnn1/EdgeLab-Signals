@@ -22,7 +22,7 @@ const units = (n: number | null) => n === null || !Number.isFinite(n) ? '—' : 
 const aud = (n: number | null) => n === null || !Number.isFinite(n) ? '—' : `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(0)}`;
 const tone = (n: number | null) => n === null ? '' : n > 0 ? 'positive' : n < 0 ? 'negative' : '';
 
-export function LabTable({ rows, selected, base = '/' }: { rows: LabRowView[]; selected: string | null; base?: string }) {
+export function LabTable({ rows, selected, base = '/lab' }: { rows: LabRowView[]; selected: string | null; base?: string }) {
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'n', dir: 1 });
   const sorted = useMemo(() => [...rows].sort((a, b) => {
     const x = a[sort.key], y = b[sort.key];
