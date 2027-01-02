@@ -134,3 +134,16 @@ test('an owner amendment caps live odds from its time on without restarting the 
     assert.throws(() => { writeFileSync(join(dir, 'a.json'), JSON.stringify({ ...approval, amendments: [{ at: '2026-12-01T00:00:00.000Z', maxOdds: 2, ownerInstruction: 'x' }] })); liveApproval(join(dir, 'a.json'), at(60)); }, /LIVE_AMENDMENT_TIME_INVALID/);
   } finally { live.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a later amendment lifts the live price limit; the earlier one is kept', async () => {
+  const { liveMaxOdds, approvalHash } = await import('../src/delivery/live-alerts');
+  const a: LiveApproval = { ...approval, amendments: [{ at: at(30), maxOdds: 2.0, ownerInstruction: 'TEST-ONLY cap' }, { at: at(90), maxOdds: null, ownerInstruction: 'TEST-ONLY uncap' }] };
+  assert.equal(approvalHash(a), approvalHash(approval));
+  assert.equal(liveMaxOdds(a, at(29)), Infinity); assert.equal(liveMaxOdds(a, at(60)), 2.0); assert.equal(liveMaxOdds(a, at(90)), Infinity); assert.equal(liveMaxOdds(a, at(200)), Infinity);
+  const dir = mkdtempSync(join(tmpdir(), 'edgelab-live-uncap-')), live = new Store(join(dir, 'TEST-ONLY-live.sqlite'));
+  try {
+    enqueueLiveAlerts(live, config, [pick(1, { at: at(70), odds: 2.3 }), pick(2, { at: at(91), odds: 2.3 })], at(92), a, ON);
+    const by = Object.fromEntries((live.db.prepare("SELECT evaluation_id e, skipped FROM live_alerts WHERE kind='bet'").all() as any[]).map(r => [r.e, r.skipped]));
+    assert.equal(by['TEST-ONLY-e1'], 1, 'registered while capped'); assert.equal(by['TEST-ONLY-e2'], 0, 'registered after the limit was lifted');
+  } finally { live.close(); rmSync(dir, { recursive: true, force: true }); }
+});

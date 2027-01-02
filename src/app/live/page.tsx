@@ -3,7 +3,7 @@ import { labData, gradeAtLine, type LabPick } from '../../strategy-lab/read';
 import { latestPlacements, placedLedger, isPlacement } from '../../delivery/live-placements';
 import { LAB_STRATEGIES } from '../../strategy-lab/policy';
 import { Store } from '../../core/store';
-import { LIVE_ALERTS, liveApproval, readLiveLedger, type LiveApproval, type LiveLedger } from '../../delivery/live-alerts';
+import { LIVE_ALERTS, liveApproval, liveMaxOdds, readLiveLedger, type LiveApproval, type LiveLedger } from '../../delivery/live-alerts';
 type Placed = ReturnType<typeof placedLedger>;
 import { Heading } from '../ui';
 import { aud } from '../tabs-view';
@@ -38,7 +38,7 @@ export default function Live() {
   const name = approval ? LAB_STRATEGIES.find(s => s.id === approval!.strategy)?.name ?? approval.strategy : null;
   const fresh = status && Date.parse(at) - Date.parse(status.at) < 5 * 60000, held = invalid ? 'The approval file is invalid: nothing is sent.' : !approval ? HELD.NO_OWNER_LIVE_APPROVAL : !status ? 'Not running yet: the live-alerts service has not reported.' : !fresh ? 'The live-alerts service has not reported for over 5 minutes.' : status.held ? HELD[status.held] ?? status.held : null;
   return <div className="analytics">
-    <div className={`notice ${held ? 'warning' : 'info'}`} role="status"><strong>{held ?? `LIVE: ${name} alerts are on.`}</strong> {approval ? `From the ${approval.firstSlate} slate · bankroll ${aud(approval.startingBankrollAUD)} · up to ${aud(approval.dailyLimitAUD)} a day · stop-loss ${approval.stopLossPct}%.` : ''}</div>
+    <div className={`notice ${held ? 'warning' : 'info'}`} role="status"><strong>{held ?? `LIVE: ${name} alerts are on.`}</strong> {approval ? `From the ${approval.firstSlate} slate · bankroll ${aud(approval.startingBankrollAUD)} · up to ${aud(approval.dailyLimitAUD)} a day · stop-loss ${approval.stopLossPct}% · ${Number.isFinite(liveMaxOdds(approval, at)) ? `odds up to ${liveMaxOdds(approval, at).toFixed(2)}` : 'no price limit'}.` : ''}</div>
     <Heading eyebrow="LIVE" title={name ? `Live: ${name}` : 'Live'} description="Every bet alerted to Telegram, at the alerted price and stake, on its own bankroll; each alert is assumed placed exactly as alerted unless you tell us otherwise; a different bet is shown under the alert and graded at its own line. Stakes are the Aggressive rule on this bankroll under the daily limit; a bet the limit cannot fit is skipped and never alerted. Everything else in the Lab stays paper." />
     {!approval || !ledger ? <section className="panel padded"><p className="note muted">No live bets yet.</p></section> : <Body l={ledger} a={approval} placed={placed} />}
   </div>;
