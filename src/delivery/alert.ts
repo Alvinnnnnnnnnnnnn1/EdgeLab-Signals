@@ -21,6 +21,9 @@ export interface AlertInput {
   bookmaker: string;
   odds: number;
   stakeAUD: number | null;
+  /** Live alerts from 3 Jan 2027 (owner request): the suggested stake shown beside the Aggressive one (stakeAUD). When
+   *  present, the message carries both on their own line; 0 means that stake's daily limit is used up. */
+  suggestedAUD?: number | null;
   /** The model's win chance for this side (0–1), or null. */
   probability: number | null;
   projectionMean: number | null;
@@ -79,12 +82,15 @@ const tip = (startsAt: string) => {
 export function alertText(a: AlertInput) {
   if (!(a.odds > 1) || !Number.isFinite(a.line)) throw new Error('ALERT_INVALID_PRICE_OR_LINE');
   const team = a.team ? ` (${html(teamShort(a.team))})` : '';
-  const stake = ok(a.stakeAUD) && a.stakeAUD > 0 ? ` · stake $${Math.round(a.stakeAUD)}` : '';
+  const dual = a.suggestedAUD !== undefined && a.suggestedAUD !== null;
+  const stake = !dual && ok(a.stakeAUD) && a.stakeAUD > 0 ? ` · stake $${Math.round(a.stakeAUD)}` : '';
+  const amount = (x: number | null) => ok(x) && x > 0 ? `$${Math.round(x)}` : '— (daily limit reached)';
   const text = [
     `🏀 <b>BET</b> · ${html(a.source)}`,
     `<b>${html(a.player)}${team} — ${html(selection(a))}</b>`,
     `${html(teamShort(a.away))} @ ${html(teamShort(a.home))} · ${html(tip(a.startsAt))}`,
     `<b>${html(bookmakerName(a.bookmaker))} @ ${a.odds.toFixed(2)}</b>${stake}`,
+    ...(dual ? [`💵 Suggested <b>${amount(a.suggestedAUD!)}</b> · Aggressive <b>${amount(a.stakeAUD)}</b>`] : []),
     `💡 ${html(why(a))}`,
   ].join('\n');
   if (text.length > ALERT_MAX_LENGTH) throw new Error('ALERT_TOO_LONG');

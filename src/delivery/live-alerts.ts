@@ -13,6 +13,12 @@
 // A pick is alerted at most once, only from the approved first slate on, within 30 minutes of being registered and
 // more than 5 minutes before tip. Its stake is fixed when it is queued and stored with it: the live record is what was
 // alerted, never recomputed. Records are append-only; an uncertain send is never blindly retried.
+//
+// Two stakes (owner request of 3 Jan 2027): every bet alert carries the Lab's suggested stake beside the Aggressive one,
+// and each has its own record on the approved bankroll. The owner chooses which to place; nothing here depends on that
+// choice. Each stake has the approved daily limit on its own; a pick is alerted when either stake fits (the other then
+// shows its limit as reached) and skipped only when neither does. The stop-loss stays on the Aggressive record, as
+// approved, and stops all alerts.
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { hash, ms } from '../core/domain';
@@ -22,12 +28,13 @@ import { Telegram, TelegramFailure } from '../core/telegram';
 import { LAB_STRATEGIES, type LabStrategyId } from '../strategy-lab/policy';
 import type { LabPick } from '../strategy-lab/read';
 import { LAB_STAKE_VARIANTS, earnedMultiplier, earnedStake, type VariantPick } from '../strategy-lab/stake-variants';
+import { labStakeAUD, LAB_STAKE_POLICY } from '../strategy-lab/stake';
 import { alertText, type AlertInput } from './alert';
 import { LIVE_SWITCH_VARIABLE, liveSwitchOn } from './switch';
 export { liveSwitchOn };
 
 export const LIVE_ALERTS = Object.freeze({
-  version: 'edgelab-live-alerts/2',
+  version: 'edgelab-live-alerts/3',
   approvalPath: '.local/live-approval.json',
   databasePath: '.local/live/live-alerts.sqlite',
   switchVariable: LIVE_SWITCH_VARIABLE,
@@ -39,6 +46,8 @@ export const LIVE_ALERTS = Object.freeze({
   quietHours: '00:00–07:00 Melbourne (owner decision of 29 Dec 2026: the 23:00 check may alert)',
   settleFallbackHours: 3,
   sizing: 'lab-stake-variants/1 Aggressive earned on the live bankroll: ½ Kelly on conservative EV × the multiplier earned from the live record against the close (1× until 30 live bets), at most 3% of the balance a bet and 10% a slate, halved more than 20% below peak, $10 minimum, rounded to $5; then the daily limit, best value first within a check',
+  suggestedSizing: 'lab-suggested-stake/2: ¼ Kelly on conservative EV at a fixed $2,000, $10–$150 a pick, rounded to $5; then its own daily limit',
+  stakes: 'both on every alert; each with its own record and daily limit; the stop-loss on the Aggressive record',
 });
 
 const approvalSchema = z.object({
@@ -90,7 +99,7 @@ export const STRATEGY_LEADS: Partial<Record<LabStrategyId, string>> = {
 
 const PROPS = ['points', 'rebounds', 'assists', 'threes'] as const;
 /** The alert for one Lab pick; the stake is the one passed in (the live stake), else the Lab's Aggressive stake. */
-export function labPickAlert(p: LabPick, strategyName: string, stakeAUD: number | null = p.aggressiveAUD ?? null): AlertInput {
+export function labPickAlert(p: LabPick, strategyName: string, stakeAUD: number | null = p.aggressiveAUD ?? null, suggestedAUD?: number | null): AlertInput {
   if (!PROPS.includes(p.prop as typeof PROPS[number])) throw new Error('ALERT_UNKNOWN_PROP');
   if (!p.away || !p.home) throw new Error('ALERT_FIXTURE_TEAMS_REQUIRED');
   return {
@@ -98,6 +107,7 @@ export function labPickAlert(p: LabPick, strategyName: string, stakeAUD: number 
     alternate: p.market.endsWith('_alternate'), prop: p.prop as AlertInput['prop'], away: p.away, home: p.home, startsAt: p.startsAt,
     bookmaker: p.bookmaker, odds: p.odds, stakeAUD, probability: p.claimed ?? null,
     projectionMean: p.projection?.mean ?? null, last10: p.projection?.last10 ?? null,
+    ...(suggestedAUD !== undefined ? { suggestedAUD } : {}),
   };
 }
 
@@ -106,32 +116,41 @@ CREATE TRIGGER IF NOT EXISTS live_alerts_immutable BEFORE UPDATE OF id,kind,stra
 CREATE TRIGGER IF NOT EXISTS live_alerts_no_delete BEFORE DELETE ON live_alerts BEGIN SELECT RAISE(ABORT,'live alert records are immutable'); END;
 CREATE TABLE IF NOT EXISTS live_stops(id TEXT PRIMARY KEY,at TEXT NOT NULL,approval_hash TEXT NOT NULL,balance_aud REAL NOT NULL,threshold_aud REAL NOT NULL);
 CREATE TRIGGER IF NOT EXISTS live_stops_immutable BEFORE UPDATE ON live_stops BEGIN SELECT RAISE(ABORT,'live stop records are immutable'); END;
-CREATE TRIGGER IF NOT EXISTS live_stops_no_delete BEFORE DELETE ON live_stops BEGIN SELECT RAISE(ABORT,'live stop records are immutable'); END;`);
+CREATE TRIGGER IF NOT EXISTS live_stops_no_delete BEFORE DELETE ON live_stops BEGIN SELECT RAISE(ABORT,'live stop records are immutable'); END;
+CREATE TABLE IF NOT EXISTS live_alert_stakes(alert_id TEXT PRIMARY KEY REFERENCES live_alerts(id),suggested_aud REAL NOT NULL CHECK(suggested_aud>=0),rule TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS live_alert_stakes_immutable BEFORE UPDATE ON live_alert_stakes BEGIN SELECT RAISE(ABORT,'live alert stakes are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS live_alert_stakes_no_delete BEFORE DELETE ON live_alert_stakes BEGIN SELECT RAISE(ABORT,'live alert stakes are immutable'); END;`);
 
 export interface LiveRow { id: string; kind: 'bet' | 'notice'; strategy: string; evaluation_id: string | null; slate: string | null; registered_at: string | null; starts_at: string | null; odds: number | null; conservative_ev: number | null; stake_aud: number; skipped: number; rank: number | null; queued_at: string; approval_hash: string; text: string; state: string; attempts: number; message_id: string | null; error: string | null }
 export interface LiveResult { result: string | null; units: number | null; settledAt: string | null; startsAt: string; marketCLV?: number | null }
-export interface LiveBet { id: string; evaluationId: string; slate: string; registeredAt: string; startsAt: string; odds: number; stakeAUD: number; state: string; result: string | null; profitAUD: number | null; settled: boolean; text: string }
+export interface LiveBet { id: string; evaluationId: string; slate: string; registeredAt: string; startsAt: string; odds: number; stakeAUD: number; suggestedAUD?: number | null; state: string; result: string | null; profitAUD: number | null; settled: boolean; text: string }
 export interface LiveDay { slate: string; bets: number; skipped: number; stakedAUD: number; won: number; lost: number; pending: number; profitAUD: number; balanceAUD: number }
 export interface LiveLedger { bankrollAUD: number; balanceAUD: number; profitAUD: number; peakAUD: number; stakedAUD: number; openAUD: number; bets: number; won: number; lost: number; pending: number; skipped: number; roiPct: number | null; stopLossAUD: number; stopped: boolean; days: LiveDay[]; list: LiveBet[] }
 
 const round2 = (x: number) => Math.round(x * 100) / 100;
 /** Bets that count: alerted (or possibly alerted) and not refused or expired before sending. */
-const counts = (r: LiveRow) => r.kind === 'bet' && !r.skipped && r.stake_aud > 0 && !['rejected', 'expired'].includes(r.state);
+const isLive = (r: LiveRow) => r.kind === 'bet' && !r.skipped && !['rejected', 'expired'].includes(r.state);
+const counts = (r: LiveRow) => isLive(r) && r.stake_aud > 0;
+/** Which stake a record follows: the Aggressive stake (stored on the alert) or the suggested one (live_alert_stakes). */
+export type StakeOf = (r: LiveRow) => number;
+type OtherOf = (r: LiveRow) => number | null;
+const aggressiveOf: StakeOf = r => r.stake_aud;
 const settledAt = (x: LiveResult) => x.settledAt ?? new Date(ms(x.startsAt) + LIVE_ALERTS.settleFallbackHours * 3600000).toISOString();
 
 /** The live record from the stored alerts and the Lab's grading, as of `at`. Stakes are the stored ones. */
-export function liveLedger(rows: readonly LiveRow[], results: ReadonlyMap<string, LiveResult>, approval: Pick<LiveApproval, 'startingBankrollAUD' | 'stopLossPct'>, at: string, stops = 0): LiveLedger {
+export function liveLedger(rows: readonly LiveRow[], results: ReadonlyMap<string, LiveResult>, approval: Pick<LiveApproval, 'startingBankrollAUD' | 'stopLossPct'>, at: string, stops = 0, stakeOf: StakeOf = aggressiveOf, other?: OtherOf): LiveLedger {
   const bank = approval.startingBankrollAUD, list: LiveBet[] = [], day = new Map<string, LiveDay>();
   const bets = rows.filter(r => r.kind === 'bet').sort((a, b) => a.queued_at.localeCompare(b.queued_at) || (a.rank ?? 0) - (b.rank ?? 0));
   const timeline: { t: number; pl: number }[] = [];
   for (const r of bets) {
     const d = day.get(r.slate!) ?? day.set(r.slate!, { slate: r.slate!, bets: 0, skipped: 0, stakedAUD: 0, won: 0, lost: 0, pending: 0, profitAUD: 0, balanceAUD: 0 }).get(r.slate!)!;
     if (r.skipped) { d.skipped++; continue; }
-    if (!counts(r)) continue;
-    const x = results.get(r.evaluation_id!), done = !!x?.result && x.units !== null && ms(settledAt(x)) <= ms(at), pl = done ? round2(r.stake_aud * x!.units!) : null;
-    d.bets++; d.stakedAUD += r.stake_aud;
+    if (!isLive(r)) continue;
+    const stake = stakeOf(r); if (!(stake > 0)) { d.skipped++; continue; }
+    const x = results.get(r.evaluation_id!), done = !!x?.result && x.units !== null && ms(settledAt(x)) <= ms(at), pl = done ? round2(stake * x!.units!) : null;
+    d.bets++; d.stakedAUD += stake;
     if (done) { d.profitAUD = round2(d.profitAUD + pl!); if (pl! > 0) d.won++; else if (pl! < 0) d.lost++; timeline.push({ t: ms(settledAt(x!)), pl: pl! }); } else d.pending++;
-    list.push({ id: r.id, evaluationId: r.evaluation_id!, slate: r.slate!, registeredAt: r.registered_at!, startsAt: r.starts_at!, odds: r.odds!, stakeAUD: r.stake_aud, state: r.state, result: done ? x!.result : null, profitAUD: pl, settled: done, text: r.text });
+    list.push({ id: r.id, evaluationId: r.evaluation_id!, slate: r.slate!, registeredAt: r.registered_at!, startsAt: r.starts_at!, odds: r.odds!, stakeAUD: stake, suggestedAUD: other ? other(r) : null, state: r.state, result: done ? x!.result : null, profitAUD: pl, settled: done, text: r.text });
   }
   let balance = bank, peak = bank;
   for (const e of timeline.sort((a, b) => a.t - b.t)) { balance = round2(balance + e.pl); peak = Math.max(peak, balance); }
@@ -141,11 +160,16 @@ export function liveLedger(rows: readonly LiveRow[], results: ReadonlyMap<string
   return {
     bankrollAUD: bank, balanceAUD: balance, profitAUD: round2(balance - bank), peakAUD: peak, stakedAUD: round2(staked), openAUD: round2(list.filter(b => !b.settled).reduce((n, b) => n + b.stakeAUD, 0)),
     bets: list.length, won: settled.filter(b => b.profitAUD! > 0).length, lost: settled.filter(b => b.profitAUD! < 0).length, pending: list.length - settled.length,
-    skipped: bets.filter(r => r.skipped).length, roiPct: settledStake > 0 ? round2((balance - bank) / settledStake * 100) : null,
+    skipped: [...day.values()].reduce((n, d) => n + d.skipped, 0), roiPct: settledStake > 0 ? round2((balance - bank) / settledStake * 100) : null,
     stopLossAUD, stopped: stops > 0 || balance <= stopLossAUD, days, list: list.reverse(),
   };
 }
 
+/** Each alert's suggested stake, for alerts queued with both stakes (from 3 Jan 2027). */
+const suggestedStakes = (s: Store) => {
+  if (!s.db.prepare("SELECT 1 FROM sqlite_master WHERE name='live_alert_stakes'").get()) return new Map<string, number>();
+  return new Map((s.db.prepare('SELECT alert_id,suggested_aud FROM live_alert_stakes').all() as { alert_id: string; suggested_aud: number }[]).map(r => [r.alert_id, r.suggested_aud]));
+};
 const readRows = (s: Store) => s.db.prepare('SELECT * FROM live_alerts ORDER BY queued_at,id').all() as unknown as LiveRow[];
 const stopCount = (s: Store, a: LiveApproval) => Number((s.db.prepare('SELECT count(*) n FROM live_stops WHERE approval_hash=?').get(approvalHash(a)) as { n: number }).n);
 
@@ -159,10 +183,12 @@ export function liveAlertsHeld(config: Config, approval: LiveApproval | null, en
 /** The live record for the approval in force: the stored alerts and the Lab's grades. Read-only stores are not altered. */
 export function readLiveLedger(live: Store, picks: readonly LabPick[], approval: LiveApproval, at: string, write = true) {
   if (write) installLive(live);
-  else if (!live.db.prepare("SELECT 1 FROM sqlite_master WHERE name='live_alerts'").get()) { const results = new Map<string, LiveResult>(); return { rows: [] as LiveRow[], results, ledger: liveLedger([], results, approval, at) }; }
+  else if (!live.db.prepare("SELECT 1 FROM sqlite_master WHERE name='live_alerts'").get()) { const results = new Map<string, LiveResult>(), empty = liveLedger([], results, approval, at); return { rows: [] as LiveRow[], results, stakes: new Map<string, number>(), ledger: empty, suggested: empty, dual: false }; }
   const h = approvalHash(approval), rows = readRows(live).filter(r => r.approval_hash === h);
   const results = new Map<string, LiveResult>(picks.map(p => [p.evaluationId, { result: p.result, units: p.units, settledAt: p.settledAt, startsAt: p.startsAt, marketCLV: p.marketCLV ?? null }]));
-  return { rows, results, ledger: liveLedger(rows, results, approval, at, stopCount(live, approval)) };
+  const stakes = suggestedStakes(live), suggestedOf: StakeOf = r => stakes.get(r.id) ?? 0, stops = stopCount(live, approval);
+  return { rows, results, stakes, ledger: liveLedger(rows, results, approval, at, stops, aggressiveOf, r => stakes.get(r.id) ?? null),
+    suggested: liveLedger(rows, results, approval, at, 0, suggestedOf, aggressiveOf), dual: rows.some(r => stakes.has(r.id)) };
 }
 
 const value = (p: LabPick) => typeof p.conservativeEV === 'number' && Number.isFinite(p.conservativeEV) ? p.conservativeEV : -Infinity;
@@ -172,7 +198,7 @@ export function enqueueLiveAlerts(live: Store, config: Config, picks: readonly L
   const held = liveAlertsHeld(config, approval, env); if (held) return { queued: 0, skipped: 0, held };
   const a = approval!, s = LAB_STRATEGIES.find(x => x.id === a.strategy)!, now = ms(at), h = approvalHash(a);
   const own = picks.filter(p => p.strategy === s.id);
-  const { rows, results, ledger } = readLiveLedger(live, own, a, at);
+  const { rows, results, ledger, stakes } = readLiveLedger(live, own, a, at);
   if (ledger.stopped) {
     if (live.db.prepare('INSERT OR IGNORE INTO live_stops(id,at,approval_hash,balance_aud,threshold_aud) VALUES (?,?,?,?,?)').run(hash(['live-stop', h]), at, h, ledger.balanceAUD, ledger.stopLossAUD).changes)
       live.db.prepare("INSERT OR IGNORE INTO live_alerts(id,kind,strategy,queued_at,approval_hash,text,state) VALUES (?,'notice',?,?,?,?,'pending')").run(hash(['live-stop-notice', h]), s.id, at, h, `⛔ <b>EdgeLab live alerts stopped</b> · ${s.name}\nThe live bankroll is $${ledger.balanceAUD.toFixed(2)}, at or below the ${a.stopLossPct}% stop-loss ($${ledger.stopLossAUD.toFixed(2)}). No more bets until the owner approves again.`);
@@ -186,6 +212,9 @@ export function enqueueLiveAlerts(live: Store, config: Config, picks: readonly L
   const E = LAB_STAKE_VARIANTS.earned, counted = rows.filter(counts), settledIds = new Set(ledger.list.filter(b => b.settled).map(b => b.id));
   const open = new Map<string, number>(), used = new Map<string, number>();
   for (const r of counted) { used.set(r.slate!, (used.get(r.slate!) ?? 0) + r.stake_aud); if (!settledIds.has(r.id)) open.set(r.slate!, (open.get(r.slate!) ?? 0) + r.stake_aud); }
+  const usedSuggested = new Map<string, number>();
+  for (const r of rows) if (isLive(r) && stakes.has(r.id)) usedSuggested.set(r.slate!, (usedSuggested.get(r.slate!) ?? 0) + stakes.get(r.id)!);
+  const addStake = live.db.prepare('INSERT OR IGNORE INTO live_alert_stakes(alert_id,suggested_aud,rule) VALUES (?,?,?)');
   const history: VariantPick[] = counted.map(r => { const x = results.get(r.evaluation_id!); return { id: r.id, at: r.registered_at!, slate: r.slate!, startsAt: r.starts_at!, odds: r.odds!, conservativeEV: r.conservative_ev, units: x?.units ?? null, result: x?.result ?? null, settledAt: x?.settledAt ?? null, stakeAUD: r.stake_aud, marketCLV: x?.marketCLV ?? null }; });
   const insert = live.db.prepare("INSERT OR IGNORE INTO live_alerts(id,kind,strategy,evaluation_id,slate,registered_at,starts_at,odds,conservative_ev,stake_aud,skipped,rank,queued_at,approval_hash,text,state) VALUES (?,'bet',?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   let queued = 0, skipped = 0, rank = 0, lastAt = '';
@@ -195,14 +224,25 @@ export function enqueueLiveAlerts(live: Store, config: Config, picks: readonly L
     let stake = earnedStake(vp, { balance: ledger.balanceAUD, peak: ledger.peakAUD, openOnSlate: open.get(p.slate) ?? 0 }, earnedMultiplier(history, now));
     const left = a.dailyLimitAUD - (used.get(p.slate) ?? 0);
     if (stake > left) stake = Math.floor(left / E.roundToAUD) * E.roundToAUD;
+    if (stake < E.minimumAUD) stake = 0;
+    let suggested = labStakeAUD(p.conservativeEV, p.odds) ?? 0;
+    const leftSuggested = a.dailyLimitAUD - (usedSuggested.get(p.slate) ?? 0);
+    if (suggested > leftSuggested) suggested = Math.floor(leftSuggested / LAB_STAKE_POLICY.roundToAUD) * LAB_STAKE_POLICY.roundToAUD;
+    if (suggested < LAB_STAKE_POLICY.minimumAUD) suggested = 0;
     const id = hash(['live-alert', h, p.evaluationId]), cap = liveMaxOdds(a, p.at);
     if (p.odds > cap) { skipped += Number(insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, 0, 1, rank, at, h, `ODDS_ABOVE_LIVE_CAP:${cap}`, 'skipped').changes); continue; }
-    if (stake < E.minimumAUD) { skipped += Number(insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, 0, 1, rank, at, h, '', 'skipped').changes); continue; }
-    const text = alertText(labPickAlert(p, s.name, stake));
-    if (insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, stake, 0, rank, at, h, text, 'pending').changes) {
-      queued++; used.set(p.slate, (used.get(p.slate) ?? 0) + stake); open.set(p.slate, (open.get(p.slate) ?? 0) + stake);
-      history.push({ ...vp, stakeAUD: stake });
-    }
+    if (!stake && !suggested) { skipped += Number(insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, 0, 1, rank, at, h, '', 'skipped').changes); continue; }
+    const text = alertText(labPickAlert(p, s.name, stake, suggested));
+    live.db.exec('BEGIN');
+    try {
+      if (insert.run(id, s.id, p.evaluationId, p.slate, p.at, p.startsAt, p.odds, p.conservativeEV, stake, 0, rank, at, h, text, 'pending').changes) {
+        addStake.run(id, suggested, LAB_STAKE_POLICY.version);
+        queued++;
+        if (stake) { used.set(p.slate, (used.get(p.slate) ?? 0) + stake); open.set(p.slate, (open.get(p.slate) ?? 0) + stake); history.push({ ...vp, stakeAUD: stake }); }
+        if (suggested) usedSuggested.set(p.slate, (usedSuggested.get(p.slate) ?? 0) + suggested);
+      }
+      live.db.exec('COMMIT');
+    } catch (e) { live.db.exec('ROLLBACK'); throw e; }
   }
   return { queued, skipped, held: null };
 }
