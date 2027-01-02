@@ -50,19 +50,24 @@ const approvalSchema = z.object({
   dailyLimitAUD: z.number().positive().max(LIVE_ALERTS.maxDailyLimitAUD),
   stopLossPct: z.number().positive().max(LIVE_ALERTS.maxStopLossPct),
   ownerInstruction: z.string().min(1),
-  /** Owner amendments that narrow the approved strategy from their time on, without restarting the live record (owner
-   *  decision of 2 Jan 2027: an upper price limit of 2.00). They are not part of the approval hash, so the bankroll,
-   *  the stop-loss, the earned stake and every alert already recorded carry on unchanged. */
+  /** Owner amendments to the live price limit from their time on, without restarting the live record (owner decisions
+   *  of 2 Jan 2027: an upper limit of 2.00, then back to no limit). They are not part of the approval hash, so the
+   *  bankroll, the stop-loss, the earned stake and every alert already recorded carry on unchanged. The latest
+   *  amendment in force sets the limit; maxOdds null means no limit. Amendments are kept, never deleted. */
   amendments: z.array(z.object({
     at: z.string().refine(x => Number.isFinite(Date.parse(x))),
-    maxOdds: z.number().gt(1),
+    maxOdds: z.number().gt(1).nullable(),
     ownerInstruction: z.string().min(1),
   }).strict()).optional(),
 }).strict();
 export type LiveApproval = z.infer<typeof approvalSchema>;
 
-/** The tightest upper price limit in force for a pick registered at `at`, or Infinity when none applies. */
-export const liveMaxOdds = (a: LiveApproval, at: string) => Math.min(Infinity, ...(a.amendments ?? []).filter(x => ms(x.at) <= ms(at)).map(x => x.maxOdds));
+/** The upper price limit in force for a pick registered at `at`: the latest amendment's, or Infinity when none applies
+ *  or the latest lifts the limit (maxOdds null). */
+export const liveMaxOdds = (a: LiveApproval, at: string) => {
+  const inForce = (a.amendments ?? []).filter(x => ms(x.at) <= ms(at)).sort((x, y) => ms(x.at) - ms(y.at)).at(-1);
+  return inForce?.maxOdds ?? Infinity;
+};
 
 /** The owner's approval, or null when there is none (the default). A malformed file is refused, never guessed. */
 export function liveApproval(path: string = LIVE_ALERTS.approvalPath, at = new Date().toISOString()): LiveApproval | null {
