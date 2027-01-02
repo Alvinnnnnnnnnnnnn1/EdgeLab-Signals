@@ -22,7 +22,7 @@ export type LabStrategyId =
   | 'big-edge' | 'no-injury-holds' | 'unders-only' | 'agreement' | 'late-price' | 'alt-lines' | 'coin-flip'
   | 'price-edge' | 'price-model' | 'legacy-a-v2'
   | 'opus-no-injury-holds' | 'opus-unders-only' | 'opus-legacy-a-v2' | 'opus-no-pessimistic' | 'opus-model-30'
-  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders' | 'agreement-capped';
+  | 'sharp-consensus' | 'opus-price-model' | 'opus-steady' | 'steady-leg' | 'opus-agreement' | 'agreement-clear-unders' | 'agreement-capped' | 'agreement-trade-teammates';
 
 export interface LabStrategy {
   readonly id: LabStrategyId;
@@ -70,6 +70,8 @@ export interface LabStrategy {
   readonly maxOdds?: number;
   /** Amendment 18 only: the projection, rounded up to a whole number, must still be below the under line. */
   readonly clearUnderMargin?: 'rounded-up-below-line';
+  /** Amendment 20 only: hold players whose team gained or lost a rotation player by trade within its last 3 games (lab-teammate-trade/1). */
+  readonly teammateTradeHold?: true;
 }
 
 const base = {
@@ -176,6 +178,10 @@ export const LAB_STRATEGIES: readonly LabStrategy[] = Object.freeze([
   { ...base, id: 'agreement-capped', n: 29, name: 'Agreement · Capped at 2.00', weight: 0.3, probability: 'agreement', maxOdds: 2.0,
     rule: 'Agreement (strategy 11) at odds of 2.00 or less: both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates (the 1.75 minimum price included), standard lines, and the best price no higher than 2.00.',
     tests: 'Whether capping Agreement at 2.00 improves its profit and closing-line value.' },
+  // Amendment 20 (owner decision of 2 Jan 2027): Agreement, also holding the teammates of a recent trade, on both teams.
+  { ...base, id: 'agreement-trade-teammates', n: 30, name: 'Agreement · Trade teammates held', weight: 0.3, probability: 'agreement', teammateTradeHold: true,
+    rule: 'Agreement (strategy 11), also holding every player whose team gained or lost a rotation player (15+ minutes over his last 10 games) by trade within the team’s last 3 games, on both the team he joined and the team he left. Both models above break-even on the same side, their average weighted 30% (w = 0.3), all gates, standard lines.',
+    tests: 'Whether holding the teammates of a recent trade improves Agreement’s profit and closing-line value.' },
 ] satisfies LabStrategy[]);
 
 /** Strategies retired from new picks (Lab amendment 2, owner decision of 22 Dec 2026). Their records stay; their rules and hashes are unchanged. */
@@ -231,6 +237,6 @@ export const LAB_HISTORY_GATE_HASH = hash(LAB_HISTORY_GATE);
 /** Pre-registration (sha256 of the document's bytes) and the code that computes the rules and the review, pinned by content
  * (sha256 over the files in this order). A change to either needs a recorded amendment before the next look. */
 export const LAB_PREREGISTRATION_PATH = 'docs/forecasting-review/preregistrations/strategy-lab.md';
-export const LAB_PREREGISTRATION_HASH = '745ba94779daf426d41e5ffab293dbd4dfc2ab9ef2ad2c27771d8bf5311f8ddc';
+export const LAB_PREREGISTRATION_HASH = 'f5cdba24765b75428c03419913bfb1ec234f65d4fce1dcca0f1189fab0748cde';
 export const LAB_ANALYSIS_CODE = ['src/strategy-lab/verdicts.ts', 'src/strategy-lab/review.ts'] as const;
 export const LAB_ANALYSIS_CODE_HASH = '2694a6729a814a106f0686a7dd1c63a88442387dcb990da756310de386d2736f';
