@@ -369,3 +369,16 @@ The Lab writes a pick row only when a strategy passes and has no pick yet for th
 - **Check on stored data (2 Jan 2027, read only):** across 439 players from recent games, the reader took 0.9 s. It found three traded players still under 5 games with their new team, and one team with a rotation trade within its last 3 games.
 - **Unchanged:** every existing strategy's rule and hash, the core policy and grant, the checkpoints, the promotion criteria and LAB_COMMON. The Lab policy hash becomes `54e5e19f3d0927d12d11f4d71e664e6aa9f335a3f75a9c133015e681276ce793`. The rules and review code hash stays `2694a6729a814a106f0686a7dd1c63a88442387dcb990da756310de386d2736f`.
 - **Disclosure:** the 5-game and 3-game lengths are judgement, not fitted to outcomes. Strategy 30 counts only picks from its deployment on.
+
+**Amendment 21 (2 January 2027, owner decision): 1.50+ copies of the three best strategies.** The owner asked whether, with variable staking, the 1.75 minimum price should come down. The review's answer was no for live use. The only Lab picks below 1.75 are 6 Steady-leg picks, 2 won, −2.6 units. Variable staking does not make a short price profitable. The review proposed a paper test instead, and the owner chose "build those three":
+
+- **Strategies** (paper only, each with its own A$5,000 balance and the Lab's variable stake, `lab-suggested-stake/2`, $10–$150 by EV). Each is a copy of one of the three best strategies by flat units on 2 Jan 2027 (Opus · Price + model +9.4u, Unders only +7.1u, Price edge +6.3u):
+  - **31, Unders only · 1.50+** (`unders-only-150`, hash `304b8c2ef58308a56327639a46b47a8ce27ff60ccf08dddee388a0809352d316`);
+  - **32, Price edge · 1.50+** (`price-edge-150`, hash `7ab221cd7a0374f16991cf58ed0733b438b7b5a984a2d13113171c85bf709209`);
+  - **33, Opus · Price + model · 1.50+** (`opus-price-model-150`, hash `869ef66cb6178b08f17d4eded32ef747583e804ad231dc034a8bb67148dddb08`).
+- **Rule:** each copy is the original's rule with a minimum price of 1.50 (check `LAB_ODDS_RANGE`) in place of the 1.75 core minimum (`CORE_MINIMUM_PRICE`). Every other gate is kept. From 1.75 up, a copy and its original give the same verdict.
+- **Groups and families:** 31 and 32 join the current Holm family, which becomes 19. Strategy 33 joins the Opus family.
+- **Comparison:** each copy is compared with its original on the same slates at about 50 decided picks, flat units first and variable-stake profit second. Only picks from deployment on count.
+- **Unchanged:** every existing strategy's rule and hash, LAB_COMMON (its 1.75 `minimumOdds` still describes the core population), the live Agreement alerts, the stake rule and the promotion criteria.
+- **Hashes:** the Lab policy hash becomes `eaea48810468fde8cdb707e7900767ba1255935a43986b578f29bfc75be4084d`. The rules and review code hash becomes `9a6aeeec306de49d88a6ea5dffaef2317b79dc1c65a6f70afe5ba5a30271ad27`.
+- **Disclosure:** the 1.50 floor matches the Steady parlay legs' floor and is not fitted to outcomes.
