@@ -17,7 +17,7 @@ const resultText = (r: string | null) => r === null ? 'Pending' : r[0].toUpperCa
 
 export type LabGroup = 'current' | 'opus' | 'parlay';
 const TAB = {
-  current: { eyebrow: 'CURRENT FORECASTER', title: 'Strategy Lab: current forecaster', base: '/', multiSource: 'Legacy A and B picks',
+  current: { eyebrow: 'CURRENT FORECASTER', title: 'Strategy Lab: current forecaster', base: '/lab', multiSource: 'Legacy A and B picks',
     description: 'Each row is a fixed betting rule run on paper against real bookmaker prices, using the current forecaster to estimate each player’s chances. Every rule takes at most one bet per player, stat and game, is graded on the official box score, and has its own pretend A$5,000. Nothing is a real bet.' },
   opus: { eyebrow: 'OPUS V2 CHALLENGER', title: 'Opus v2 challenger', base: '/opus', multiSource: 'the Opus strategies’ picks',
     description: 'The same idea with the improved Opus v2 forecaster (it uses every past season, adjusts minutes when teammates are out and is better calibrated). Five rows copy the best current rules exactly, so any difference comes from the forecaster; two more are new Opus rules built on the bookmakers’ consensus. From 25 December 2026. Paper only.' },
