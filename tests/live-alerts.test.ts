@@ -91,3 +91,28 @@ test('live alerts may go out until midnight (the 23:00 check); quiet 00:00–07:
   for (const date of ['2026-12-30', '2027-04-04', '2026-10-04']) for (const [time, quiet] of [['23:00', false], ['23:59', false], ['00:00', true], ['06:59', true], ['07:00', false]] as const)
     assert.equal(liveAlertWindow(melbourneInstant(date, time)).quiet, quiet, `${date} ${time}`);
 });
+
+test('the live service notices every new pick, including several registered at the same instant', async () => {
+  const { pickSignature } = await import('../src/delivery/live-service');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'edgelab-live-sig-')), path = join(dir, 'TEST-ONLY-journal.sqlite');
+  try {
+    const now = '2027-01-02T00:15:00.000Z';
+    assert.equal(pickSignature('agreement', now, join(dir, 'missing.sqlite')), null);
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE lab_picks(strategy TEXT, evaluation_id TEXT, slate TEXT, at_ms INTEGER)');
+    db.close();
+    const add = (id: string, atMs: number, strategy = 'agreement', slate = '2027-01-02') => { const d = new DatabaseSync(path); d.prepare('INSERT INTO lab_picks VALUES (?,?,?,?)').run(strategy, id, slate, atMs); d.close(); };
+    const s0 = pickSignature('agreement', now, path);
+    assert.equal(s0, '0:0');
+    const t = Date.parse('2027-01-02T00:11:03.888Z');
+    add('TEST-ONLY-a', t); add('TEST-ONLY-b', t);
+    const s1 = pickSignature('agreement', now, path);
+    add('TEST-ONLY-c', t); add('TEST-ONLY-d', t);  // same instant: the newest time is unchanged
+    const s2 = pickSignature('agreement', now, path);
+    assert.notEqual(s1, s0); assert.notEqual(s2, s1); assert.equal(s2, `4:${t}`);
+    add('TEST-ONLY-x', t + 1, 'coin-flip');          // another strategy's pick changes nothing
+    add('TEST-ONLY-old', t - 1, 'agreement', '2026-12-20');  // an old slate is outside the window
+    assert.equal(pickSignature('agreement', now, path), s2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

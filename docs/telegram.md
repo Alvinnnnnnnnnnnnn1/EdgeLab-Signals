@@ -54,7 +54,7 @@ The Standouts tab shows each standout's latest bet as this alert.
 
 ## Live: Agreement from the 31 December 2026 slate (owner decision of 29 Dec 2026)
 
-The live-alerts service (`src/delivery/live-service.ts`, launched by `scripts/live-alerts-service.mjs` as `com.edgelab.signals.live-alerts`) runs `src/delivery/live-alerts.ts` (`edgelab-live-alerts/2`) once a minute. It reads the Lab journal and the signals database read-only. Its own records are in `.local/live/live-alerts.sqlite` (append-only), and the Live tab shows them.
+The live-alerts service (`src/delivery/live-service.ts`, launched by `scripts/live-alerts-service.mjs` as `com.edgelab.signals.live-alerts`) runs `src/delivery/live-alerts.ts` (`edgelab-live-alerts/2`) once a minute, and within about five seconds of the approved strategy recording a new pick. Every five seconds it reads a small fingerprint of the strategy's recent picks (their count and newest time), so several picks registered at the same instant are all noticed. It reads the Lab journal and the signals database read-only. Its own records are in `.local/live/live-alerts.sqlite` (append-only), and the Live tab shows them.
 
 A bet is alerted only when **all** of these hold:
 1. **Owner approval file:** `.local/live-approval.json` (`owner-live-approval/2`) names the strategy, the first slate, the bankroll, a daily limit of at most $500 and the stop-loss. Without it, nothing is sent.
