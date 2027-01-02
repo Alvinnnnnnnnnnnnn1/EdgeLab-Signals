@@ -10,7 +10,7 @@ export function tailscaleConfiguration(x){
  const keys=['version','hostname','ownerLogin'];
  if(!x||typeof x!=='object'||Object.keys(x).some(k=>!keys.includes(k))||x.version!=='tailscale-gateway/1')throw Error('Invalid Tailscale gateway configuration');
  if(typeof x.hostname!=='string'||!/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\.ts\.net$/.test(x.hostname))throw Error('A tailnet ts.net hostname is required');
- if(typeof x.ownerLogin!=='string'||!/^\S+@[^@\s]+\.[^@\s]+$/.test(x.ownerLogin)||x.ownerLogin!==x.ownerLogin.toLowerCase())throw Error('A lower-case owner login is required');
+ if(typeof x.ownerLogin!=='string'||!/^[^@\s]+@[^@\s]+$/.test(x.ownerLogin)||x.ownerLogin!==x.ownerLogin.toLowerCase())throw Error('A lower-case owner login is required');
  return Object.freeze({hostname:x.hostname,ownerLogin:x.ownerLogin});
 }
 /** Only the owner's Tailscale login, compared case-insensitively (Tailscale reports the login as the identity provider gives it). */

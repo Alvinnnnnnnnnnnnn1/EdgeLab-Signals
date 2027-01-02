@@ -5,8 +5,12 @@ const config = tailscaleConfiguration({ version: 'tailscale-gateway/1', hostname
 
 test('configuration: a ts.net hostname and a lower-case owner login, nothing else', () => {
   assert.equal(TAILSCALE_GATEWAY_PORT, 3401);
-  for (const bad of [{ hostname: 'test-mac.example.test' }, { hostname: 'test-mac.tail0000.ts.net.attacker.test' }, { ownerLogin: 'Test-Owner@example.test' }, { ownerLogin: '' }, { version: 'x' }, { extra: 1 }])
+  for (const bad of [{ hostname: 'test-mac.example.test' }, { hostname: 'test-mac.tail0000.ts.net.attacker.test' }, { ownerLogin: 'Test-Owner@example.test' }, { ownerLogin: '' }, { ownerLogin: 'test-owner' }, { ownerLogin: 'a@b@github' }, { ownerLogin: 'test owner@github' }, { version: 'x' }, { extra: 1 }])
     assert.throws(() => tailscaleConfiguration({ version: 'tailscale-gateway/1', hostname: 'test-mac.tail0000.ts.net', ownerLogin: 'test-owner@example.test', ...bad }));
+});
+
+test('a GitHub-style Tailscale login (name@github) is accepted', () => {
+  assert.equal(tailscaleConfiguration({ version: 'tailscale-gateway/1', hostname: 'test-mac.tail0000.ts.net', ownerLogin: 'test-owner@github' }).ownerLogin, 'test-owner@github');
 });
 
 test('only the owner login passes', async () => {
